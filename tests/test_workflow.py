@@ -15,6 +15,15 @@ def run(script: Path, target: Path, *args: str) -> subprocess.CompletedProcess[s
     return subprocess.run([str(script), "--target", str(target), *args], text=True, capture_output=True, check=False)
 
 
+def build_extension(extension: Path) -> Path:
+    (extension / "agents").mkdir(parents=True)
+    (extension / "skills" / "security-gate").mkdir(parents=True)
+    (extension / "toscanini-extension.json").write_text(json.dumps({"name": "security"}))
+    (extension / "agents" / "security-reviewer.toml").write_text('name = "security_reviewer"\n')
+    (extension / "skills" / "security-gate" / "SKILL.md").write_text("# Security gate\n")
+    return extension
+
+
 def execution_contract(run_id: str, assurance: str = "standard") -> dict:
     budgets = {"remediationRounds": 2, "specialistRuns": 14}
     if assurance == "fast":
@@ -272,14 +281,74 @@ class WorkflowTests(unittest.TestCase):
             target = root / "target"
             extension = root / "extension"
             target.mkdir()
-            (extension / "agents").mkdir(parents=True)
-            (extension / "skills" / "security-gate").mkdir(parents=True)
-            (extension / "toscanini-extension.json").write_text(json.dumps({"name": "security"}))
-            (extension / "agents" / "security-reviewer.toml").write_text('name = "security_reviewer"\n')
-            (extension / "skills" / "security-gate" / "SKILL.md").write_text("# Security gate\n")
+            build_extension(extension)
             self.assertEqual(run(INSTALL, target, "--extension", str(extension)).returncode, 0)
             self.assertTrue((target / ".codex" / "agents" / "security-reviewer.toml").exists())
             self.assertTrue((target / ".agents" / "skills" / "security-gate" / "SKILL.md").exists())
+
+    def test_extension_agent_joins_the_dispatched_roster(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target"
+            extension = root / "extension"
+            target.mkdir()
+            build_extension(extension)
+            self.assertEqual(run(INSTALL, target, "--extension", str(extension)).returncode, 0)
+            roster = next(line for line in (target / "AGENTS.md").read_text().splitlines()
+                          if line.startswith("Enabled specialist agents:"))
+            self.assertIn("security-reviewer", roster)
+            self.assertIn("code-reviewer", roster)
+
+    def test_extension_renders_its_manifest_name_not_its_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target"
+            extension = root / "some-checkout-directory"
+            target.mkdir()
+            build_extension(extension)
+            self.assertEqual(run(INSTALL, target, "--extension", str(extension)).returncode, 0)
+            installed = next(line for line in (target / "AGENTS.md").read_text().splitlines()
+                             if line.startswith("Installed extensions:"))
+            self.assertIn("security", installed)
+            self.assertNotIn("some-checkout-directory", installed)
+
+    def test_extension_agent_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target"
+            extension = root / "extension"
+            target.mkdir()
+            build_extension(extension)
+            result = run(INSTALL, target, "--extension", str(extension), "--without-agent", "security-reviewer")
+            self.assertEqual(result.returncode, 0)
+            self.assertFalse((target / ".codex" / "agents" / "security-reviewer.toml").exists())
+            self.assertTrue((target / ".agents" / "skills" / "security-gate" / "SKILL.md").exists())
+            roster = next(line for line in (target / "AGENTS.md").read_text().splitlines()
+                          if line.startswith("Enabled specialist agents:"))
+            self.assertNotIn("security-reviewer", roster)
+
+    def test_disabled_extension_agent_survives_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target"
+            extension = root / "extension"
+            target.mkdir()
+            build_extension(extension)
+            self.assertEqual(run(INSTALL, target, "--extension", str(extension), "--without-agent", "security-reviewer").returncode, 0)
+            self.assertEqual(run(ROOT / "scripts/update-project", target).returncode, 0)
+            self.assertFalse((target / ".codex" / "agents" / "security-reviewer.toml").exists())
+
+    def test_extension_agent_may_not_shadow_a_built_in(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "target"
+            extension = root / "extension"
+            target.mkdir()
+            build_extension(extension)
+            (extension / "agents" / "code-reviewer.toml").write_text('name = "code_reviewer"\n')
+            result = run(INSTALL, target, "--extension", str(extension))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("shadow", result.stdout + result.stderr)
 
     def test_non_laravel_repository_stays_supported(self):
         with tempfile.TemporaryDirectory() as folder:
