@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createAccount } from "../scripts/studio/account.mjs";
-import { createWeb } from "../scripts/web.mjs";
+import { addresses, createWeb } from "../scripts/web.mjs";
 
 const URL_HERE = "https://studio.example", HOST = "studio.example", secret = "s".repeat(32);
 const token = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`;
@@ -111,4 +111,11 @@ test("the site is open to everyone at its own address, and Studio cannot be reac
   for (const path of ["/api/state", "/auth/login", "/up", "/.env", "/../package.json", "/%2e%2e/package.json", "//studio.example/api/state"]) { const answer = await call("GET", path, { headers, cookie }); assert.deepEqual([answer.status, answer.text, answer.cookies], [404, "lost", []], path); }
   assert.equal((await call("POST", "/api/flows", { headers, cookie, body: {} })).status, 405);
   assert.equal((await call("GET", "/")).headers.location, "/auth/login");
+});
+
+test("the addresses come from web.json, and the environment can replace them", () => {
+  const folder = mkdtempSync(join(tmpdir(), "toscanini-site-"));
+  assert.deepEqual(addresses({}, folder), { url: "https://studio.toscanini.dev", site: { url: "https://toscanini.dev", folder } });
+  assert.deepEqual(addresses({ TOSCANINI_URL: "http://localhost:3000", TOSCANINI_SITE_URL: "https://site.example" }, folder), { url: "http://localhost:3000", site: { url: "https://site.example", folder } });
+  assert.equal(addresses({}, join(folder, "none")).site, undefined);
 });
