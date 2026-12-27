@@ -10,6 +10,7 @@ This is a trial. What is changed there lives only until the server restarts or g
 | `TOSCANINI_EMAILS` | Who may come in, separated by commas. The email has to be confirmed in WorkOS. An account there is not enough, because other products may share the same users |
 | `TOSCANINI_SECRET` | At least 32 random characters. It signs the visits. A new one signs everyone out |
 | `TOSCANINI_URL` | The address people open. Without it, `APP_URL` is used, which Laravel Cloud sets |
+| `TOSCANINI_SITE_URL` | Optional. The address of the website, open to everyone, served from the folder `site/`. It has to be another address than Studio's, and nothing of Studio answers there |
 | `PORT` | 3000 when absent |
 
 The server does not start when something is missing, so it is never open by mistake.

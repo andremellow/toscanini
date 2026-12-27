@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createWeb } from "../scripts/web.mjs";
@@ -95,4 +98,17 @@ test("the server does not start open by mistake", () => {
   const right = { url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret };
   for (const [wrong, why] of [[{ clientId: "" }, /client id/], [{ emails: ["", " "] }, /emails/], [{ secret: "short" }, /32/], [{ secret: undefined }, /32/], [{ url: "http://studio.example" }, /https/]]) assert.throws(() => createAccount({ ...right, ...wrong }), why);
   assert.ok(createAccount({ ...right, url: "http://localhost:3000" }));
+});
+
+test("the site is open to everyone at its own address, and Studio cannot be reached there", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "toscanini-site-")), site = { url: "https://site.example", folder };
+  assert.throws(() => createWeb({ url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret, site }), /index\.html/);
+  mkdirSync(join(folder, "skills"));
+  for (const [name, text] of [["index.html", "home"], ["guide.html", "guide"], ["skills/index.html", "skills"], ["404.html", "lost"], ["style.css", "a{}"], [".env", "no"]]) writeFileSync(join(folder, name), text);
+  assert.throws(() => createWeb({ url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret, site: { url: URL_HERE, folder } }), /different addresses/);
+  const { call, session } = await web(undefined, { site }), cookie = await session(), headers = { host: "site.example" };
+  for (const [path, text] of [["/", "home"], ["/?from=x", "home"], ["/guide", "guide"], ["/skills/", "skills"], ["/style.css", "a{}"]]) { const answer = await call("GET", path, { headers }); assert.deepEqual([answer.status, answer.text], [200, text], path); }
+  for (const path of ["/api/state", "/auth/login", "/up", "/.env", "/../package.json", "/%2e%2e/package.json", "//studio.example/api/state"]) { const answer = await call("GET", path, { headers, cookie }); assert.deepEqual([answer.status, answer.text, answer.cookies], [404, "lost", []], path); }
+  assert.equal((await call("POST", "/api/flows", { headers, cookie, body: {} })).status, 405);
+  assert.equal((await call("GET", "/")).headers.location, "/auth/login");
 });
