@@ -35,10 +35,11 @@ function inFolder(folder, source, extra = {}) {
   });
 }
 
+/** Without a home, only the ones Toscanini ships and the projects have. */
 export function localSkills(shipped, projects = [], home = homedir()) {
   const all = [
     ...inFolder(shipped, "toscanini"),
-    ...[".agents", ".claude", ".codex"].flatMap((name) => inFolder(join(home, name, "skills"), "computer")),
+    ...(home === null ? [] : [".agents", ".claude", ".codex"]).flatMap((name) => inFolder(join(home, name, "skills"), "computer")),
     ...projects.flatMap((project) => [".agents", ".claude"].flatMap((name) => inFolder(join(project.path, name, "skills"), "project", { project: project.id, projectName: project.name }))),
   ];
   const files = new Set(), ids = new Set();

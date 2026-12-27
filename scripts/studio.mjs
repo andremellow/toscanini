@@ -28,10 +28,11 @@ async function body(request) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
 }
 
-export function createStudio({ home, userHome, fetcher, lan = false, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
+/** On the web, `gate` answers for whoever is not signed in, and nothing that looks at this computer's folders exists. */
+export function createStudio({ home, userHome, fetcher, lan = false, web = false, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
   const store = openStore(home, data("default-flow.json"));
   const key = lan ? linkKey(store.root) : null;
-  const skills = () => localSkills(join(root, "skills"), store.projects().items, userHome);
+  const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items, userHome));
   // In a flow from someone else, nobody is from this team.
   const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
   const publicSkill = ({ file, ...skill }) => skill;
@@ -40,7 +41,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, version = r
     "GET /api/state": () => {
       const flows = store.flows(), projects = store.projects(), team = store.team();
       return {
-        version, folder: store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), problems: [...flows.problems, ...projects.problems, ...team.problems],
+        version, web, folder: web ? "" : store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), problems: [...flows.problems, ...projects.problems, ...team.problems],
         skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
       };
     },
@@ -65,6 +66,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, version = r
     "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
   };
 
+  if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+
   function page(path, response) {
     let file = join(pages, normalize(decodeURIComponent(path)));
     if (file !== pages && !file.startsWith(pages + sep)) file = pages;
@@ -80,9 +83,12 @@ export function createStudio({ home, userHome, fetcher, lan = false, version = r
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    if (secure) response.setHeader("Strict-Transport-Security", "max-age=31536000");
     const send = (status, value) => { response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(JSON.stringify(value)); };
     try {
-      const { refuse, cookie } = check(request, key);
+      const answer = await gate?.(request);
+      if (answer) { response.writeHead(answer.status, { "Cache-Control": "no-store", ...answer.headers }); return response.end(answer.body); }
+      const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
       if (cookie) { response.writeHead(302, { "Set-Cookie": cookie, Location: "/", "Cache-Control": "no-store" }); return response.end(); }
       const url = new URL(request.url, "http://studio");

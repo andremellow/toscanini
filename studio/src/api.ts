@@ -2,7 +2,7 @@ import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skil
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
 export type State = {
-  version: string; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
+  version: string; web: boolean; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
   skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
 };
 export type FoundFolder = { name: string; path: string };
@@ -15,9 +15,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   try {
     response = await fetch(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
   } catch {
-    throw new Error("Studio is not running anymore. Start it again with toscanini studio.");
+    throw new Error(location.protocol === "https:" ? "Studio could not be reached. Check your connection." : "Studio is not running anymore. Start it again with toscanini studio.");
   }
   const result = await response.json().catch(() => ({ error: "Studio gave an answer this page does not understand" }));
+  // The address of the page goes to the login when nobody is signed in.
+  if (response.status === 401 && path === "/api/state") location.reload();
   if (!response.ok) throw new Error(result.error);
   return result as T;
 }

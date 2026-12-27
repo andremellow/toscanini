@@ -36,7 +36,7 @@ export function SkillPicker({ state, chosen, onChoose }: { state: State; chosen:
   }
   return (
     <div className="picker">
-      <Choices label="Where the skill comes from" value={tab} options={[["computer", "On this computer"], ["catalog", "Community"], ["github", "Any repository"]]} onChange={(next) => { setTab(next); setSearch(""); }} />
+      <Choices label="Where the skill comes from" value={tab} options={[["computer", state.web ? "From Toscanini" : "On this computer"], ["catalog", "Community"], ["github", "Any repository"]]} onChange={(next) => { setTab(next); setSearch(""); }} />
       {tab === "github"
         ? <><form className="row" onSubmit={(event) => { event.preventDefault(); look(); }}><input aria-label="Repository link" value={link} onChange={(event) => setLink(event.target.value)} placeholder="github.com/owner/repository" /><button className="outline" disabled={busy || !link.trim()}>{busy ? "Looking…" : "Find skills"}</button></form><Problem>{problem}</Problem></>
         : <input aria-label="Search skills" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" />}

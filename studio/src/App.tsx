@@ -116,9 +116,11 @@ export function App() {
           {(["projects", "flows", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", team: "Team", skills: "Skills" }[page]}</a>)}
         </nav>
         <SaveState saving={saving} full />
+        {state.web && <a className="link" href="/auth/logout">Sign out</a>}
       </header>
+      {state.web && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
       {problem && <div className="bar bad" role="alert"><span>{problem}</span><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></div>}
-      {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}. The file is still in {state.folder}.</span></div>)}
+      {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={`${project?.id ?? flow.id} ${version}`} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
         : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
