@@ -1,0 +1,19 @@
+---
+name: toscanini
+description: Sets up Toscanini in a project, changes which flow a project uses, or updates it. Use when the person asks to start, initialize, install, update or remove Toscanini, or asks which Toscanini flow a project follows. Not for doing tasks in a project that already has it.
+---
+
+# Toscanini
+
+Toscanini makes coding agents follow the person's own flow: the same steps, agents and order every time. The person designs flows in Toscanini Studio, and each project uses one.
+
+If the `toscanini` command is not found, use `~/.toscanini/bin/toscanini`.
+
+- **Start it in a project:** in the project's folder run `toscanini init --dry-run`, tell the person in a few words what would be written and which flow would be used, and then run `toscanini init --yes`. Add `--flow "<name>"` when they name a flow. An unknown name lists the flows that exist.
+- **The project has the earlier Toscanini:** the command says so. Explain that `toscanini init --replace` changes its fixed agents for the flow, and run it only if the person agrees.
+- **After it:** tell them to start a new conversation in the project. In Codex, they must open the project once and trust it, then run `/hooks` and trust the Toscanini hooks.
+- **See or change flows:** `toscanini studio` opens the visual editor.
+- **Bring changes from Studio into the project now:** `toscanini update`. Every new task also does it.
+- **Check it:** `toscanini doctor`. **Take it out:** `toscanini remove`, only when the person asks.
+
+Do not edit `.toscanini/flow.json` or the `toscanini-*` agent files by hand. Changes belong in Studio.

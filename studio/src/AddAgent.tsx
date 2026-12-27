@@ -1,0 +1,91 @@
+import { useState } from "react";
+import type { State } from "./api";
+import { asMember, findAgent, newAgent, patchAgent, place, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
+import { SkillPicker } from "./SkillPicker";
+import { Choices, Dialog, Face } from "./ui";
+
+export const refOf = ({ id, title, source, repo, path, sha }: Skill) => ({ id, title, source, ...(repo ? { repo } : {}), ...(path ? { path } : {}), ...(sha ? { sha } : {}) });
+
+const Lines = ({ dashed }: { dashed?: boolean }) => (
+  <svg width="64" height="40" viewBox="0 0 64 40" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <path strokeDasharray={dashed ? "3 3" : undefined} d="M2 20H10C16 20 16 9.5 22 9.5M10 20C16 20 16 30.5 22 30.5M42 9.5C48 9.5 48 20 54 20M42 30.5C48 30.5 48 20 54 20H62" />
+    <rect x="22" y="3" width="20" height="13" rx="4" fill="#2F6BFF" /><rect x="22" y="24" width="20" height="13" rx="4" fill={dashed ? "#fff" : "#2F6BFF"} />
+  </svg>
+);
+
+export function AddAgent({ state, flow, where, technologies, type, onClose, onDone, onEmpty }: { type: WorkType | null; state: State; flow: Flow; where: Place; technologies: string[]; onClose: () => void; onDone: (flow: Flow, id: string) => void; onEmpty: (gap: number, name: string) => void }) {
+  const beside = "beside" in where ? findAgent(flow, where.beside)! : null;
+  const step = beside && flow.steps.find((other) => other.agents.includes(beside))!;
+  const [mode, setMode] = useState<Mode>(step?.mode ?? "together");
+  const [only, setOnly] = useState<string[]>([]);
+  const [kind, setKind] = useState<"skill" | "text">("skill");
+  const [skill, setSkill] = useState<Skill | null>(null);
+  const [text, setText] = useState("");
+  const [name, setName] = useState("");
+  const [onlyType, setOnlyType] = useState(true);
+  const [typed, setTyped] = useState(false);
+  const [stepName, setStepName] = useState(() => freeStepName(flow));
+  const into = "step" in where ? flow.steps.find((other) => other.id === where.step) : null;
+  const inTurn = beside?.edits;
+
+  const put = (agent: Agent) => {
+    const next = place(flow, agent, "gap" in where ? { ...where, name: stepName } : where, beside ? mode : undefined);
+    onDone(findAgent(flow, agent.id) ? next : patchAgent(next, agent.id, { onReject: usualReject(next, agent) }), agent.id);
+  };
+  const start = {
+    when: {
+      ...(type && onlyType && flow.types.length > 1 ? { skips: flow.types.filter((other) => other.id !== type.id).map((other) => other.id) } : {}),
+      ...(mode === "pick-one" && beside && only.length ? { technologies: only } : {}),
+    },
+    edits: !!inTurn,
+  };
+  function add(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    put(newAgent(flow, name.trim(), { ...start,
+      ...(kind === "skill" && skill ? { skill: refOf(skill), about: skill.about.slice(0, 200) } : {}),
+      ...(kind === "text" ? { instructions: text.trim() } : {}),
+    }));
+  }
+  const offered = [...new Set([...technologies, ...only])];
+  return (
+    <Dialog title={beside ? `Beside ${beside.name}` : into ? `Put an agent in ${into.name}` : "New step here"} onClose={onClose}>
+      {"gap" in where && <form className="row" onSubmit={(event) => { event.preventDefault(); onEmpty(where.gap, stepName); }}><label htmlFor="step-name">Step</label><input id="step-name" maxLength={40} value={stepName} onFocus={(event) => event.target.select()} onChange={(event) => setStepName(event.target.value)} /><button className="outline" disabled={!stepName.trim()}>Create it empty</button></form>}
+      {beside && (
+        <div className="ways" role="group" aria-label="How they run">
+          <button type="button" aria-pressed={mode === "together"} onClick={() => setMode("together")}><Lines /><span><strong>Together</strong><small>{inTurn ? "All run, one after the other" : "All run at the same time"}</small></span></button>
+          <button type="button" aria-pressed={mode === "pick-one"} onClick={() => setMode("pick-one")}><Lines dashed /><span><strong>Pick one</strong><small>Only the one that fits runs</small></span></button>
+        </div>
+      )}
+      {beside && mode === "pick-one" && (
+        <div className="chips"><span>The new one runs for</span>
+          {offered.map((id) => <button key={id} type="button" className="chip" aria-pressed={only.includes(id)} onClick={() => setOnly(only.includes(id) ? only.filter((other) => other !== id) : [...only, id])}>{techName(id)}</button>)}
+          <TechSelect label="Another technology" taken={offered} onPick={(id) => setOnly([...only, id])} />
+        </div>
+      )}
+      {flow.bench.length > 0 && <><p className="quiet">From the bench</p><div className="chips">{flow.bench.map((agent) => <button key={agent.id} type="button" className="chip agent" onClick={() => put(agent)}><Face face={agent.face} color={agent.color} size={20} />{agent.name}</button>)}</div></>}
+      {state.members.length > 0 && <><p className="quiet">From your team, the same person with the same memory</p><div className="chips">{state.members.map((member) => <button key={member.id} type="button" className="chip agent" onClick={() => put(newAgent(flow, member.name, { ...start, ...asMember(member) }))}><Face face={member.face} color={member.color} size={20} />{member.name}</button>)}</div></>}
+      <p className="quiet">New agent, only for this flow</p>
+      <Choices label="What it follows" value={kind} options={[["skill", "A skill"], ["text", "Just an instruction"]]} onChange={setKind} />
+      <div className="pane">{kind === "skill"
+        ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
+        : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
+      {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
+      <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>Add to flow</button></form>
+    </Dialog>
+  );
+}
+
+export function TechSelect({ label, taken, onPick }: { label: string; taken: string[]; onPick: (id: string) => void }) {
+  return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
+}
+
+export function ChangeSkill({ state, agent, technology, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; technology: string | null; onClose: () => void; onPick: (skill: Skill) => void }) {
+  const [skill, setSkill] = useState<Skill | null>(null);
+  return (
+    <Dialog title={`Pick a skill for ${agent.name}` + (technology ? ` in ${techName(technology)}` : "")} onClose={onClose}>
+      <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
+      <div className="row foot end-row"><button type="button" className="solid" disabled={!skill} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
+    </Dialog>
+  );
+}

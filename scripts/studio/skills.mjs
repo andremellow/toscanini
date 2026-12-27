@@ -1,0 +1,116 @@
+// Skills that exist: the ones Toscanini ships, the ones on this computer, and the ones on GitHub.
+
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const MAX = 1024 * 1024;
+
+export function frontMatter(markdown) {
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  if (!match) return { name: "", description: "", body: markdown };
+  const lines = match[1].split(/\r?\n/);
+  const field = (key) => {
+    const at = lines.findIndex((line) => line.startsWith(`${key}:`));
+    if (at < 0) return "";
+    const first = lines[at].slice(key.length + 1).trim();
+    const more = [];
+    for (const line of lines.slice(at + 1)) { if (!/^\s+\S/.test(line)) break; more.push(line.trim()); }
+    return [/^[>|][+-]?$/.test(first) ? "" : first, ...more].filter(Boolean).join(" ").replace(/^(["'])(.*)\1$/, "$2");
+  };
+  return { name: field("name"), description: field("description"), body: markdown.slice(match[0].length) };
+}
+
+const titled = (name) => { const words = name.replace(/[-_]+/g, " ").trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
+
+function inFolder(folder, source, extra = {}) {
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).sort().flatMap((name) => {
+    try {
+      const file = realpathSync(join(folder, name, "SKILL.md"));
+      if (statSync(file).size > MAX) return [];
+      const { name: given, description } = frontMatter(readFileSync(file, "utf8"));
+      return [{ id: `${source}:${extra.project ? `${extra.project}/` : ""}${name}`, title: titled(given || name), about: description, source, file, ...extra }];
+    } catch { return []; }
+  });
+}
+
+export function localSkills(shipped, projects = [], home = homedir()) {
+  const all = [
+    ...inFolder(shipped, "toscanini"),
+    ...[".agents", ".claude", ".codex"].flatMap((name) => inFolder(join(home, name, "skills"), "computer")),
+    ...projects.flatMap((project) => [".agents", ".claude"].flatMap((name) => inFolder(join(project.path, name, "skills"), "project", { project: project.id, projectName: project.name }))),
+  ];
+  const files = new Set(), ids = new Set();
+  return all.filter((skill) => {
+    if (files.has(skill.file) || ids.has(skill.id)) return false;
+    files.add(skill.file); ids.add(skill.id);
+    return true;
+  });
+}
+
+export function parseLink(link) {
+  const match = String(link).trim().match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
+  if (!match) throw new Error("Use a GitHub link, like github.com/owner/repository");
+  return { repo: `${match[1]}/${match[2]}`, ref: match[3] || "HEAD", path: (match[4] || "").replace(/\/?(SKILL\.md|flow\.json)$/i, "").replace(/\/$/, "") };
+}
+
+async function get(url, fetcher) {
+  let response;
+  try {
+    response = await fetcher(url, { headers: { "User-Agent": "toscanini-studio", Accept: "application/vnd.github+json, text/plain" }, signal: AbortSignal.timeout(15_000) });
+  } catch { throw new Error("GitHub could not be reached. Check your connection and try again."); }
+  if (response.status === 404) throw new Error("GitHub did not find it. Private repositories do not work here yet.");
+  if (response.status === 403 || response.status === 429) throw new Error("GitHub is limiting requests right now. Try again in a few minutes.");
+  if (!response.ok) throw new Error(`GitHub answered with an error (${response.status})`);
+  const body = await response.text();
+  if (body.length > 20 * MAX) throw new Error("This is too large to open here");
+  return body;
+}
+const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
+const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher);
+
+async function tree(link, fetcher) {
+  const at = parseLink(link);
+  const commit = JSON.parse(await get(`https://api.github.com/repos/${at.repo}/commits/${encodeURIComponent(at.ref)}`, fetcher));
+  const listing = JSON.parse(await get(`https://api.github.com/repos/${at.repo}/git/trees/${commit.commit.tree.sha}?recursive=1`, fetcher));
+  const inside = (path) => !at.path || path === at.path || path.startsWith(`${at.path}/`);
+  return { ...at, sha: commit.sha, files: listing.tree.filter((entry) => entry.type === "blob" && inside(entry.path)).map((entry) => entry.path) };
+}
+
+export async function skillsOnGitHub(link, fetcher = fetch) {
+  const { repo, sha, files } = await tree(link, fetcher);
+  const found = files.filter((path) => /(^|\/)SKILL\.md$/.test(path)).slice(0, 60);
+  if (!found.length) throw new Error("No skill in there. A skill is a folder with a SKILL.md file.");
+  return Promise.all(found.map(async (file) => {
+    const path = file.replace(/\/?SKILL\.md$/, "");
+    const { name, description } = frontMatter(await raw(repo, sha, file, fetcher));
+    return { id: `github:${repo}/${path}@${sha.slice(0, 12)}`, title: titled(name || path.split("/").at(-1) || repo.split("/")[1]), about: description, source: "github", repo, path, sha };
+  }));
+}
+
+export async function skillText(skill, local, fetcher = fetch) {
+  const here = local.find((item) => item.id === skill.id);
+  if (here) return frontMatter(readFileSync(here.file, "utf8")).body.trim();
+  if (!["github", "catalog"].includes(skill.source) || !skill.repo) throw new Error("This skill is not on this computer anymore");
+  const { repo } = parseLink(`github.com/${skill.repo}`);
+  const path = skill.path ? `${skill.path}/SKILL.md` : "SKILL.md";
+  if (path.split("/").includes("..")) throw new Error("Unknown skill");
+  return frontMatter(await raw(repo, skill.sha || "HEAD", path, fetcher)).body.trim();
+}
+
+export async function flowOnGitHub(link, fetcher = fetch) {
+  const { repo, path, sha, files } = await tree(link, fetcher);
+  const at = (name) => (path ? `${path}/${name}` : name);
+  if (!files.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
+  const flow = JSON.parse(await raw(repo, sha, at("flow.json"), fetcher));
+  const fill = async (agent) => {
+    const file = at(`agents/${agent.id}.md`);
+    return { ...agent, instructions: files.includes(file) ? (await raw(repo, sha, file, fetcher)).trim() : agent.instructions ?? "" };
+  };
+  const steps = await Promise.all((flow.steps ?? []).map(async (step) => ({ ...step, agents: await Promise.all((step.agents ?? []).map(fill)) })));
+  return {
+    flow: { ...flow, steps, bench: await Promise.all((flow.bench ?? []).map(fill)), origin: `github.com/${repo}${path ? `/${path}` : ""}@${sha.slice(0, 12)}` },
+    scripts: files.filter((file) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|php|pl|ps1|bat|cmd|exe)$/i.test(file)),
+  };
+}

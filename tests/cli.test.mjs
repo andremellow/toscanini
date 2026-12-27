@@ -12,27 +12,27 @@ function run(args, cwd) {
 }
 
 test("version reports the CLI and project installation state", () => {
-  assert.equal(run(["--version"]).trim(), "0.9.1");
+  assert.equal(run(["--version"]).trim(), "0.10.3");
 
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
   assert.match(run(["version", "--target", target]), /Project: not installed[\s\S]*Status: Toscanini is not installed/);
 
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   const manifestPath = resolve(target, ".toscanini/manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.version = "0.5.0";
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
-  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.9\.1[\s\S]*Project: 0\.5\.0[\s\S]*Status: project update required/);
+  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.10\.3[\s\S]*Project: 0\.5\.0[\s\S]*Status: project update required/);
   run(["update", "--target", target]);
-  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.9\.1[\s\S]*Project: 0\.9\.1[\s\S]*Status: current/);
+  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.10\.3[\s\S]*Project: 0\.10\.3[\s\S]*Status: current/);
 });
 
 test("analyze runs only enabled adapter analyzers", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
   writeFileSync(resolve(target, "artisan"), "");
   writeFileSync(resolve(target, "composer.json"), JSON.stringify({ require: { "laravel/framework": "^13.0" } }));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   const output = run(["analyze", "--target", target]);
   assert.match(output, /Laravel: enabled; detected/);
   assert.match(output, /PASS\s+Laravel framework \(\^13\.0\)/);
@@ -43,7 +43,7 @@ test("analyze runs only enabled adapter analyzers", () => {
 
 test("Spec Kit analyzer reports an enabled but missing installation", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["adapter", "add", "spec-kit", "--target", target]);
   const output = run(["analyze", "--target", target]);
   assert.match(output, /Spec Kit: enabled; not detected/);
@@ -54,7 +54,7 @@ test("Laravel Boost policy is explicit and retained", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
   writeFileSync(resolve(target, "artisan"), "");
   writeFileSync(resolve(target, "composer.json"), JSON.stringify({ require: { "laravel/framework": "^13.0" }, scripts: { verify: "echo ok" } }));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   assert.equal(run(["laravel", "boost", "--target", target]).trim(), "optional");
   run(["laravel", "boost", "required", "--target", target]);
   const manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
@@ -66,13 +66,13 @@ test("verify blocks a Spec Kit project without an exact run contract", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
   mkdirSync(resolve(target, ".specify"));
   writeFileSync(resolve(target, "package.json"), JSON.stringify({ scripts: { verify: "echo ok" } }));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   assert.throws(() => run(["verify", "--target", target]), /--run-id is required/);
 });
 
 test("init defaults to the current directory", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--yes"], target);
+  run(["init", "--classic", "--yes"], target);
   const manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
   assert.equal(manifest.configuration.adapters.length, 0);
 });
@@ -82,14 +82,14 @@ test("non-interactive init enables detected adapters", () => {
   mkdirSync(resolve(target, ".specify"));
   writeFileSync(resolve(target, "artisan"), "");
   writeFileSync(resolve(target, "composer.json"), JSON.stringify({ require: { "laravel/framework": "^13.0" } }));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   const manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
   assert.deepEqual(manifest.configuration.adapters, ["laravel", "spec-kit"]);
 });
 
 test("adapters can be added and removed incrementally", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["adapter", "add", "spec-kit", "--target", target]);
   let manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
   assert.deepEqual(manifest.configuration.adapters, ["spec-kit"]);
@@ -103,7 +103,7 @@ test("adapters can be added and removed incrementally", () => {
 
 test("agents can be disabled without changing adapters", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["adapter", "add", "spec-kit", "--target", target]);
   run(["agent", "disable", "design-agent", "--target", target]);
   const manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
@@ -117,7 +117,7 @@ test("agents can be disabled without changing adapters", () => {
 
 test("agent list shows every available agent and its current state", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["agent", "disable", "qa", "--target", target]);
   const output = run(["agent", "list", "--target", target]);
   assert.match(output, /enabled\s+architect/);
@@ -130,10 +130,10 @@ test("agent list shows every available agent and its current state", () => {
 
 test("running init again preserves an installed configuration", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["adapter", "add", "spec-kit", "--target", target]);
   run(["agent", "disable", "design-agent", "--target", target]);
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   const manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
   assert.deepEqual(manifest.configuration.adapters, ["spec-kit"]);
   assert.equal(manifest.configuration.agents.includes("design-agent"), false);
@@ -141,7 +141,7 @@ test("running init again preserves an installed configuration", () => {
 
 test("assurance defaults to standard and can be changed", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   assert.equal(run(["assurance", "--target", target]).trim(), "standard");
   run(["assurance", "fast", "--target", target]);
   let manifest = JSON.parse(readFileSync(resolve(target, ".toscanini/manifest.json"), "utf8"));
@@ -154,7 +154,7 @@ test("assurance defaults to standard and can be changed", () => {
 
 test("terminal UI is an optional adapter with a truthful snapshot", () => {
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
-  run(["init", "--target", target, "--yes"]);
+  run(["init", "--classic", "--target", target, "--yes"]);
   run(["adapter", "add", "terminal-ui", "--target", target]);
   const contract = JSON.parse(readFileSync(resolve(target, ".toscanini/templates/execution-contract.json"), "utf8"));
   contract.runId = "legacy";

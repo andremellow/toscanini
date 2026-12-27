@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.3
+
+- Install from GitHub with one command: `npm install -g --allow-git=root github:andremellow/toscanini`. Studio's built page is now part of the repository.
+- `toscanini upgrade` uses GitHub when no other source was given. `--from github#name` follows a branch or tag.
+
+## 0.10.2
+
+- A step can wait for the person's OK. The task stops after its agents finish, and goes on only after a message from the person.
+- After an upgrade, the next task also refreshes the project's files. In Codex, trust the hooks again with `/hooks`.
+
+## 0.10.1
+
+- Codex starts the flow's own agents: their names have no hyphens there, and each task says how to start them. A brief can also turn a general helper into the agent it is for.
+- The flow is checked against Studio when a conversation starts, because Codex keeps commands away from the home folder.
+- What a person of the team has learned goes into the brief of each task. It stays on this computer.
+
+## 0.10.0
+
+- Add `toscanini studio`: a local visual editor for a global flow, each project's own changes, and the skills of every agent. Everything is saved in `~/.toscanini/toscanini.db`.
+- `toscanini init` now uses a flow from Studio in a project, for Claude Code and Codex, and `toscanini task` takes each request through its steps. The installer with fixed agents is `toscanini init --classic`; its other commands did not change.
+- Add `toscanini update`, `doctor` and `remove` for projects with a flow, and `toscanini setup` and `upgrade` for the computer.
+- Node 20 or newer is required.
+
 ## 0.9.1
 
 - Lock validation to the changed feature: exact review paths, approved QA scenarios and causal finding evidence; reject unauthorized QA coverage and unrelated in-contract findings.

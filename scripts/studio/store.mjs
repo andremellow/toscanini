@@ -1,0 +1,250 @@
+// Flows and projects as Studio and the command line see them, on top of the database in records.mjs.
+// It never writes inside a project.
+//
+//   flow     name, icon, types of work, and the steps with the ids of their agents
+//   agent    one agent of a flow, "<flow>/<agent>", with its skill, rules and instructions
+//   project  the flow it follows, only what it changes there, its technologies and types of work
+//   member   someone of the team: name, face, skills, instructions and rules, the same in every flow
+//   lesson   one thing a member learned, for every project or only for one
+//   folder   where a project is on this computer. The one kind that means nothing on another computer
+
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
+import { cleanFlow, cleanLesson, cleanMember, cleanWhen, isId, rejectFrom, slugify } from "./flow.mjs";
+import { inspectFolder } from "./projects.mjs";
+import { openRecords } from "./records.mjs";
+
+export class Conflict extends Error {}
+export class NotFound extends Error {}
+
+const NO_CHANGES = { agents: {}, added: [] };
+const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench];
+const agentKey = (flow, agent) => `${flow}/${agent}`;
+const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
+
+export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8"))) {
+  const root = join(resolve(home), "studio");
+  mkdirSync(root, { recursive: true });
+  const database = join(resolve(home), "toscanini.db");
+  const records = openRecords(database);
+  const problems = [];
+
+  // The random end keeps two computers from giving the same id to different things.
+  const freeId = (kind, name) => {
+    for (;;) {
+      const id = `${slugify(name)}-${randomBytes(3).toString("hex")}`;
+      if (!records.known(kind, id)) return id;
+    }
+  };
+  const checkRev = (current, rev) => {
+    if (rev !== current) throw new Conflict("This was changed in another window. Reload to see the latest version.");
+  };
+  function readAll(kind, read) {
+    const items = [], broken = [];
+    for (const { id } of records.list(kind)) {
+      try { items.push(read(id)); } catch (error) { broken.push({ name: id, message: error.message }); }
+    }
+    return { items, problems: broken };
+  }
+
+  function readMember(id) {
+    const saved = records.get("member", id);
+    if (!saved) throw new NotFound("Unknown person");
+    return { id, rev: saved.rev, ...cleanMember(saved.body) };
+  }
+  const team = () => readAll("member", readMember).items;
+  const lessonFrom = ({ id, rev, parent, body }) => ({ id, rev, member: parent, text: body.text, project: body.project, addedAt: body.addedAt });
+  function readLesson(id) {
+    const saved = records.get("lesson", id);
+    if (!saved) throw new NotFound("Unknown lesson");
+    return lessonFrom(saved);
+  }
+  function writeLesson(id, { member, text, project = "", addedAt }) {
+    readMember(member);
+    if (project && !records.get("project", project)) throw new NotFound("Unknown project");
+    records.put("lesson", id, { text: cleanLesson(text), project, addedAt }, member);
+    return readLesson(id);
+  }
+
+  const lessons = () => records.list("lesson").map(lessonFrom).sort((a, b) => a.addedAt.localeCompare(b.addedAt));
+
+  function readFlow(id) {
+    const saved = records.get("flow", id);
+    if (!saved) throw new NotFound("Unknown flow");
+    const agents = new Map(records.list("agent", id).map((record) => [record.body.id, record.body]));
+    const pick = (ids) => ids.flatMap((agent) => agents.get(agent) ?? []);
+    const { project = "", ...body } = saved.body;
+    const flow = cleanFlow({ ...body, steps: body.steps.map((step) => ({ ...step, agents: pick(step.agents) })), bench: pick(body.bench) });
+    return { id, rev: body.rev, project, ...dress(flow, team()) };
+  }
+  /** `rev` counts every save of the flow or of any agent in it. */
+  function writeFlow(id, value, rev, project = "") {
+    const flow = cleanFlow(value), agents = [...flow.steps.flatMap((step) => step.agents), ...flow.bench], ids = (list) => list.map((agent) => agent.id);
+    records.put("flow", id, { ...flow, steps: flow.steps.map((step) => ({ ...step, agents: ids(step.agents) })), bench: ids(flow.bench), rev, ...(project ? { project } : {}) });
+    for (const agent of agents) records.put("agent", agentKey(id, agent.id), agent, id);
+    for (const { body } of records.list("agent", id)) if (!agents.some((agent) => agent.id === body.id)) records.remove("agent", agentKey(id, body.id));
+    return { id, rev, project, ...flow };
+  }
+  function dropFlow(id) {
+    for (const agent of records.list("agent", id)) records.remove("agent", agent.id);
+    records.remove("flow", id);
+  }
+  const sharedFlows = () => records.list("flow").filter(({ body }) => !body.project);
+  /** For a project that did not say: the one that comes ready, which fits any technology. */
+  const usualFlow = () => { const flows = sharedFlows(); return (flows.find(({ id }) => id === "toscanini-flow") ?? flows[0]).id; };
+
+  function cleanProject(value) {
+    if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) throw new Error("The project needs a name");
+    const areas = (value.areas ?? []).map((area) => ({ dir: String(area.dir), technology: area.technology }));
+    if (areas.some((area) => !isId(area.technology))) throw new Error("Unknown technology");
+    const types = value.types ?? null;
+    if (types !== null && !(Array.isArray(types) && types.every(isId))) throw new Error("Unknown type of work");
+    const changes = value.changes ?? {}, base = cleanFlow(value.base);
+    const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}), ...(agent.when ? { when: cleanWhen(agent.when) } : {}) });
+    return {
+      name: value.name.trim(), areas, types, flow: value.flow, base,
+      changes: { agents: Object.fromEntries(Object.entries(changes.agents ?? {}).map(([id, agent]) => [id, current(agent)])), added: (changes.added ?? []).map(current), ...(changes.layout ? { layout: changes.layout } : {}) },
+    };
+  }
+  const bareFlow = ({ id, rev, project, ...flow }) => flow;
+  function readProject(id) {
+    const saved = records.get("project", id);
+    if (!saved) throw new NotFound("Unknown project");
+    const project = cleanProject(saved.body);
+    // A flow made only for this project is the project's flow: there is no other version to follow or to differ from.
+    const flow = records.get("flow", project.flow);
+    if (flow?.body.project === id) Object.assign(project, { base: bareFlow(readFlow(project.flow)), changes: NO_CHANGES });
+    return dressProject({ id, rev: saved.rev, path: records.get("folder", id)?.body.path ?? "", ...project }, team());
+  }
+  function writeProject(id, value) {
+    if (!value.path || typeof value.path !== "string") throw new Error("The project needs a folder");
+    records.put("project", id, cleanProject(value));
+    records.put("folder", id, { path: value.path });
+    return readProject(id);
+  }
+  const at = (path) => records.list("folder").find(({ body }) => realPath(body.path) === realPath(path))?.id;
+  const canFollow = (flow, project) => { if (flow.project && flow.project !== project) throw new Error("This flow belongs to another project"); };
+
+  // The first Studio kept a folder of files. They come in once, and stay beside the database as they were.
+  function importFiles() {
+    const flowsDir = join(root, "flows"), projectsDir = join(root, "projects");
+    if (!existsSync(flowsDir)) return;
+    const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+    const bring = (name, work) => { try { work(); } catch (error) { problems.push({ name, message: error.message }); } };
+    records.together(() => {
+      for (const { name: id } of readdirSync(flowsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && isId(entry.name))) bring(id, () => {
+        if (records.known("flow", id)) return;
+        const saved = json(join(flowsDir, id, "flow.json"));
+        const withText = (agent) => { const file = join(flowsDir, id, "agents", `${agent.id}.md`); return { ...agent, instructions: isId(agent.id) && existsSync(file) ? readFileSync(file, "utf8").replace(/\n$/, "") : "" }; };
+        writeFlow(id, { ...saved, steps: saved.steps.map((step) => ({ ...step, agents: step.agents.map(withText) })), bench: (saved.bench ?? []).map(withText) }, saved.rev ?? 1);
+      });
+      for (const file of existsSync(projectsDir) ? readdirSync(projectsDir).filter((name) => name.endsWith(".json") && isId(basename(name, ".json"))) : []) bring(file, () => {
+        const id = basename(file, ".json");
+        if (!records.known("project", id)) writeProject(id, json(join(projectsDir, file)));
+      });
+    });
+    const kept = join(root, "before-database");
+    mkdirSync(kept, { recursive: true });
+    for (const [from, name] of [[flowsDir, "flows"], [projectsDir, "projects"]]) if (existsSync(from)) renameSync(from, join(kept, existsSync(join(kept, name)) ? `${name}-${Date.now()}` : name));
+  }
+  importFiles();
+  records.together(() => { if (!sharedFlows().length) writeFlow(records.known("flow", "toscanini-flow") ? freeId("flow", "toscanini-flow") : "toscanini-flow", defaultFlow, 1); });
+
+  return {
+    root, database,
+    flows: () => { const read = readAll("flow", readFlow); return { items: read.items, problems: [...problems, ...read.problems] }; },
+    projects: () => readAll("project", readProject),
+    readProject,
+    /** The flow a project really runs, to hand to its agents: the one it follows, with what the project changes, and all that
+        each person of the team brings. `lessons` is what the person learned that counts here; with no `project`, it counts everywhere. */
+    projectFlow(id) {
+      const project = readProject(id), members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
+      return mapAgents(applyChanges(project.base, project.changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) }));
+    },
+    projectAt(path) { const id = at(path); return id ? readProject(id) : null; },
+    /** Puts the project of a folder in Studio, or returns it when it is already there. */
+    useProject({ path, name, areas, flow }) {
+      const known = this.projectAt(path);
+      if (known) return known;
+      const found = inspectFolder(path);
+      return this.createProject({ path: found.path, name: name || found.name, areas: areas ?? found.areas, flow });
+    },
+    /** With `project`, the flow is only for that project. The project starts to follow it when it is saved with it. */
+    createFlow: (value, project = "") => records.together(() => {
+      if (project) readProject(project);
+      return writeFlow(freeId("flow", value?.name), value, 1, project);
+    }),
+    saveFlow: (id, value, rev) => records.together(() => {
+      const current = readFlow(id);
+      checkRev(current.rev, rev);
+      return writeFlow(id, value, current.rev + 1, current.project);
+    }),
+    removeFlow(id) {
+      records.together(() => {
+        const flow = readFlow(id), users = this.projects().items.filter((project) => project.flow === id);
+        if (users.length) throw new Error(`${users.map((project) => project.name).join(", ")} still follows this flow`);
+        if (!flow.project && sharedFlows().length === 1) throw new Error("Keep at least one flow");
+        dropFlow(id);
+      });
+    },
+    createProject: (value) => records.together(() => {
+      if (at(value.path)) throw new Error("This folder is already in Studio");
+      const flow = readFlow(value.flow ?? usualFlow());
+      canFollow(flow, "");
+      return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
+    }),
+    saveProject: (id, value, rev) => records.together(() => {
+      const current = readProject(id);
+      checkRev(current.rev, rev);
+      canFollow(readFlow(value.flow), id);
+      return writeProject(id, { ...value, path: current.path });
+    }),
+    removeProject(id) {
+      records.together(() => {
+        readProject(id);
+        for (const flow of records.list("flow")) if (flow.body.project === id) dropFlow(flow.id);
+        for (const lesson of lessons()) if (lesson.project === id) records.remove("lesson", lesson.id);
+        for (const kind of ["project", "folder"]) records.remove(kind, id);
+      });
+    },
+    team: () => readAll("member", readMember),
+    lessons,
+    createMember: (value) => records.together(() => {
+      const member = cleanMember(value), id = freeId("member", member.name);
+      records.put("member", id, member);
+      return readMember(id);
+    }),
+    saveMember: (id, value, rev) => records.together(() => {
+      checkRev(readMember(id).rev, rev);
+      records.put("member", id, cleanMember(value));
+      return readMember(id);
+    }),
+    /** Whoever leaves the team leaves no hole in a flow: an ordinary agent with the same skills and instructions stays there. */
+    removeMember(id) {
+      records.together(() => {
+        const members = [readMember(id)], leave = (agent) => (agent.member === id ? apart(agent, members) : agent), used = (agents) => agents.some((agent) => agent.member === id);
+        for (const flow of this.flows().items) if (used(agentsOf(flow))) writeFlow(flow.id, mapAgents(flow, leave), flow.rev + 1, flow.project);
+        for (const project of this.projects().items) {
+          const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
+          if (!used([...agentsOf(base), ...now])) continue;
+          const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, ...own } = leave(all); return { ...change, ...own }; };
+          writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
+        }
+        for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);
+        records.remove("member", id);
+      });
+    },
+    /** Without a `project`, the lesson counts in every project this person works in. */
+    addLesson: ({ member, text, project }) => records.together(() => writeLesson(freeId("lesson", "lesson"), { member, text, project, addedAt: new Date().toISOString() })),
+    saveLesson: (id, value, rev) => records.together(() => {
+      const current = readLesson(id);
+      checkRev(current.rev, rev);
+      return writeLesson(id, { ...current, text: value.text, project: value.project });
+    }),
+    removeLesson: (id) => records.together(() => { readLesson(id); records.remove("lesson", id); }),
+    close: () => records.close(),
+  };
+}

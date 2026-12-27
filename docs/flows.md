@@ -1,0 +1,47 @@
+# Using a flow in a project
+
+A flow is designed once in Toscanini Studio and used by any number of projects. `toscanini init`, run inside a project, puts it there as text, for Claude Code and Codex.
+
+## What goes into the project
+
+| File | What it is |
+| --- | --- |
+| `.toscanini/flow.json`, `flow.md` | The flow of this project, for the tools and for people |
+| `.toscanini/skills/` | A copy of the skills its agents use |
+| `.claude/agents/toscanini-*.md`, `.codex/agents/toscanini-*.toml` | One file per agent |
+| `AGENTS.md`, and `CLAUDE.md` when it exists | A marked section that tells the coding agent to follow the flow |
+| `.claude/settings.json`, `.codex/hooks.json` | Toscanini's hooks, beside the ones that are already there |
+| `.toscanini/runtime/` | Tasks and reports. Never in Git |
+
+In `.claude/settings.json`, Toscanini also allows its own `toscanini task` commands to run without asking. Commit everything else, and other developers and computers get the same flow. They need Toscanini installed for the checks to work; without it their agents still see the steps in `flow.md`.
+
+## How a task runs
+
+The coding agent starts a task with a title and a type of work. From then on Toscanini, not the agent, says what comes next: `toscanini task next` names the agents of the current step, who stays out and why. When an agent rejects, the task goes back to the step chosen in Studio, stops for the person, or goes on with a warning. A step marked "Wait for my OK" in Studio stops the task after its agents finish, until the person approves or asks for something else. After three rejections in one step it stops for the person. The end is a report in `.toscanini/runtime/tasks/<id>/report.md`.
+
+## What is enforced, and what is not
+
+With the hooks running:
+
+- the order of the steps, who joins each one, and where a rejection leads;
+- product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can;
+- a verdict is read from the subagent's own last message, so the main agent cannot give it for them;
+- a task that waits for the person goes on only after a message from them;
+- the main agent is sent back to work, up to three times in a row, when it tries to stop in the middle of a task.
+
+Still up to the coding agent, or the person:
+
+- files changed through shell commands are not stopped. The report lists what changed after the last step that edits code;
+- how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
+- the type of work, which the main agent chooses and tells the person;
+- what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
+- Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;
+- Codex ignores the agents and hooks of a project until the person trusts the project, and skips hooks until they are trusted with `/hooks`, again after they change. Without hooks, verdicts are only declared, and the report says so.
+
+## Changes
+
+Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps the flow it started with. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio. Files changed by hand are kept, unless you add `--force`.
+
+## The earlier version
+
+Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.

@@ -39,41 +39,38 @@ flowchart LR
 
 ## Install
 
-When the package is published, installation will be:
-
 ```sh
-cd my-project
-npx maestro-toscanini init
+npm install -g --allow-git=root github:andremellow/toscanini
+toscanini setup
 ```
 
-Until then, link the CLI from the local Toscanini source checkout:
+This needs Node 20 or newer, and installs what is on `main`, with Studio ready to open. For another branch or tag, add `#name` at the end. npm 12 refuses GitHub installations without `--allow-git=root`; older versions ignore it. The package is not on npm yet.
 
-```sh
-git clone https://github.com/andremellow/toscanini.git
-cd /path/to/toscanini
-npm link
+If npm says that the file `toscanini` exists, an older copy was linked: run `npm uninstall -g toscanini` first.
 
-cd /path/to/my-project
-toscanini init
-```
+`toscanini upgrade` brings the latest version. It uses `main` on GitHub, or the last place given with `--from github#name` or `--from <file.tgz>`.
 
-The current directory is the default target. The interactive initializer inspects the repository, suggests compatible adapters, previews its changes, and asks before writing anything.
-
-Start a new coding-agent session in the project after installation so the new repository instructions are loaded.
+To take Toscanini off this computer, run `npm uninstall -g maestro-toscanini`. Your flows and team stay in `~/.toscanini`, and a new installation finds them there.
 
 ## Daily use
 
-There is no separate `run` command and no Toscanini process to start. Ask your coding agent for work as usual:
+```sh
+toscanini studio          # design your flow
+cd my-project
+toscanini init            # use it in this project
+```
+
+You can also ask Claude Code or Codex to "start Toscanini in this project". Then start a new conversation there and ask for work as usual:
 
 ```text
 Implement customer invitations with expiring links.
 ```
 
-```text
-Fix the race condition in subscription renewal.
-```
+The coding agent goes through your flow: the same steps, in the same order, every time. See [Using a flow in a project](docs/flows.md), with what is enforced and what is not.
 
-The installed `AGENTS.md` policy activates the workflow automatically. Commands from enabled tools enter the same workflow; for example, `/speckit.implement` remains governed by Toscanini when the Spec Kit adapter is enabled.
+## With fixed agents: the earlier version
+
+The sections from here to Toscanini Studio describe projects installed with `toscanini init --classic`.
 
 ### Choose the assurance level
 
@@ -134,7 +131,7 @@ See [Execution contracts and convergence](docs/execution-contract.md) for the co
 
 Each completion-gate attempt automatically creates `.toscanini/runtime/runs/<run-id>/execution-report.md` with quality, convergence, agent usage, findings, and efficiency signals—even when the run is blocked.
 
-During `toscanini init`, use the interactive checklist to choose the specialists installed in the repository. You can review or change that selection later:
+During `toscanini init --classic`, use the interactive checklist to choose the specialists installed in the repository. You can review or change that selection later:
 
 ```sh
 toscanini agent list
@@ -191,6 +188,20 @@ It should not install Flutter, choose a state-management library, or change appl
 
 See [Creating an adapter](docs/creating-an-adapter.md) for a complete example and contribution checklist.
 
+## Toscanini Studio
+
+Open the visual flow editor in your browser:
+
+```bash
+toscanini studio
+```
+
+It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
+
+To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
+
+The built page is kept in `studio/dist`, so installing from GitHub needs no build. After changing `studio/src`, run `npm run studio:build` and commit the result.
+
 ## Optional terminal UI
 
 ```sh
@@ -204,7 +215,12 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 
 | Command | Purpose |
 | --- | --- |
-| `toscanini init` | Inspect and configure the current repository interactively. |
+| `toscanini init` | Use one of your flows in the current project. |
+| `toscanini init --classic` | Install the earlier version, with fixed agents. |
+| `toscanini update` | Bring the project up to date with its flow. |
+| `toscanini remove` | Take a flow out of the project. |
+| `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
+| `toscanini upgrade` | Install a new version of Toscanini. |
 | `toscanini inspect` | Show detected stack and verification information without changing files. |
 | `toscanini adapter list` | Show available and enabled adapters. |
 | `toscanini adapter add <name>` | Add an adapter to an existing installation. |
@@ -214,6 +230,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini agent list` | Show every available specialist and whether it is enabled. |
 | `toscanini agent select` | Change enabled specialists with an interactive checklist. |
 | `toscanini assurance [level]` | Show or change the project's default assurance. |
+| `toscanini studio` | Open Toscanini Studio, the visual flow editor, in the browser. |
 | `toscanini ui` | Open the optional terminal command center. |
 | `toscanini update --dry-run` | Preview an update and report conflicts. |
 | `toscanini update` | Update managed files while preserving local customizations. |
@@ -257,6 +274,7 @@ security-extension/
 
 ## Project documentation
 
+- [Using a flow in a project](docs/flows.md)
 - [Creating an adapter](docs/creating-an-adapter.md)
 - [Agent roles](docs/agents.md)
 - [Adapters and extensions](docs/adapters.md)
@@ -270,24 +288,7 @@ Toscanini is community software released under the [MIT License](LICENSE). Contr
 
 ## Distribution
 
-The npm package is named `maestro-toscanini`; the installed executable remains `toscanini`:
-
-```sh
-npx maestro-toscanini init
-```
-
-After installing it in a project or globally, use the shorter executable:
-
-```sh
-npm install --save-dev maestro-toscanini
-npx toscanini init
-```
-
-A Homebrew formula will follow versioned releases through the community tap:
-
-```sh
-brew install andremellow/tap/toscanini
-```
+The npm package will be `maestro-toscanini`; the command is `toscanini`. It is not published yet, so do not install that name from npm.
 
 ## Readable document reports
 

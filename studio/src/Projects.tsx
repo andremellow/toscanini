@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import { api, type Activity, type FoundFolder, type State } from "./api";
+import { Faces } from "./FlowDialogs";
+import { NewFlow, Tech } from "./Flows";
+import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, TECHNOLOGIES, type Area, type Project, type SavedFlow } from "./model";
+import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
+
+const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
+
+/** Who uses Toscanini on this computer, and with what. A project gets here from its own folder, not from a form. */
+export function Projects({ state, reload, onProject }: { state: State; reload: () => Promise<void>; onProject: (project: Project) => void }) {
+  const [activity, setActivity] = useState<Activity>({});
+  const [found, setFound] = useState<FoundFolder[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    const look = () => { if (!document.hidden) api.activity().then(setActivity, () => {}); };
+    look();
+    const timer = setInterval(look, 5000);
+    return () => clearInterval(timer);
+  }, [state.projects.length]);
+  useEffect(() => {
+    // A project started in a terminal shows up when the person comes back to this window.
+    const look = () => { if (!document.hidden) api.found().then((result) => setFound(result.folders), () => {}); };
+    const back = () => { if (!document.hidden) { reload(); look(); } };
+    look();
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [state.projects.length, reload]);
+  const bring = async (folder: FoundFolder) => {
+    setBusy(true); setProblem("");
+    try { const { areas, name, path } = await api.inspect(folder.path); await api.createProject({ name, path, areas }); await reload(); } catch (error) { setProblem(messageOf(error)); }
+    setBusy(false);
+  };
+  return (
+    <main className="page">
+      <h1>Projects</h1>
+      <p className="lead">The projects on this computer that use Toscanini. To start one, run <code>toscanini init</code> inside its folder and it shows up here. What you change here counts from the next task on.</p>
+      <Problem>{problem}</Problem>
+      <ul className="projects">{state.projects.map((project) => <Row key={project.id} state={state} project={project} now={activity[project.id]} reload={reload} onProject={onProject} />)}</ul>
+      {found.length > 0 && <section className="well found"><h3>Toscanini is installed here too</h3><p className="quiet">Bring them in to choose their flow. Nothing changes in the folder.</p>
+        <ul>{found.map((folder) => <li key={folder.path}><span><strong>{folder.name}</strong> <span className="quiet path">{folder.path}</span></span><button type="button" className="outline" disabled={busy} aria-label={`Bring in ${folder.name}`} onClick={() => bring(folder)}>Bring in</button></li>)}</ul></section>}
+      <p className="quiet foot-note">Studio keeps everything in {state.folder}, on this computer.</p>
+    </main>
+  );
+}
+
+function Row({ state, project, now, reload, onProject }: { state: State; project: Project; now?: Activity[string]; reload: () => Promise<void>; onProject: (project: Project) => void }) {
+  const [open, setOpen] = useState<"" | "edit" | "new">("");
+  const [moving, setMoving] = useState<SavedFlow | null>(null);
+  const flow = state.flows.find((other) => other.id === project.flow), shared = sharedFlows(state.flows), own = state.flows.filter((other) => other.project === project.id);
+  const changed = flow?.project ? 0 : countChanges(project.changes), running = runs(project, state.flows);
+  const techs = [...new Set(project.areas.map((area) => area.technology))], types = project.types ?? running.types.map((type) => type.id);
+  // Another flow means another base, so a project's own changes would not fit it anymore.
+  const move = (next: SavedFlow) => { setMoving(null); onProject({ ...project, flow: next.id, base: bare(next), changes: NO_CHANGES }); };
+  const choose = (id: string) => { if (id === "new") { setOpen("new"); return; } const next = state.flows.find((other) => other.id === id); if (next) { if (changed) setMoving(next); else move(next); } };
+  const toggle = (id: string) => { const next = running.types.map((type) => type.id).filter((other) => (other === id ? !types.includes(id) : types.includes(other))); onProject({ ...project, types: next.length === running.types.length ? null : next }); };
+  return (
+    <li>
+      <div><strong>{project.name}</strong><span className="quiet path">{project.path}</span>
+        {!now ? null : now.missing ? <span className="problem">The folder is not there anymore</span> : now.last ? <span>{now.last.role.replace(/[-_]/g, " ")}: {now.last.state} <span className="quiet">{ago(now.last.at)}</span></span> : <span className="quiet">{now.installed ? "No tasks yet" : "Toscanini is not installed here"}</span>}
+        <button type="button" className="link" aria-label={`Edit ${project.name}`} onClick={() => setOpen("edit")}>Name and folders</button></div>
+      <div className="uses">
+        <label htmlFor={`flow-${project.id}`}>Flow</label>
+        <div className="row"><Face face={running.icon} color={running.color} size={28} /><select id={`flow-${project.id}`} value={flow?.id ?? ""} onChange={(event) => choose(event.target.value)}>
+          {!flow && <option value="">Its flow is gone</option>}
+          <optgroup label="Shared">{shared.map((other) => <option key={other.id} value={other.id}>{other.name}</option>)}</optgroup>
+          <optgroup label={`Only for ${project.name}`}>{own.map((other) => <option key={other.id} value={other.id}>{other.name}</option>)}<option value="new">+ New flow, only here…</option></optgroup></select>
+          <a className="outline" href={`#/project/${project.id}`} aria-label={`Open the flow of ${project.name}`}>Open</a>
+          <span className="quiet">{flow?.project ? "Only for this project" : `${changed ? `${changed} ${changed === 1 ? "change" : "changes"} only here` : "Shared"}${flow && isBehind(project, flow) ? ", and the shared one has something new" : ""}`}</span></div>
+        <span>Work</span><div className="chips" role="group" aria-label={`Types of work in ${project.name}`}>{running.types.map((type) => { const on = types.includes(type.id); return <button key={type.id} type="button" className="chip" aria-pressed={on} disabled={on && types.length === 1} title={on && types.length === 1 ? "Keep at least one" : undefined} onClick={() => toggle(type.id)}>{type.name}</button>; })}</div>
+        <span>Technology</span><div className="chips">{techs.map((id) => <Tech key={id} id={id} />)}{!techs.length && <span className="quiet">None chosen</span>}<button type="button" className="link" aria-label={`Change the technologies of ${project.name}`} onClick={() => setOpen("edit")}>Change</button></div>
+        <span /><Faces flow={running} />
+      </div>
+      {open === "edit" && <EditProject project={project} owned={own.length} onClose={() => setOpen("")} onSave={(next) => { onProject(next); setOpen(""); }} onRemove={async () => { await api.removeProject(project.id); await reload(); }} />}
+      {open === "new" && <NewFlow state={state} project={project} from={{ start: "copy" }} reload={reload} onClose={() => setOpen("")} onDone={(made) => { setOpen(""); move(made); }} />}
+      {moving && <Dialog title={`Move ${project.name} to ${moving.name}?`} onClose={() => setMoving(null)}><p>The changes made only in {project.name} do not come along.</p><div className="row foot"><button type="button" className="solid" onClick={() => move(moving)}>Move</button><button type="button" className="outline" onClick={() => setMoving(null)}>Stay</button></div></Dialog>}
+    </li>
+  );
+}
+
+function Areas({ areas, onChange }: { areas: Area[]; onChange: (areas: Area[]) => void }) {
+  return (
+    <div className="areas">
+      {areas.map((area, at) => <div key={at} className="row"><input className="mono" aria-label="Folder inside the project" value={area.dir} onChange={(event) => onChange(areas.with(at, { ...area, dir: event.target.value }))} /><select aria-label={`Technology of ${area.dir}`} value={area.technology} onChange={(event) => onChange(areas.with(at, { ...area, technology: event.target.value }))}>{Object.entries(TECHNOLOGIES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select><button type="button" className="link" aria-label={`Remove ${area.dir}`} onClick={() => onChange(areas.toSpliced(at, 1))}>Remove</button></div>)}
+      <button type="button" className="link" onClick={() => onChange([...areas, { dir: areas.length ? "" : "/", technology: "other" }])}>Add a technology</button>
+    </div>
+  );
+}
+
+function EditProject({ project, owned, onClose, onSave, onRemove }: { project: Project; owned: number; onClose: () => void; onSave: (project: Project) => void; onRemove: () => Promise<void> }) {
+  const [name, setName] = useState(project.name);
+  const [areas, setAreas] = useState(project.areas);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (asking) return <Confirm title={`Take ${project.name} out of Studio?`} action="Take out" onClose={() => setAsking(false)} onYes={() => { setAsking(false); onRemove().catch((error) => setProblem(messageOf(error))); }}>The folder stays as it is. {owned ? "The flow made only for it goes with it." : "What you changed in the flow only for it goes with it."} So does what your team learned only there.</Confirm>;
+  return (
+    <Dialog title={project.name} onClose={onClose}>
+      <form onSubmit={(event) => { event.preventDefault(); onSave({ ...project, name: name.trim(), areas: areas.map((area) => ({ ...area, dir: area.dir.trim() || "/" })) }); }}>
+        <label className="stack">Name<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
+        <h3>Technologies, by folder</h3><Areas areas={areas} onChange={setAreas} />
+        <Problem>{problem}</Problem>
+        <div className="row foot"><button className="solid" disabled={!name.trim()}>Save</button><span className="space" /><button type="button" className="link" onClick={() => setAsking(true)}>Take out of Studio</button></div>
+      </form>
+    </Dialog>
+  );
+}

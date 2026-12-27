@@ -1,0 +1,366 @@
+// One task going through the flow. This file decides what runs next; the coding agent does not.
+//
+//   .toscanini/runtime/tasks/<id>/task.json   the task, with the flow as it was when it started
+//   .toscanini/runtime/tasks/<id>/briefs/     what each agent reads before it starts
+//   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
+//   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
+
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { slugify } from "../studio/flow.mjs";
+import { agentsIn, canBlock, joining, technologiesOf, whyOut } from "./join.mjs";
+import { digest, git, json, locked, PREFIX, readJson, write } from "./common.mjs";
+import { flowDigest, readFlow, typesOf } from "./project.mjs";
+import { codexName } from "./render.mjs";
+
+const ROUNDS = 3;
+const runtime = (root) => join(root, ".toscanini", "runtime");
+const folder = (root, id) => join(runtime(root), "tasks", id);
+const relative = (id, name) => `.toscanini/runtime/tasks/${id}/${name}`;
+const now = () => new Date().toISOString();
+const safe = (value) => String(value).replace(/[^\w.-]/g, "_").slice(0, 120);
+
+export const readTask = (root, id) => readJson(join(folder(root, id), "task.json"));
+const save = (root, task) => write(join(folder(root, task.id), "task.json"), json(task));
+const sessionFile = (root, id) => join(runtime(root), "sessions", `${safe(id)}.json`);
+export const readSession = (root, id) => (id ? readJson(sessionFile(root, id), {}) : {});
+export const saveSession = (root, id, value) => write(sessionFile(root, id), json(value));
+export const inTurn = (root, work) => locked(runtime(root), work);
+
+export function openTasks(root) {
+  const dir = join(runtime(root), "tasks");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).map((id) => readTask(root, id)).filter((task) => task && ["open", "waiting"].includes(task.status));
+}
+
+/** The task of a session. One started without saying its session is taken by the first session that asks. */
+export function sessionTask(root, session) {
+  const known = readSession(root, session);
+  if (known.task) return readTask(root, known.task);
+  const free = openTasks(root).filter((task) => !task.session);
+  if (!session || free.length !== 1) return null;
+  const [task] = free;
+  task.session = session;
+  save(root, task);
+  saveSession(root, session, { ...known, task: task.id });
+  return task;
+}
+
+function log(root, task, agent, state, summary) {
+  const event = { timestamp: now(), runId: task.id, agent, role: agent, event: state === "active" ? "started" : "completed", state, summary: summary.replace(/\s+/g, " ").slice(0, 240) };
+  appendFileSync(join(runtime(root), "events.jsonl"), `${JSON.stringify(event)}\n`);
+}
+
+// ---- what changed in the project
+
+const OURS = /^(\.toscanini\/|\.claude\/(agents\/toscanini-|settings\.json$)|\.codex\/(agents\/toscanini-|hooks\.json$))/;
+const hashOf = (path) => { try { return statSync(path).isFile() ? digest(readFileSync(path)) : "folder"; } catch { return "gone"; } };
+const listed = (out) => (out ?? "").split("\0").filter(Boolean);
+
+function dirty(root, base) {
+  const changed = git(root, ["diff", "--name-only", "--no-renames", "-z", base ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--"]);
+  if (changed === null) return null;
+  const files = [...new Set([...listed(changed), ...listed(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => !OURS.test(path)).sort();
+  return Object.fromEntries(files.map((path) => [path, hashOf(join(root, path))]));
+}
+/** The files this task changed, with their content now. Null outside Git, where nobody can tell. */
+function changed(root, task) {
+  const all = task.git ? dirty(root, task.base) : null;
+  return all && Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
+}
+
+// ---- moving through the steps
+
+const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits)); return at < 0 ? 0 : at; };
+export const currentStep = (task) => task.flow.steps[task.at];
+export const findAgent = (task, id) => agentsIn(task.flow).find((agent) => agent.id === id);
+export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
+const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
+
+function facts(root, task) {
+  // Before code is written there is no diff, so the files are the ones the task says it will change.
+  const files = task.at <= buildAt(task.flow) ? task.planned : task.git ? Object.keys(changed(root, task)) : task.planned;
+  return { type: task.type, technologies: task.areas.length ? technologiesOf(task.areas) : null, files };
+}
+
+function pass(root, task, step) {
+  task.history.push({ step: step.id, name: step.name, at: now(), results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out });
+  task.findings = task.findings.filter((finding) => finding.step !== step.id);
+  task.at += 1;
+  task.joined = null;
+}
+
+/** Goes as far as it can without an agent or a person, and leaves the task saying what it needs. */
+function advance(root, task) {
+  task.needs = null;
+  while (task.status === "open") {
+    const step = currentStep(task);
+    if (!step) return finish(root, task);
+    if (!task.joined) {
+      const facts_ = facts(root, task);
+      if (!facts_.files && task.git && step.agents.some((agent) => agent.when.globs)) { task.needs = "files"; return; }
+      const joined = joining(step, facts_);
+      task.joined = joined.map((agent) => agent.id);
+      task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => ({ agent: agent.id, why: whyOut(task.flow, step, agent, facts_) }));
+      for (const id of task.joined) delete task.results[id];
+    }
+    if (pending(task).length) return;
+    const rejected = task.joined.map((id) => findAgent(task, id)).filter((agent) => task.results[agent.id].verdict === "reject" && !task.results[agent.id].accepted);
+    const blocking = rejected.filter((agent) => agent.onReject !== "warn");
+    if (!blocking.length) {
+      // Where nobody joined there is nothing to approve. A step with no agents at all is a stop made only for the person.
+      if (step.approval && !task.approved?.[step.id] && (task.joined.length || !step.agents.length)) {
+        wait(task, { step: step.id, approval: true, findings: [] });
+        return;
+      }
+      if (step.agents.some((agent) => agent.edits)) task.built = task.git ? changed(root, task) : null;
+      pass(root, task, step);
+      continue;
+    }
+    const targets = blocking.map((agent) => stepNamed(task, agent.onReject));
+    const findings = blocking.map((agent) => ({ agent: agent.id, step: step.id, text: task.results[agent.id].text }));
+    task.rounds[step.id] = (task.rounds[step.id] ?? 0) + 1;
+    if (targets.some((at) => at < 0 || at >= task.at) || task.rounds[step.id] >= ROUNDS) {
+      wait(task, { step: step.id, findings, tired: task.rounds[step.id] >= ROUNDS });
+      return;
+    }
+    goBack(task, Math.min(...targets), findings);
+  }
+}
+
+function wait(task, question) {
+  Object.assign(task, { status: "waiting", question, heard: null });
+}
+
+function goBack(task, to, findings) {
+  const from = currentStep(task);
+  task.history.push({ step: from.id, name: from.name, at: now(), back: task.flow.steps[to].id, results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out });
+  task.findings = findings;
+  for (const step of task.flow.steps.slice(to)) delete task.approved?.[step.id];
+  for (const step of task.flow.steps.slice(to)) for (const agent of step.agents) delete task.results[agent.id];
+  task.at = to;
+  task.joined = null;
+}
+
+function finish(root, task) {
+  task.status = "finished";
+  task.finished = now();
+  const files = task.git ? changed(root, task) : null, notes = [];
+  if (files && task.built) {
+    const after = [...new Set([...Object.keys(files), ...Object.keys(task.built)])].filter((path) => files[path] !== task.built[path]);
+    if (after.length) notes.push(`Changed after the last step that edits code, so the checks may not have seen it: ${after.slice(0, 8).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
+  }
+  if (files) {
+    const real = { type: task.type, technologies: task.areas.length ? technologiesOf(task.areas) : null, files: Object.keys(files) };
+    for (const step of task.flow.steps.slice(0, buildAt(task.flow) + 1)) {
+      const last = task.history.findLast((entry) => entry.step === step.id);
+      const missed = joining(step, real).filter((agent) => last?.out.some((entry) => entry.agent === agent.id));
+      for (const agent of missed) notes.push(`${agent.name} stayed out of ${step.name}, but the files that changed are ones it is for.`);
+    }
+  }
+  if (!task.git) notes.push("This project is not in Git, so Toscanini could not see which files changed.");
+  task.notes = notes;
+  write(join(folder(root, task.id), "report.md"), report(task));
+  log(root, task, "toscanini", "completed", `Finished: ${task.title}`);
+}
+
+// ---- commands
+
+export function start(root, { title, type, session, tool, lessons = {} }) {
+  const saved = readFlow(root), types = typesOf(saved);
+  if (!title?.trim()) throw new Error('Give the task a short title: toscanini task start "<title>" --type <type>');
+  if (types.length && !types.some((item) => item.id === type)) throw new Error(`Say the type of work with --type: ${types.map((item) => item.id).join(", ")}`);
+  if (!saved.flow.steps.some((step) => step.agents.length)) throw new Error("This flow has no agents yet. Add some in Toscanini Studio.");
+  const known = readSession(root, session), current = known.task && readTask(root, known.task);
+  if (current && ["open", "waiting"].includes(current.status)) throw new Error(`"${current.title}" is still open in this session. Finish it, or close it with 'toscanini task cancel "<reason>"' if the person asks.`);
+  const inGit = git(root, ["rev-parse", "--is-inside-work-tree"]) !== null;
+  const base = inGit ? git(root, ["rev-parse", "--verify", "HEAD"])?.trim() ?? null : null;
+  const stamp = now().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
+  let id = `${stamp}-${slugify(title, "task").slice(0, 32).replace(/-+$/, "")}`;
+  while (existsSync(folder(root, id))) id += "x";
+  const task = {
+    schemaVersion: 1, id, title: title.trim(), type: types.length ? type : null, status: "open", started: now(), session: session ?? null, tool: known.tool ?? tool ?? null, lessons,
+    flowDigest: flowDigest(saved), flow: saved.flow, areas: saved.areas, git: inGit, base, before: (inGit && dirty(root, base)) || {},
+    planned: null, at: 0, joined: null, out: [], results: {}, rounds: {}, findings: [], answers: [], history: [], running: {}, notes: [], stops: 0,
+  };
+  advance(root, task);
+  save(root, task);
+  if (session) saveSession(root, session, { ...known, task: id, skip: null });
+  log(root, task, "toscanini", "active", `Started: ${task.title}`);
+  return task;
+}
+
+export function planFiles(root, task, files) {
+  if (!files.length) throw new Error("Name the files or folders you expect to change");
+  task.planned = [...new Set([...(task.planned ?? []), ...files])];
+  // Somebody left out for the files may join now, if the step has not moved on.
+  if (task.joined && task.at <= buildAt(task.flow) && !Object.keys(task.running).length && !task.joined.some((id) => task.results[id])) task.joined = null;
+  return move(root, task);
+}
+
+export function move(root, task) {
+  task.asking = null;
+  if (task.status === "open") advance(root, task);
+  save(root, task);
+  return task;
+}
+
+/** The coding agent reports by itself when its subagents run, so nobody has to be believed. */
+export const watched = (root, task) => Boolean(readSession(root, task.session).seen);
+
+/** The main agent needs a word from the person in the middle of a step, so it may end its turn. */
+export function ask(root, task, question) {
+  if (!question?.trim()) throw new Error("Write the question for the person");
+  task.asking = question.trim();
+  save(root, task);
+}
+
+export function declare(root, task, id, verdict, text, { unseen }) {
+  if (!["approve", "reject"].includes(verdict)) throw new Error("The verdict is approve or reject");
+  if (!text?.trim()) throw new Error("Add the agent's final message");
+  if (!pending(task).includes(id)) throw new Error(`${id} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
+  if (watched(root, task) && !unseen) throw new Error(`Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes, and it has not seen one yet. Start it. If it did run and was not seen, repeat this with --unseen, and the report will say so.`);
+  record(root, task, id, { verdict, text, witnessed: false });
+}
+
+/** Keeps a verdict. `witnessed` means the coding agent itself reported that the subagent ran and what it said. */
+export function record(root, task, id, { verdict, text, witnessed }) {
+  if (task.status !== "open" || !pending(task).includes(id)) return false;
+  task.results[id] = { verdict, text: text.trim().slice(0, 20_000), witnessed, at: now() };
+  task.stops = 0;
+  log(root, task, id, verdict === "approve" ? "completed" : "blocked", `${verdict === "approve" ? "Approved" : "Rejected"}: ${text}`);
+  save(root, task);
+  return true;
+}
+
+export function answer(root, task, words, { go }) {
+  if (task.status !== "waiting") throw new Error("This task is not waiting for the person");
+  if (!words?.trim()) throw new Error("Write what the person decided, in their words");
+  if (watched(root, task) && !task.heard) throw new Error("The person has not answered yet. Ask them, end your turn, and record this only after they reply.");
+  const step = currentStep(task), { findings, approval } = task.question;
+  // Their own message is kept as it came. What the main agent understood from it is only used when no message was seen.
+  task.answers.push({ step: step.id, words: task.heard ?? words.trim(), go, heard: Boolean(task.heard), approval: Boolean(approval), at: now() });
+  if (approval && go === "on") task.approved = { ...task.approved, [step.id]: true };
+  task.status = "open";
+  task.question = null;
+  task.rounds[step.id] = 0;
+  if (go === "on") for (const { agent } of findings) task.results[agent].accepted = true;
+  else {
+    const at = go === "again" ? task.at : task.flow.steps.findIndex((item) => item.id === go);
+    if (at < 0 || at > task.at) { throw new Error(`Go back to one of: ${task.flow.steps.slice(0, task.at + 1).map((item) => item.id).join(", ")}`); }
+    goBack(task, at, findings);
+  }
+  return move(root, task);
+}
+
+/** A message the person really sent while the task waited for them. */
+export function hear(root, task, words) {
+  if (task.status !== "waiting" || !words?.trim()) return;
+  task.heard = [task.heard, words.trim().slice(0, 4000)].filter(Boolean).join("\n");
+  save(root, task);
+}
+
+export function cancel(root, task, reason) {
+  if (!reason?.trim()) throw new Error("Say why the person wants to stop this task");
+  Object.assign(task, { status: "cancelled", reason: reason.trim(), finished: now() });
+  save(root, task);
+  log(root, task, "toscanini", "completed", `Cancelled: ${reason}`);
+}
+
+export function skip(root, session, reason) {
+  if (!reason?.trim()) throw new Error("Write the person's reason to work without the flow");
+  if (!session) throw new Error("Say which session this is, with --session");
+  saveSession(root, session, { ...readSession(root, session), task: null, skip: { reason: reason.trim(), at: now() } });
+  appendFileSync(join(runtime(root), "events.jsonl"), `${JSON.stringify({ timestamp: now(), runId: safe(session), agent: "toscanini", role: "toscanini", event: "progress", state: "waiting", summary: `Without the flow: ${reason}`.slice(0, 240) })}\n`);
+}
+
+// ---- words for the coding agent and the person
+
+function brief(root, task, agent) {
+  const step = currentStep(task), type = task.flow.types.find((item) => item.id === task.type)?.name;
+  const files = task.git ? Object.keys(changed(root, task)) : [];
+  const passed = task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results.map((result) => ({ ...result, step: entry.step, name: entry.name })));
+  // Reviewers do not read each other's opinions, so each one looks with its own eyes. What was planned they do need.
+  const early = passed.filter((result, at) => task.flow.steps.findIndex((item) => item.id === result.step) < buildAt(task.flow) && passed.findLastIndex((other) => other.agent === result.agent) === at);
+  const fix = task.findings.filter((finding) => agent.edits || finding.agent === agent.id || task.flow.steps.findIndex((item) => item.id === finding.step) > task.at);
+  const lessons = task.lessons?.[agent.id] ?? [], own = lessons.filter((lesson) => !lesson.everywhere), general = lessons.filter((lesson) => lesson.everywhere);
+  const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
+  // Not every coding agent starts the one that was asked for, so the brief can turn any helper into it.
+  const file = task.tool === "codex" ? `.codex/agents/${PREFIX}${agent.id}.toml` : `.claude/agents/${PREFIX}${agent.id}.md`;
+  return [
+    `# Brief for ${agent.name}`,
+    `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step, read \`${file}\` completely first and follow it as your own.`,
+    general.length ? `## What you have learned\n\n${lines(general)}` : "",
+    own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",
+    task.answers.length ? `## What the person decided\n\n${task.answers.map((item) => `- ${item.words}`).join("\n")}` : "",
+    early.length ? `## Agreed before the code\n\n${early.map((item) => `### ${findAgent(task, item.agent).name}\n\n${item.text}`).join("\n\n")}` : "",
+    fix.length ? `## Must be fixed or answered now\n\n${fix.map((item) => `### From ${findAgent(task, item.agent).name}\n\n${item.text}`).join("\n\n")}` : "",
+    files.length ? `## Files this task changed so far\n\n${task.base ? `Compare with commit ${task.base.slice(0, 12)}: \`git diff ${task.base.slice(0, 12)}\`. New files are not in that diff.\n\n` : ""}${files.slice(0, 200).map((file) => `- ${file}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n") + "\n";
+}
+
+export function say(root, task) {
+  const flag = task.session ? ` --session ${task.session}` : "";
+  const step = currentStep(task), where = step && `Step ${task.at + 1} of ${task.flow.steps.length}: ${step.name}`;
+  if (task.status === "finished") return `The task is finished: every step of the flow passed.\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.`;
+  if (task.status === "cancelled") return `This task was cancelled: ${task.reason}`;
+  if (task.status === "waiting") {
+    const { findings, tired, approval } = task.question;
+    const earlier = task.flow.steps.slice(0, task.at).map((item) => item.id).join("|");
+    if (approval) return `${where}. This step is done, and the person asked to approve it before the task goes on.
+
+${task.joined.map((id) => `${findAgent(task, id).name} says:\n${task.results[id].text}`).join("\n\n") || "This step has no agents. It is a stop for the person to look at the work so far."}
+
+Show the person this result in simple words, ask if they approve it, and end your turn. Wait for their reply: a message about something else is not an approval. Then record it:
+- they approve: toscanini task answer "<their words>" --go-on${flag}
+- they want something different: toscanini task answer "<their words>" --again${flag}${earlier ? `\n- they want to go back to an earlier step: toscanini task answer "<their words>" --back <${earlier}>${flag}` : ""}`;
+    return `${where}. The task stops here until the person decides.${tired ? ` It was rejected ${ROUNDS} times in this step.` : ""}
+
+${findings.map((item) => `${findAgent(task, item.agent).name} says:\n${item.text}`).join("\n\n")}
+
+Ask the person, with these findings in simple words, and end your turn. Do not decide for them. Then record what they said:
+- to do this step again with their answer: toscanini task answer "<their words>" --again${flag}
+- to go back to an earlier step: toscanini task answer "<their words>" --back <${task.flow.steps.slice(0, task.at).map((item) => item.id).join("|") || step.id}>${flag}
+- only if they accept it as it is: toscanini task answer "<their words>" --go-on${flag}`;
+  }
+  if (task.needs === "files") return `${where}. Who joins depends on which files change.
+
+Look at the project, without changing anything, and name the files or folders you expect to change, existing or new:
+  toscanini task files <path> [<path>...]${flag}`;
+  const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
+  for (const agent of agents) write(join(folder(root, task.id), "briefs", `${agent.id}.md`), brief(root, task, agent));
+  const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];
+  return `${where}. Task: ${task.title}
+${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}
+Start ${agents.length > 1 ? "these agents now, at the same time, each one" : "this agent now"} as a subagent${task.tool === "codex" ? ', with agent_type and task_name both set to the name below and fork_turns set to "none"' : " with this exact name"}:
+${agents.map((agent) => `- ${task.tool === "codex" ? codexName(agent.id) : PREFIX + agent.id}${task.tool ? "" : ` (${codexName(agent.id)} in Codex)`} — tell it to read ${relative(task.id, `briefs/${agent.id}.md`)} first, then add the person's request in their words and any file they pointed to`).join("\n")}
+${task.out.length ? `\nStaying out: ${task.out.map((item) => `${findAgent(task, item.agent).name} (${item.why})`).join("; ")}.\n` : ""}${task.findings.length ? "\nThe task came back to this step. The brief has what must be fixed.\n" : ""}
+Do not add your own opinion of the work, and do not do it yourself. When ${agents.length > 1 ? "all of them have" : "it has"} finished:
+${live ? "" : `${agents.map((agent) => `  toscanini task done ${agent.id} approve|reject "<its final message>"${flag}`).join("\n")}\n`}  toscanini task next${flag}`;
+}
+
+export function report(task) {
+  const name = (id) => findAgent(task, id)?.name ?? id;
+  const type = task.flow.types.find((item) => item.id === task.type)?.name;
+  const results = task.history.flatMap((entry) => entry.results);
+  const unseen = results.filter((result) => !result.witnessed).length;
+  const lines = task.history.map((entry) => {
+    const ran = entry.results.map((result) => `${name(result.agent)} ${result.verdict === "approve" ? "approved" : result.accepted ? "rejected, and the person accepted it" : "rejected"}${result.witnessed ? "" : " (declared, not seen)"}`);
+    const out = entry.out.map((item) => `${name(item.agent)} stayed out, ${item.why}`);
+    return `- ${entry.name}: ${[ran.join(", ") || "nobody joined", ...out].join("; ")}.${entry.back ? ` Went back to ${task.flow.steps.find((step) => step.id === entry.back)?.name}.` : ""}`;
+  });
+  const warnings = task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results).filter((result) => result.verdict === "reject").map((result) => `- ${name(result.agent)}: ${result.text.replace(/\s*VERDICT:.*$/s, "").replace(/\s+/g, " ").slice(0, 600)}`);
+  const notes = [...task.notes, ...(unseen ? [`${unseen} of ${results.length} verdicts were declared by the main agent. Toscanini did not see those agents run.`] : [])];
+  return `# ${task.title}\n\n${type ? `${type}, with` : "With"} the flow "${task.flow.name}".\n\n${lines.join("\n")}\n${warnings.length ? `\n## Rejected but not blocking\n\n${warnings.join("\n")}\n` : ""}${task.answers.length ? `\n## Decided by the person\n\n${task.answers.map((item) => `- ${item.approval && item.go === "on" ? `Approved ${task.flow.steps.find((step) => step.id === item.step)?.name}: ` : ""}${item.words.replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`).join("\n")}\n` : ""}${notes.length ? `\n## Notes\n\n${notes.map((note) => `- ${note}`).join("\n")}\n` : ""}`;
+}
+
+/** Old tasks and sessions are only useful for a while. */
+export function sweep(root, days = 30) {
+  for (const name of ["sessions", "tasks"]) {
+    const dir = join(runtime(root), name);
+    if (!existsSync(dir)) continue;
+    for (const item of readdirSync(dir)) {
+      try { if (Date.now() - statSync(join(dir, item)).mtimeMs > days * 86_400_000) rmSync(join(dir, item), { recursive: true, force: true }); } catch {}
+    }
+  }
+}

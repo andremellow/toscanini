@@ -6,6 +6,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflow = resolve(root, "scripts", "workflow.py");
@@ -26,25 +27,29 @@ function usage() {
   console.log(`Toscanini
 
 Usage:
+  toscanini init [--flow NAME] [--for claude,codex] [--replace] [--dry-run]
+                                       use one of your flows in this project
+  toscanini studio [--port PORT] [--lan] [--no-open]
+                                       design flows and see your projects
+  toscanini update [--from studio|project] [--dry-run]
+                                       bring the project's files up to date
+  toscanini doctor                     check the project's files
+  toscanini remove [--dry-run]         take Toscanini out of this project
+  toscanini task --help                what your coding agent runs during a task
+  toscanini setup                      prepare this computer
+  toscanini upgrade [--from github|FILE]  install a new version of Toscanini
   toscanini report --manifest PATH [--target PATH] [--serve] [--port PORT]
   toscanini --version
+
+With fixed agents, the earlier version:
+  toscanini init --classic [--yes] [--target PATH]
   toscanini version [--target PATH]
-  toscanini init [--yes] [--target PATH]
-  toscanini adapter add <name> [--target PATH] [--dry-run]
-  toscanini adapter remove <name> [--target PATH] [--dry-run]
-  toscanini adapter list [--target PATH]
-  toscanini agent enable <name> [--target PATH] [--dry-run]
-  toscanini agent disable <name> [--target PATH] [--dry-run]
-  toscanini agent list [--target PATH]
-  toscanini agent select [--target PATH] [--dry-run]
+  toscanini adapter add|remove <name> | list [--target PATH] [--dry-run]
+  toscanini agent enable|disable <name> | list | select [--target PATH] [--dry-run]
   toscanini assurance [fast|standard|critical] [--target PATH] [--dry-run]
   toscanini laravel boost [optional|required] [--target PATH] [--dry-run]
-  toscanini ui [--target PATH]
-  toscanini analyze [--target PATH]
-  toscanini inspect [--target PATH]
-  toscanini doctor [--target PATH]
+  toscanini ui | analyze | inspect | doctor | update [--target PATH]
   toscanini verify [--target PATH] [--run-id ID]
-  toscanini update [--target PATH] [--dry-run]
 
 Built-in adapters: ${builtInAdapters.join(", ")}
 Built-in agents: ${builtInAgents.join(", ")}
@@ -60,6 +65,7 @@ function parse(argv) {
     if (value === "--target") options.target = argv[++index];
     else if (value === "--run-id") options.runId = argv[++index];
     else if (value === "--dry-run") options.dryRun = true;
+    else if (value === "--classic") continue;
     else if (value === "--yes" || value === "-y") options.yes = true;
     else if (value === "--version" || value === "-v") options.version = true;
     else if (value === "--help" || value === "-h") options.help = true;
@@ -106,7 +112,7 @@ function showVersion(target, short = false) {
 
 function configuration(target) {
   const installed = manifest(target);
-  if (!installed) throw new Error(`Toscanini is not installed in ${target}. Run 'toscanini init' first.`);
+  if (!installed) throw new Error(`Toscanini is not installed in ${target}. Run 'toscanini init --classic' first.`);
   const current = installed.configuration ?? {};
   const configuredAgents = (current.agents ?? builtInAgents).map((agent) => agent === "test-expert" ? "test-analyst" : agent === "architecture-reviewer" ? "architect" : agent);
   return {
@@ -184,7 +190,7 @@ function telemetryState(event) {
 
 function terminalSnapshot(target, frame = 0) {
   const installed = manifest(target);
-  if (!installed) throw new Error(`Toscanini is not installed in ${target}. Run 'toscanini init' first.`);
+  if (!installed) throw new Error(`Toscanini is not installed in ${target}. Run 'toscanini init --classic' first.`);
   const config = installed.configuration ?? { adapters: [], agents: builtInAgents, extensions: [] };
   if (!config.adapters?.includes("terminal-ui")) throw new Error("The terminal-ui adapter is disabled. Run 'toscanini adapter add terminal-ui'.");
   const detected = inspect(target);
@@ -433,10 +439,39 @@ function laravelBoost(target, policy, dryRun) {
   if (result.status !== 0) process.exitCode = result.status;
 }
 
+/** Commands of a project that uses a flow. The ones after them belong to the earlier version, with fixed agents. */
+async function flowCommands([command, ...args]) {
+  const flow = () => import("./flow/cli.mjs");
+  if (command === "hook") return (await flow()).hookCommand(args[0]);
+  if (command === "task") return (await flow()).taskCommand(args);
+  if (command === "setup") return (await flow()).setupCommand();
+  if (command === "upgrade") return (await flow()).upgradeCommand(args);
+  if (command === "init" && !args.includes("--classic") && !args.includes("--help") && !args.includes("-h")) return (await flow()).initCommand(args);
+  if (["update", "doctor", "remove"].includes(command) && !args.includes("--help") && !args.includes("-h")) {
+    const at = args.indexOf("--target"), { projectRoot } = await import("./flow/common.mjs");
+    const root = projectRoot(at >= 0 ? args[at + 1] : ".");
+    if (!root && command === "remove") throw new Error("There is no Toscanini flow in this project.");
+    if (!root) return false;
+    const { values } = parseArgs({ args, options: { target: { type: "string" }, "dry-run": { type: "boolean", default: false }, from: { type: "string" }, force: { type: "boolean", default: false } }, strict: true });
+    const options = { dryRun: values["dry-run"], from: values.from, force: values.force };
+    const commands = await flow();
+    if (command === "update") await commands.updateCommand(root, options);
+    else if (command === "doctor") commands.doctorCommand(root);
+    else commands.removeCommand(root, options);
+    return true;
+  }
+  return false;
+}
+
 async function main() {
+  if ((await flowCommands(process.argv.slice(2))) !== false) return;
   if (process.argv[2] === "report") {
     const { reportCommand } = await import("./report.mjs");
     return reportCommand(process.argv.slice(3));
+  }
+  if (process.argv[2] === "studio") {
+    const { studioCommand } = await import("./studio.mjs");
+    return studioCommand(process.argv.slice(3));
   }
   const { positional, options } = parse(process.argv.slice(2));
   if (options.version) return showVersion(options.target, true);

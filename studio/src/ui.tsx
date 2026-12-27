@@ -1,0 +1,45 @@
+import { useEffect, useRef, type ReactNode } from "react";
+
+export { Face } from "./Face";
+
+const ICONS = { check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", close: "M1 1L9 9M9 1L1 9", down: "M1 3.5L5 7L9 3.5", swap: "M1 3H8L6 1M9 7H2L4 9", undo: "M3.5 1L1 3.5L3.5 6M1.5 3.5H6A2.500 2.500 0 0 1 6 8.500H4" };
+export function Icon({ name, size = 10 }: { name: keyof typeof ICONS; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
+}
+
+/** Asks before something is thrown away. */
+export function Confirm({ title, action, onYes, onClose, children }: { title: string; action: string; onYes: () => void; onClose: () => void; children: ReactNode }) {
+  return <Dialog title={title} onClose={onClose}><p>{children}</p><div className="row foot"><button type="button" className="danger" onClick={onYes}>{action}</button><button type="button" className="outline" autoFocus onClick={onClose}>Keep it</button></div></Dialog>;
+}
+
+/** The browser's own dialog: it traps focus, closes with Escape and gives focus back. */
+export function Dialog({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const dialog = box.current; dialog?.showModal(); return () => dialog?.close(); }, []);
+  return (
+    <dialog ref={box} className={wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <header><h2>{title}</h2><button type="button" className="round" aria-label="Close" onClick={onClose}><Icon name="close" size={12} /></button></header>
+      {children}
+    </dialog>
+  );
+}
+
+export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+  return <div className="choices" role="group" aria-label={label}>{options.map(([id, text]) => <button key={id} type="button" className="pill" aria-pressed={value === id} onClick={() => onChange(id)}>{text}</button>)}</div>;
+}
+export const Problem = ({ children }: { children: ReactNode }) => (children ? <p className="problem" role="alert">{children}</p> : null);
+export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Whether the work is in the files yet. It shows at the top and next to what is being edited. */
+export type Saving = { status: "" | "saving" | "saved" | "unsaved" | "failed"; auto: boolean; setAuto: (on: boolean) => void; save: () => void; discard: () => void };
+const STATUS = { "": "", saving: "Saving…", saved: "Saved", unsaved: "Not saved yet", failed: "Could not save" };
+export function SaveState({ saving, full = false }: { saving: Saving; full?: boolean }) {
+  const { status, auto } = saving;
+  return (
+    <div className={full ? "save full" : "save"}>
+      <span role="status" className={status === "unsaved" || status === "failed" ? "state wait" : "state"}>{status === "saved" && <Icon name="check" />}{STATUS[status]}</span>
+      {!auto && status === "unsaved" && <><button type="button" className="solid" onClick={saving.save}>Save</button>{full && <button type="button" className="link" onClick={saving.discard}>Discard</button>}</>}
+      {full && <label className="switch"><input type="checkbox" role="switch" checked={auto} onChange={(event) => saving.setAuto(event.target.checked)} />Auto save</label>}
+    </div>
+  );
+}

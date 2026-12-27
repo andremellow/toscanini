@@ -1,0 +1,46 @@
+import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
+
+export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
+export type State = {
+  version: string; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
+  skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
+};
+export type FoundFolder = { name: string; path: string };
+export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
+export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null }>;
+export type Incoming = { flow: Flow; scripts: string[] };
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+  } catch {
+    throw new Error("Studio is not running anymore. Start it again with toscanini studio.");
+  }
+  const result = await response.json().catch(() => ({ error: "Studio gave an answer this page does not understand" }));
+  if (!response.ok) throw new Error(result.error);
+  return result as T;
+}
+
+export const api = {
+  state: () => call<State>("GET", "/api/state"),
+  activity: () => call<Activity>("GET", "/api/activity"),
+  found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
+  inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
+  createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),
+  saveFlow: (id: string, rev: number, flow: Flow) => call<SavedFlow>("PUT", `/api/flows/${id}`, { rev, flow }),
+  removeFlow: (id: string) => call("DELETE", `/api/flows/${id}`, {}),
+  createProject: (project: { name: string; path: string; areas: Area[] }) => call<Project>("POST", "/api/projects", { project }),
+  saveProject: (project: Project) => call<Project>("PUT", `/api/projects/${project.id}`, { rev: project.rev, project }),
+  removeProject: (id: string) => call("DELETE", `/api/projects/${id}`, {}),
+  createMember: (member: Omit<Member, "id" | "rev">) => call<Member>("POST", "/api/members", { member }),
+  saveMember: ({ id, rev, ...member }: Member) => call<Member>("PUT", `/api/members/${id}`, { rev, member }),
+  removeMember: (id: string) => call("DELETE", `/api/members/${id}`, {}),
+  teach: (member: string, text: string, project: string) => call<Lesson>("POST", "/api/lessons", { lesson: { member, text, project } }),
+  saveLesson: ({ id, rev, text, project }: Lesson) => call<Lesson>("PUT", `/api/lessons/${id}`, { rev, lesson: { text, project } }),
+  forget: (id: string) => call("DELETE", `/api/lessons/${id}`, {}),
+  skillText: (skill: SkillRef) => call<{ text: string }>("POST", "/api/skill-text", { skill }),
+  skillsOnGitHub: (link: string) => call<{ skills: Skill[] }>("POST", "/api/github/skills", { link }),
+  flowOnGitHub: (link: string) => call<Incoming>("POST", "/api/github/flow", { link }),
+  checkFlow: (flow: unknown) => call<Incoming>("POST", "/api/check-flow", { flow }),
+};

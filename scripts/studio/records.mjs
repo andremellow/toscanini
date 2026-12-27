@@ -1,0 +1,50 @@
+// The database everything lives in: one SQLite file, one record per thing (a flow, an agent, a project).
+//
+// Each record carries its own version, the time it changed and a mark when it was deleted, and nothing is ever
+// dropped from the table. That is what a later sync needs: "what changed since", one document at a time.
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import Database from "libsql";
+
+export function openRecords(path) {
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path);
+  db.pragma("journal_mode = WAL");
+  db.pragma("busy_timeout = 5000"); // the command line and Studio may write at the same time
+  db.exec(`CREATE TABLE IF NOT EXISTS records (
+    kind TEXT NOT NULL, id TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL,
+    updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, PRIMARY KEY (kind, id));
+    CREATE INDEX IF NOT EXISTS records_parent ON records (kind, parent, deleted)`);
+  const one = db.prepare("SELECT * FROM records WHERE kind = ? AND id = ?");
+  const all = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 0 ORDER BY id");
+  const under = db.prepare("SELECT * FROM records WHERE kind = ? AND parent = ? AND deleted = 0 ORDER BY id");
+  const save = db.prepare("INSERT OR REPLACE INTO records (kind, id, parent, rev, updated_at, deleted, body) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const read = (row) => ({ id: row.id, parent: row.parent, rev: row.rev, updatedAt: row.updated_at, body: JSON.parse(row.body) });
+
+  const records = {
+    get: (kind, id) => { const row = one.get(kind, id); return row && !row.deleted ? read(row) : null; },
+    /** Also true for something deleted, so an id is never used again. */
+    known: (kind, id) => !!one.get(kind, id),
+    list: (kind, parent) => (parent === undefined ? all.all(kind) : under.all(kind, parent)).map(read),
+    /** Writes only what is different. Returns the version the record has now. */
+    put(kind, id, body, parent = "") {
+      const row = one.get(kind, id), text = JSON.stringify(body);
+      if (row && !row.deleted && row.body === text && row.parent === parent) return row.rev;
+      const rev = (row?.rev ?? 0) + 1;
+      save.run(kind, id, parent, rev, new Date().toISOString(), 0, text);
+      return rev;
+    },
+    remove(kind, id) {
+      const row = one.get(kind, id);
+      if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, new Date().toISOString(), 1, row.body);
+    },
+    /** All of it or none of it. IMMEDIATE takes the write lock before the first read, so a version check inside holds. */
+    together(work) {
+      db.exec("BEGIN IMMEDIATE");
+      try { const result = work(); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; }
+    },
+    close: () => db.close(),
+  };
+  return records;
+}

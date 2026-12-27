@@ -1,0 +1,111 @@
+// What Claude Code and Codex tell Toscanini while they work, and where it says no.
+
+import { realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { json, PREFIX, projectRoot, write } from "./common.mjs";
+import { freshen } from "./studio.mjs";
+import { currentStep, findAgent, hear, inTurn, pending, readSession, record, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+
+const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
+const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
+const store = (root, task) => write(join(root, ".toscanini", "runtime", "tasks", task.id, "task.json"), json(task));
+
+function editedFiles(input) {
+  const given = input.tool_input ?? {};
+  const patch = [given.command, given.input, given.patch].flat().filter((value) => typeof value === "string").join("\n");
+  const named = [given.file_path, given.notebook_path, given.path].filter((value) => typeof value === "string");
+  return [...named, ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
+}
+
+const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
+const verdictIn = (text) => [...String(text ?? "").matchAll(/^[\s*_`>#-]*VERDICT:\s*\**\s*(APPROVE|REJECT)/gim)].at(-1)?.[1].toLowerCase();
+const flowAgent = (type) => { const id = String(type ?? "").replaceAll("_", "-"); return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null; };
+
+function beforeEdit(root, input, tool) {
+  const files = editedFiles(input).map((path) => relative(root, real(isAbsolute(path) ? path : resolve(input.cwd ?? root, path)))).filter((path) => path && !path.startsWith("..") && !isAbsolute(path));
+  if (files.some((path) => path.startsWith(".toscanini/runtime/"))) return "Toscanini keeps the record of the task here. Use the 'toscanini task' commands.";
+  const code = files.filter((path) => !DOCUMENT.test(path));
+  if (!code.length) return null;
+  const session = input.session_id, known = readSession(root, session), task = inTurn(root, () => sessionTask(root, session));
+  if (!task || ["finished", "cancelled"].includes(task.status)) {
+    if (known.skip) return null;
+    return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""}. Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
+  }
+  if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
+  const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
+  // Codex does not say which subagent makes an edit, so there the step is checked and the agent is not.
+  const unknown = tool === "codex" && !input.agent_type;
+  if (editors.length && (unknown || editors.some((item) => item.id === agent))) return null;
+  if ((unknown || (agent && pending(task).includes(agent))) && code.every((path) => TEST.test(path))) return null;
+  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code. Start it as a subagent.`;
+  return `The task is in the ${step.name} step, where nobody changes product code. Run 'toscanini task next --session ${session}' to see what comes now.`;
+}
+
+function answersIn(response) {
+  const answers = response?.answers;
+  if (!answers || typeof answers !== "object") return "";
+  return Object.entries(answers).map(([question, answer]) => `${question} ${[answer].flat().join(", ")}`).join("\n");
+}
+
+async function handle(root, input, tool) {
+  const session = input.session_id, event = input.hook_event_name;
+  if (event === "PreToolUse") {
+    const reason = beforeEdit(root, input, tool);
+    return reason && { hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: reason } };
+  }
+  if (event === "SessionStart") {
+    sweep(root);
+    const before = readSession(root, session), busy = before.task && ["open", "waiting"].includes(readTask(root, before.task)?.status);
+    const note = busy ? "" : await freshen(root);
+    const text = inTurn(root, () => {
+      saveSession(root, session, { ...readSession(root, session), tool, seen: new Date().toISOString() });
+      const known = readSession(root, session), task = known.task && readTask(root, known.task);
+      return `This project follows a Toscanini flow, in .toscanini/flow.md. The Toscanini session of this conversation is ${session}: add --session ${session} to every 'toscanini task' command.${task && ["open", "waiting"].includes(task.status) ? ` The task "${task.title}" is open. Run 'toscanini task next --session ${session}' to continue it.` : ""}${note ? ` ${note.trim()}` : ""}`;
+    });
+    return { hookSpecificOutput: { hookEventName: event, additionalContext: text } };
+  }
+  const task = inTurn(root, () => sessionTask(root, session));
+  if (!task || !["open", "waiting"].includes(task.status)) return null;
+
+  // A reply in the conversation, or a choice in a question Claude Code shows. Notices from the tool itself are not the person.
+  const words = event === "UserPromptSubmit" ? String(input.prompt ?? "") : event === "PostToolUse" && input.tool_name === "AskUserQuestion" ? answersIn(input.tool_response) : null;
+  if (words !== null) {
+    if (words.trim() && !/^\s*<(task-notification|system-reminder|cross-session-message)/.test(words)) inTurn(root, () => hear(root, readTask(root, task.id), words));
+    return null;
+  }
+  if (event === "SubagentStart") {
+    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[input.agent_id ?? input.agent_type] = { agent: flowAgent(input.agent_type), at: Date.now() }; store(root, fresh); });
+    return null;
+  }
+  if (event === "SubagentStop") {
+    const id = flowAgent(input.agent_type), verdict = verdictIn(input.last_assistant_message), known = id && findAgent(task, id);
+    if (known && pending(task).includes(id) && !verdict && !input.stop_hook_active) return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
+    inTurn(root, () => {
+      const fresh = readTask(root, task.id);
+      delete fresh.running[input.agent_id ?? input.agent_type];
+      store(root, fresh);
+      if (known && verdict) record(root, fresh, id, { verdict, text: String(input.last_assistant_message), witnessed: true });
+    });
+    return null;
+  }
+  if (event === "Stop") {
+    if (task.status === "waiting" || task.asking) return null;
+    // An agent that works in the background wakes the conversation when it ends.
+    if (Object.values(task.running).some((item) => Date.now() - item.at < 60 * 60_000)) return null;
+    if (task.stops >= 3) return null;
+    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.stops += 1; store(root, fresh); });
+    return { decision: "block", reason: `The task "${task.title}" is not finished. Run 'toscanini task next --session ${session}' and do what it says. If you need the person to answer something first, run 'toscanini task ask "<the question>" --session ${session}', then ask them and end your turn.` };
+  }
+  return null;
+}
+
+export async function hookCommand(tool) {
+  let text = "";
+  for await (const chunk of process.stdin) text += chunk;
+  let input;
+  try { input = JSON.parse(text); } catch { return; }
+  const root = projectRoot(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd()) ?? projectRoot(input.cwd || ".");
+  if (!root || !input.session_id) return;
+  const result = await handle(root, input, tool);
+  if (result) console.log(JSON.stringify(result));
+}
