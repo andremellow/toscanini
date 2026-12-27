@@ -3,7 +3,7 @@ import { TechSelect } from "./AddAgent";
 import { api, type State } from "./api";
 import { FacePicker } from "./Face";
 import { apart, asMember, backTo, CLUES, findAgent, fileKind, FILE_KINDS, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type SkillRef, type When } from "./model";
-import { Memory, RuleList, SkillBox, type TeamActions } from "./Person";
+import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving } from "./ui";
 
 type Props = { team: TeamActions; home: Project | null; saving: Saving; state: State; flow: Flow; project: Project | null; technologies: string[]; agent: Agent; onEdit: (change: (flow: Flow) => Flow) => void; onReset: () => void; onClose: () => void };
@@ -52,7 +52,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
       <div className="hero" style={{ background: agent.color }}>
         <button type="button" className="round clear" aria-label="Close panel" onClick={onClose}><Icon name="close" size={12} /></button>
         <div className="who">{member ? <><Face face={agent.face} color={agent.color} size={64} inverted /><div><h2>{agent.name}</h2><p>{agent.about}</p></div></> : <><button type="button" className="face-button" aria-label="Change the icon" title="Change the icon" onClick={() => setFacing(true)}><Face face={agent.face} color={agent.color} size={64} inverted /><small>Change</small></button><div><input className="name" aria-label="Agent name" maxLength={60} value={agent.name} onChange={(event) => set({ name: event.target.value })} /><p>{agent.about || (agent.skill || own.length ? "" : "Follows the instruction you wrote.")}</p></div></>}</div>
-        {member && <div className="follows">From your team, the same person everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
+        {member && <div className="follows">From your team, the same teammate everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
         {project && <div className="follows">{added ? `Exists only in ${project.name}.` : mine ? <>Changed in {project.name}. <button type="button" className="link" onClick={onReset}>Back to shared</button></> : `Follows the shared flow. What you change here stays in ${project.name}.`}</div>}
 
         <SkillBox state={state} who={agent} technology={technology} onTechnology={setTechnology} onChange={member ? undefined : set} />
@@ -94,7 +94,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         <div className="moves">
           {step ? <><button type="button" disabled={at === 0} title={at ? `Into ${flow.steps[at - 1].name}` : undefined} onClick={() => onEdit((now) => nudge(now, agent.id, -1))}>Earlier</button><button type="button" disabled={at === flow.steps.length - 1} title={flow.steps[at + 1] ? `Into ${flow.steps[at + 1].name}` : undefined} onClick={() => onEdit((now) => nudge(now, agent.id, 1))}>Later</button><button type="button" onClick={() => onEdit((now) => place(now, agent, { bench: true }))}>Send to bench</button></>
             : <button type="button" onClick={() => onEdit((now) => place(now, agent, now.steps.length ? { step: now.steps.at(-1)!.id } : { gap: 0 }))}>Put in the flow</button>}
-          {member ? <button type="button" title="It keeps everything it follows, but stops sharing memory with the team" onClick={() => onEdit((now) => { const found = findAgent(now, agent.id); return found ? patchAgent(now, agent.id, apart(found, state.members)) : now; })}>Make it separate</button> : <button type="button" disabled={joining === "busy"} title="Make this the same person in every flow, with one memory" onClick={join}>Add to team</button>}
+          {member ? <button type="button" title="It keeps everything it follows, but stops sharing memory with the team" onClick={() => onEdit((now) => { const found = findAgent(now, agent.id); return found ? patchAgent(now, agent.id, apart(found, state.members)) : now; })}>Make it separate</button> : <button type="button" disabled={joining === "busy"} title="Make this the same teammate in every flow, with one memory" onClick={join}>Add to team</button>}
           <button type="button" onClick={() => setDeleting(true)}>Delete</button>
         </div>
         {joining && joining !== "busy" && <p className="hint wrong" role="alert">{joining}</p>}

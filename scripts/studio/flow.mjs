@@ -99,7 +99,7 @@ export function cleanAgent(value) {
 /** Someone of the team: who they are and all they bring to any flow. */
 export function cleanMember(value) {
   const { name, color, face, about, skill, skills, instructions, rules } = cleanAgent({ ...value, id: "member" });
-  if (!name.trim()) throw new Error("This person needs a name");
+  if (!name.trim()) throw new Error("This teammate needs a name");
   return { name, color, face, about, skill, skills, instructions, rules };
 }
 export function cleanLesson(value) {

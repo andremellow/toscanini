@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { State } from "./api";
 import { asMember, findAgent, newAgent, patchAgent, place, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
-import { SkillPicker } from "./SkillPicker";
+import { Chosen, SkillPicker } from "./SkillPicker";
 import { Choices, Dialog, Face } from "./ui";
 
 export const refOf = ({ id, title, source, repo, path, sha }: Skill) => ({ id, title, source, ...(repo ? { repo } : {}), ...(path ? { path } : {}), ...(sha ? { sha } : {}) });
@@ -64,14 +64,15 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
         </div>
       )}
       {flow.bench.length > 0 && <><p className="quiet">From the bench</p><div className="chips">{flow.bench.map((agent) => <button key={agent.id} type="button" className="chip agent" onClick={() => put(agent)}><Face face={agent.face} color={agent.color} size={20} />{agent.name}</button>)}</div></>}
-      {state.members.length > 0 && <><p className="quiet">From your team, the same person with the same memory</p><div className="chips">{state.members.map((member) => <button key={member.id} type="button" className="chip agent" onClick={() => put(newAgent(flow, member.name, { ...start, ...asMember(member) }))}><Face face={member.face} color={member.color} size={20} />{member.name}</button>)}</div></>}
+      {state.members.length > 0 && <><p className="quiet">From your team, the same teammate with the same memory</p><div className="chips">{state.members.map((member) => <button key={member.id} type="button" className="chip agent" onClick={() => put(newAgent(flow, member.name, { ...start, ...asMember(member) }))}><Face face={member.face} color={member.color} size={20} />{member.name}</button>)}</div></>}
       <p className="quiet">New agent, only for this flow</p>
       <Choices label="What it follows" value={kind} options={[["skill", "A skill"], ["text", "Just an instruction"]]} onChange={setKind} />
       <div className="pane">{kind === "skill"
         ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
         : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
+      {kind === "skill" && <Chosen skill={skill} onClear={() => setSkill(null)} />}
       {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
-      <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>Add to flow</button></form>
+      <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>{kind === "skill" && !skill ? "Add without a skill" : "Add to flow"}</button></form>
     </Dialog>
   );
 }

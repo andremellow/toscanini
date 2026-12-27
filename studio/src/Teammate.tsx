@@ -4,7 +4,7 @@ import type { State } from "./api";
 import { techName, type Agent, type Lesson, type Member, type Project, type Rule, type SkillRef } from "./model";
 import { Confirm, messageOf, Problem } from "./ui";
 
-// The parts of someone that look the same for an agent in a flow and for a person of the team.
+// The parts of someone that look the same for an agent in a flow and for a teammate.
 
 export type TeamActions = {
   edit: (id: string, patch: Partial<Member>) => void;
