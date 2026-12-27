@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
 
@@ -12,16 +13,16 @@ export function Confirm({ title, action, onYes, onClose, children }: { title: st
   return <Dialog title={title} onClose={onClose}><p>{children}</p><div className="row foot"><button type="button" className="danger" onClick={onYes}>{action}</button><button type="button" className="outline" autoFocus onClick={onClose}>Keep it</button></div></Dialog>;
 }
 
-/** The browser's own dialog: it traps focus, closes with Escape and gives focus back. */
+/** The browser's own dialog: it traps focus, closes with Escape and gives focus back. It lives outside the page's boxes, so
+    it looks the same no matter where it was opened from, like the colored top of an agent. */
 export function Dialog({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = box.current; dialog?.showModal(); return () => dialog?.close(); }, []);
-  return (
+  return createPortal(
     <dialog ref={box} className={wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header><h2>{title}</h2><button type="button" className="round" aria-label="Close" onClick={onClose}><Icon name="close" size={12} /></button></header>
       {children}
-    </dialog>
-  );
+    </dialog>, document.body);
 }
 
 export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.4
+
+- Studio: a skill found in a repository is picked at once when it is the only one, and the window always says which skill was picked. Adding without one is now said on the button.
+- Studio: the window to pick a skill shows the names again when it opens from Team or from an agent.
+- Studio: members of a team are called teammates.
+
 ## 0.10.3
 
 - Install from GitHub with one command: `npm install -g --allow-git=root github:andremellow/toscanini`. Studio's built page is now part of the repository.

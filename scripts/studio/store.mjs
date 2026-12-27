@@ -52,7 +52,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
 
   function readMember(id) {
     const saved = records.get("member", id);
-    if (!saved) throw new NotFound("Unknown person");
+    if (!saved) throw new NotFound("Unknown teammate");
     return { id, rev: saved.rev, ...cleanMember(saved.body) };
   }
   const team = () => readAll("member", readMember).items;
@@ -159,7 +159,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     projects: () => readAll("project", readProject),
     readProject,
     /** The flow a project really runs, to hand to its agents: the one it follows, with what the project changes, and all that
-        each person of the team brings. `lessons` is what the person learned that counts here; with no `project`, it counts everywhere. */
+        each teammate brings. `lessons` is what they learned that counts here; with no `project`, it counts everywhere. */
     projectFlow(id) {
       const project = readProject(id), members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
       return mapAgents(applyChanges(project.base, project.changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) }));
@@ -237,7 +237,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         records.remove("member", id);
       });
     },
-    /** Without a `project`, the lesson counts in every project this person works in. */
+    /** Without a `project`, the lesson counts in every project this teammate works in. */
     addLesson: ({ member, text, project }) => records.together(() => writeLesson(freeId("lesson", "lesson"), { member, text, project, addedAt: new Date().toISOString() })),
     saveLesson: (id, value, rev) => records.together(() => {
       const current = readLesson(id);
