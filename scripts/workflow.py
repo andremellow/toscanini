@@ -153,7 +153,7 @@ def rendered_agents(inspection: dict, adapters: list[str], agents: list[str], ex
     design = inspection["designSystemCandidates"][0] if len(inspection["designSystemCandidates"]) == 1 else "Not configured; resolve with the project owner when UI work begins"
     adapter_text = ", ".join(adapters) if adapters else "none (core workflow only)"
     agent_text = ", ".join(agents)
-    extension_text = ", ".join(path.name for path in extensions) if extensions else "none"
+    extension_text = ", ".join(extension_manifest(path)["name"] for path in extensions) if extensions else "none"
     return (text.replace("{{VERIFY_COMMAND}}", verify)
         .replace("{{DESIGN_SYSTEM_REFERENCE}}", design)
         .replace("{{ADAPTERS}}", adapter_text)
@@ -174,17 +174,29 @@ def merge_agents(existing: bytes, managed: bytes) -> bytes:
     return (text.rstrip() + ("\n\n" if text.strip() else "") + block + "\n").encode()
 
 
-def extension_files(extension: Path, target: Path) -> dict[Path, bytes]:
+def extension_manifest(extension: Path) -> dict:
     manifest_path = extension / "toscanini-extension.json"
     manifest = read_json(manifest_path)
     if not manifest or not manifest.get("name"):
         raise ValueError(f"invalid extension manifest: {manifest_path}")
+    return manifest
+
+
+def extension_agents(extension: Path) -> list[str]:
+    root = extension / "agents"
+    return sorted(source.stem for source in root.glob("*.toml")) if root.exists() else []
+
+
+def extension_files(extension: Path, target: Path, agents: list[str]) -> dict[Path, bytes]:
+    extension_manifest(extension)
     desired: dict[Path, bytes] = {}
     for source_dir, destination in (("agents", target / ".codex" / "agents"), ("skills", target / ".agents" / "skills")):
         root = extension / source_dir
         if root.exists():
             for source in root.rglob("*"):
                 if source.is_file():
+                    if source_dir == "agents" and source.suffix == ".toml" and source.stem not in agents:
+                        continue
                     desired[destination / source.relative_to(root)] = source.read_bytes()
     return desired
 
@@ -200,11 +212,16 @@ def resolve_configuration(inspection: dict, requested: list[str], disabled_agent
     unknown = sorted(set(adapters) - set(BUILT_IN_ADAPTERS))
     if unknown:
         raise ValueError(f"unknown adapter(s): {', '.join(unknown)}")
-    unknown_agents = sorted(set(disabled_agents) - set(BUILT_IN_AGENTS))
+    extensions = [Path(path).resolve() for path in extension_paths]
+    provided_agents = [name for extension in extensions for name in extension_agents(extension)]
+    collisions = sorted(set(provided_agents) & set(BUILT_IN_AGENTS))
+    if collisions:
+        raise ValueError(f"extension agent(s) shadow built-ins: {', '.join(collisions)}")
+    known_agents = list(BUILT_IN_AGENTS) + provided_agents
+    unknown_agents = sorted(set(disabled_agents) - set(known_agents))
     if unknown_agents:
         raise ValueError(f"unknown agent(s): {', '.join(unknown_agents)}")
-    agents = [agent for agent in BUILT_IN_AGENTS if agent not in disabled_agents]
-    extensions = [Path(path).resolve() for path in extension_paths]
+    agents = [agent for agent in known_agents if agent not in disabled_agents]
     return sorted(set(adapters)), agents, extensions
 
 
@@ -230,7 +247,7 @@ def desired_files(target: Path, inspection: dict, adapters: list[str], agents: l
         for source in (ROOT / "templates" / "specs").glob("*.md"):
             desired[target / ".specify" / "templates" / source.name] = source.read_bytes()
     for extension in extensions:
-        desired.update(extension_files(extension, target))
+        desired.update(extension_files(extension, target, agents))
     return desired
 
 
@@ -296,8 +313,9 @@ def install(target: Path, dry_run: bool, adapters: list[str], disabled_agents: l
         enabled_agents = {"test-analyst" if agent == "test-expert" else "architect" if agent == "architecture-reviewer" else agent for agent in previous.get("agents", BUILT_IN_AGENTS)}
         if installed_manifest.get("version") != VERSION:
             enabled_agents.add("specification-reviewer")
-        disabled_agents = [agent for agent in BUILT_IN_AGENTS if agent not in enabled_agents]
         extension_paths = previous.get("extensions", [])
+        known_agents = list(BUILT_IN_AGENTS) + [name for path in extension_paths for name in extension_agents(Path(path).resolve())]
+        disabled_agents = [agent for agent in known_agents if agent not in enabled_agents]
         assurance = previous.get("assurance", "standard")
         laravel_boost_policy = previous.get("laravelBoost", "optional")
     if assurance not in ASSURANCE_LEVELS:
