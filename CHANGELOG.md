@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
+
 ## 0.10.5
 
 - Studio: a slow search for skills in a repository no longer replaces the skill or the name you chose while waiting.

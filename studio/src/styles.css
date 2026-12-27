@@ -173,4 +173,33 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
   .two, .page.team { grid-template-columns: 1fr; } .reader { position: static; max-height: none; }
   .projects > li { grid-template-columns: 1fr; } .starts { grid-template-columns: 1fr 1fr; }
 }
+/* A phone. The flow goes from top to bottom (Column.tsx), the agent covers the screen, and everything is big enough for a finger. */
+.column { display: grid; justify-items: center; padding: 16px 16px 8px; } .column > div:not([class]) { width: 100%; } .column .end { width: 88px; }
+.between { display: grid; place-items: center; width: 100%; height: 52px; padding: 0; border: 0; background: linear-gradient(#c4c4ca, #c4c4ca) center / 1.5px 100% no-repeat; } .between span { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #c4c4ca; border-radius: 15px; background: #fff; }
+.box { display: grid; gap: 8px; padding: 6px 10px 10px; border-radius: 18px; background: #ececf0; } .box.working { box-shadow: 0 0 0 2px var(--blue); } .box .mode, .box .your-ok { justify-self: start; }
+.box-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 6px; border: 0; background: none; text-align: left; font-size: 15px; } .box-head strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.line-up { display: flex; align-items: center; gap: 12px; } .line-up .node { flex: 1; min-width: 0; height: auto; min-height: 58px; padding: 9px 12px; gap: 12px; cursor: pointer; } .line-up .words > * { white-space: normal; overflow-wrap: anywhere; } .line-up .words strong { font-size: 15px; }
+.note { font-size: 12px; color: #1d44a8; } .note.here { color: var(--ink); font-weight: 600; } .returns { padding: 0 6px; font-size: 13px; color: #a33a08; }
+@media (max-width: 700px) {
+  input:not([type="checkbox"], [type="file"]), select, textarea, .mono { font-size: 16px !important; } /* below 16px, an iPhone zooms in on every field */
+  input:not([type="checkbox"], [type="file"]), select, .solid, .outline, .blue, .danger, .pill, .on-hero { height: 44px; } .pill, .solid, .outline, .blue { border-radius: 22px; }
+  .chip, .chip.agent, select.chip.add { height: 40px; border-radius: 20px; } .link { display: inline-flex; align-items: center; min-height: 40px; } .hero input.name { height: 44px; font-size: 20px !important; } .hero input.about-line { height: 40px; } .examples .chip { min-height: 40px; } select.chip.add { max-width: 240px; } .round { width: 44px; height: 44px; border-radius: 22px; }
+  .switch { min-height: 44px; } .switch input { width: 46px; height: 28px; border-radius: 14px; } .switch input::after { width: 24px; height: 24px; border-radius: 12px; } .switch input:checked::after { left: 20px; }
+  .check input { flex: none; width: 24px; height: 24px; }
+  .box .mode { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 13px; } .box .your-ok { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 13px; } .box .fill { height: 44px; }
+
+  .top { position: static; padding: 4px 16px 8px; gap: 0 12px; } .top nav { order: 1; flex: 1 0 100%; justify-content: space-between; } .top .pill { padding: 0 13px; font-size: 14px; }
+  .page { padding: 20px 16px 48px; } .title { flex-wrap: wrap; } .bar { margin: 12px 16px 0; } .well.first { padding: 20px; }
+  .flow { min-height: 0; } .tools { padding: 12px 16px 0; } .tools > .space { display: none; } .which { flex: 1 0 100%; } .which select { flex: 1; max-width: none; } .simulation { margin: 12px 16px 0; } .who-joins { grid-template-columns: 1fr; }
+  .types { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .types > * { flex: none; } .types > span:not(.quiet) { max-width: 240px; }
+
+  .panel { position: fixed; inset: 0; z-index: 4; max-width: none; height: 100dvh; background: #fff; overscroll-behavior: contain; } .grip { display: none; }
+  .clear { position: fixed; z-index: 1; background: rgb(0 0 0 / 0.35); color: #fff; } .who { padding-right: 44px; }
+  .field { height: 48px; } .field button { height: 40px; padding: 0 12px; border-radius: 6px; font-size: 13px; } .kit { height: 40px; } .moves button { height: 44px; padding: 0 16px; border-radius: 22px; }
+  .rule { flex-wrap: wrap; } .rule select { width: 112px; height: 40px; border-radius: 20px; } .face-button small { padding: 4px 0; }
+  .teammate .hero { padding: 20px 16px; } .teammate .below { padding: 16px; }
+
+  .dialog, .dialog.wide { width: 100vw; max-width: none; margin: auto 0 0; max-height: 94dvh; padding: 16px; border-radius: 18px 18px 0 0; } .dialog > .foot { bottom: -16px; margin-bottom: -16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .foot > label { display: none; } .pane { height: 42dvh; } .ways { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

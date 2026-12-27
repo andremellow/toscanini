@@ -3,6 +3,7 @@ import { AddAgent } from "./AddAgent";
 import { AgentPanel } from "./AgentPanel";
 import { api, type State } from "./api";
 import { Canvas } from "./Canvas";
+import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
 import { addStep, addType, applyChanges, bare, clashes, countChanges, diff, dress, dressProject, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
@@ -11,7 +12,7 @@ import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
 import { StepDialog } from "./StepDialog";
 import { TypeDialog } from "./TypeDialog";
-import { Face, Icon, messageOf, SaveState, type Saving } from "./ui";
+import { Face, Icon, messageOf, SaveState, type Saving, usePhone } from "./ui";
 
 /** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id> */
 type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project"; id: string };
@@ -128,6 +129,7 @@ type PageProps = { team: TeamActions; saving: Saving; state: State; flow: SavedF
 function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject, reload, go }: PageProps) {
   // A flow made only for one project is edited as it is, so there is nothing to compare it with.
   const project = flow.project ? null : home;
+  const Drawing = usePhone() ? Column : Canvas;
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState<Place | null>(null);
   const [dialog, setDialog] = useState<"" | "settings" | "apply" | "publish">("");
@@ -231,7 +233,7 @@ function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject,
         </section>}
         {!project && behind.length > 0 && <div className="bar"><span>Your changes are in this flow, but not in {listed(behind.map((other) => other.name))} yet.</span><button type="button" className="blue" onClick={() => setDialog("apply")}>Apply to projects</button></div>}
         {project && late && <div className="bar"><span>The shared flow has changes: {listed(news(project.base, flow))}.{kept.length > 0 && ` This project keeps its own version of ${listed(kept)}.`}</span><button type="button" className="blue" onClick={() => store({ ...project, ...follow(project, flow) })}>Update this project</button></div>}
-        <Canvas flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
+        <Drawing flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
           onMove={(id, where) => edit((now) => { const agent = findAgent(now, id); return agent ? place(now, agent, where) : now; })}
           onMode={(item) => edit((now) => patchStep(now, item.id, { mode: item.mode === "together" ? "pick-one" : "together" }))}
           onStep={setStepId} onMoveStep={(id, gap) => edit((now) => moveStep(now, id, gap))} />

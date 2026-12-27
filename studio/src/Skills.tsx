@@ -1,3 +1,4 @@
+import { showPicked } from "./ui";
 import { useState } from "react";
 import { SkillText } from "./AgentPanel";
 import type { State } from "./api";
@@ -9,7 +10,7 @@ export function Skills({ state }: { state: State }) {
   const community = skill?.source === "catalog" ? (skill as CatalogSkill) : null;
   return (
     <main className="page two">
-      <section><h1>Skills</h1><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></section>
+      <section><h1>Skills</h1><SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); showPicked(); }} /></section>
       <section className="reader" aria-live="polite">
         {skill ? <>
           {community && <p className="quiet">By {community.by}. {community.stars.toLocaleString("en")} stars on GitHub on {state.catalog.checked}. License: {community.license}. {community.scripts ? `Comes with ${community.scripts} scripts.` : "No scripts."} Toscanini does not maintain it.</p>}
