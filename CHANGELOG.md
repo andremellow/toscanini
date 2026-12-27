@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.5
+
+- Studio: a slow search for skills in a repository no longer replaces the skill or the name you chose while waiting.
+
 ## 0.10.4
 
 - Studio: a skill found in a repository is picked at once when it is the only one, and the window always says which skill was picked. Adding without one is now said on the button.

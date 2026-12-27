@@ -1,6 +1,6 @@
 {
   "name": "maestro-toscanini",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "description": "A disciplined multi-agent workflow for shipping verified software",
   "license": "MIT",
   "repository": {
