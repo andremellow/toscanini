@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore } from "../studio/store.mjs";
 import { json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { apply, compare, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+import { apply, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
 
 export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
@@ -13,6 +13,17 @@ export function studioConfig(store, project) {
   const found = store.projectFlow(project.id);
   const flow = found.flow ?? found;
   return projectConfig({ flow, areas: found.areas ?? project.areas, types: found.types && found.flow ? found.types : project.types ?? null });
+}
+
+/** Puts a project that came with its flow, from another computer, in this Studio. It follows an equal flow, or gets one of its own. */
+export function adopt(store, root, config) {
+  const { flow, areas, types } = projectConfig(config);
+  const equal = store.flows().items.find((item) => !item.project && flowDigest(projectConfig({ flow: item, areas, types })) === flowDigest({ flow, areas, types }));
+  const project = store.useProject({ path: root, areas, flow: equal?.id });
+  // The text already has all that people of the team brought, and they may not exist in this Studio.
+  const alone = (agent) => ({ ...agent, member: "" });
+  const id = equal?.id ?? store.createFlow({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(alone) })), bench: flow.bench.map(alone) }, project.id).id;
+  return store.saveProject(project.id, { ...project, flow: id, types }, project.rev);
 }
 
 /** Runs work with Studio's data, and always closes it. */
@@ -44,10 +55,10 @@ export async function freshen(root) {
       const studio = studioConfig(store, project), state = compare(root, studio);
       if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
       // A newer Toscanini may write these files in a better way, even when the flow is the same.
-      if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store));
+      if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store), studio);
       if (state !== "studio") return "";
       const next = await planned(root, studio, store);
-      apply(root, next);
+      apply(root, next, studio);
       return `The flow was updated from Toscanini Studio.${next.conflicts.length ? ` These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : ""}\n\n`;
     });
   } catch (error) {

@@ -10,7 +10,7 @@ import { digest as hash, json, packageRoot, projectRoot, readJson, repositoryOf,
 import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
-import { freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 
 const classic = (root) => existsSync(join(root, ".toscanini", "manifest.json"));
@@ -55,7 +55,7 @@ export async function initCommand(args) {
     let config;
     if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
       config = readFlow(root);
-      console.log(`This project already has the flow "${config.flow.name}", from its repository. It stays as it is.`);
+      console.log(`This project already has the flow "${config.flow.name}", from its repository. It stays as it is.${project ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
     } else {
       const flows = store.flows().items;
       let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === project?.flow);
@@ -75,8 +75,9 @@ export async function initCommand(args) {
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     if (old) apply(root, old);
+    project ??= adopt(store, root, config);
     // The earlier version had its part in files the flow also uses, so what is left is read again.
-    apply(root, old ? await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force }) : next);
+    apply(root, old ? await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force }) : next, studioConfig(store, project));
     installShim();
     const out = ignored(root, next.changes.map((change) => change.path));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
@@ -112,7 +113,7 @@ export async function updateCommand(root, { dryRun, from, force }) {
     if (!next.changes.length && !next.conflicts.length) console.log("This project is up to date.");
     else show(next);
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
-    if (!dryRun) apply(root, next);
+    if (!dryRun) apply(root, next, studio);
   });
 }
 

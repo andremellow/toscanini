@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { joining, whyOut } from "../scripts/flow/join.mjs";
+import { projectConfig } from "../scripts/flow/project.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
 const cli = resolve("scripts/toscanini.mjs");
@@ -96,6 +97,13 @@ test("a flow changed in Studio reaches the next task, and one changed in the rep
   theirs.flow.steps[1].agents[0].instructions = "Theirs.";
   here.put(".toscanini/flow.json", `${JSON.stringify(theirs, null, 2)}\n`);
   assert.match(here.ok("update", "--from", "project", "--force"), /update/);
+  assert.equal(here.hook("SessionStart", { source: "startup", session_id: "s8" }).hookSpecificOutput.additionalContext.includes("updated from"), false, "the choice holds");
+  here.ok("update");
+  assert.doesNotMatch(here.ok("task", "start", "Second", "--type", "feature", "--session", "s7"), /updated from Toscanini Studio/);
+  assert.match(read(here.root, ".claude/agents/toscanini-dev.md"), /Theirs\./);
+  change("Newer in Studio.");
+  assert.match(here.hook("SessionStart", { source: "startup", session_id: "s6" }).hookSpecificOutput.additionalContext, /updated from Toscanini Studio/);
+  assert.match(read(here.root, ".claude/agents/toscanini-dev.md"), /Newer in Studio\./);
   change("Mine again.");
   here.put(".toscanini/flow.json", `${JSON.stringify({ ...theirs, areas: [{ dir: "/", technology: "go" }] }, null, 2)}\n`);
   assert.match(here.no("update"), /cannot tell which one is newer/);
@@ -280,6 +288,32 @@ test("what a person of the team learned reaches the brief, and only this compute
   assert.match(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/clerk.md`), /What you have learned\n\n- Prices are in cents\./);
   here.git("add", ".");
   assert.ok(!here.git("diff", "--cached").includes("Prices are in cents"));
+});
+
+test("a project cloned on another computer keeps its flow and enters that Studio", () => {
+  const flow = small();
+  flow.steps[0].agents[0].member = "someone-elsewhere";
+  for (const [value, own] of [[flow, true], [JSON.parse(read("studio/data/default-flow.json")), false]]) {
+    const here = started();
+    here.put(".toscanini/flow.json", `${JSON.stringify(projectConfig({ flow: value, areas: [{ dir: "/", technology: "go" }], types: ["bug-fix"] }), null, 2)}\n`);
+    here.ok("update", "--from", "project", "--force");
+    const text = read(here.root, ".toscanini/flow.json");
+    rmSync(here.env.TOSCANINI_HOME, { recursive: true });
+    here.ok("init", "--dry-run");
+    here.studio((store) => assert.equal(store.projectAt(here.root), null));
+    here.ok("init", "--yes");
+    assert.equal(read(here.root, ".toscanini/flow.json"), text);
+    const change = here.studio((store) => {
+      const project = store.projectAt(here.root), used = store.flows().items.find((item) => item.id === project.flow);
+      assert.deepEqual([project.types, project.areas, used.name, used.project], [["bug-fix"], [{ dir: "/", technology: "go" }], value.name, own ? project.id : ""]);
+      return () => here.studio((again) => again.saveProject(project.id, { ...project, areas: [] }, project.rev));
+    });
+    here.ok("init", "--yes"); here.ok("update");
+    assert.equal(read(here.root, ".toscanini/flow.json"), text);
+    change();
+    here.ok("update");
+    assert.deepEqual(JSON.parse(read(here.root, ".toscanini/flow.json")).areas, []);
+  }
 });
 
 test("a worktree follows the project of its main checkout", () => {

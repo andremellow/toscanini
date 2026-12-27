@@ -134,13 +134,14 @@ function tidy(root, path) {
   }
 }
 
-export function apply(root, { changes, config }) {
+/** `studio` is the flow Studio has now, even when another one was written. */
+export function apply(root, { changes, config }, studio) {
   locked(join(root, ".toscanini", "runtime"), () => {
     for (const { path, action, content } of changes) {
       if (action === "remove" || !content?.length) { rmSync(join(root, path), { force: true }); tidy(root, path); } else write(join(root, path), content);
     }
   });
-  if (config) remember(root, flowDigest(config));
+  if (config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });
 }
 
 /** Files Git would leave out, so other developers would not get them. */
@@ -151,6 +152,7 @@ export function ignored(root, paths) {
 
 // ---- did the flow change in Studio, or in the repository?
 
+// What each side had when this computer last wrote the project. They differ after the person kept the repository's flow.
 const memory = () => join(toscaniniHome(), "applied.json");
 function remember(root, value) {
   locked(join(toscaniniHome(), "locks"), () => write(memory(), json({ ...readJson(memory(), {}), [root]: value })));
@@ -160,7 +162,7 @@ function remember(root, value) {
  * Compares the project's flow with Studio's.
  *   same     nothing to do
  *   studio   it was changed in Studio since this computer last wrote it
- *   project  it was changed in the repository, by another developer or another computer
+ *   project  the repository has another flow, changed there or kept by the person, and Studio's did not change since
  *   both     changed on both sides, so a person chooses
  *   none     this computer's Studio does not have the project
  */
@@ -170,9 +172,9 @@ export function compare(root, fromStudio) {
   if (here === there) return "same";
   const applied = readJson(memory(), {});
   const last = applied[root] ?? applied[mainCheckout(root)];
-  if (last === there) return "project";
-  if (last === here) return "studio";
-  return "both";
+  if (!last?.studio) return "both";
+  if (last.studio === there) return "project";
+  return last.project === here ? "studio" : "both";
 }
 
 /** Takes Toscanini out of a project: its files, and only its part of the others. */
