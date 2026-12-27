@@ -1,0 +1,643 @@
+[
+  {
+    "id": "example-1",
+    "example": true,
+    "by": "Example",
+    "technologies": [
+      "laravel"
+    ],
+    "flow": {
+      "schemaVersion": 1,
+      "name": "Laravel API",
+      "about": "Build, then permissions, tests and serious bugs at the same time.",
+      "origin": "",
+      "icon": "laravel",
+      "color": "#FF2D20",
+      "types": [
+        {
+          "id": "feature",
+          "name": "New feature"
+        },
+        {
+          "id": "small-fix",
+          "name": "Small fix"
+        },
+        {
+          "id": "bug-fix",
+          "name": "Bug fix"
+        },
+        {
+          "id": "production-bug",
+          "name": "Production bug"
+        }
+      ],
+      "steps": [
+        {
+          "id": "spec",
+          "name": "Spec",
+          "kind": "spec",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "spec",
+              "name": "Spec Kit",
+              "color": "#2F6BFF",
+              "face": "calm",
+              "about": "Makes sure the task is clear before anyone writes code.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "ask",
+              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Acceptance criteria must be testable"
+                },
+                {
+                  "level": "block",
+                  "text": "Product questions come back to me"
+                },
+                {
+                  "level": "warn",
+                  "text": "List empty, error and permission states"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "name": "Plan",
+          "kind": "plan",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "architect",
+              "name": "Architect",
+              "color": "#0B8A6A",
+              "face": "peak",
+              "about": "Sets structure, limits and risks. You approve before any code.",
+              "skill": {
+                "id": "toscanini:toscanini-architecture",
+                "title": "Toscanini architecture",
+                "source": "toscanini"
+              },
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "ask",
+              "instructions": "You own the assigned architecture artifact. Never edit production code or tests.\n\nIdentify the target framework and installed version before selecting architecture.\n\nPrefer the simplest framework-native option.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Follow the installed framework"
+                },
+                {
+                  "level": "block",
+                  "text": "State transactions and concurrency"
+                },
+                {
+                  "level": "warn",
+                  "text": "Prefer the simplest option"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "build",
+          "name": "Build",
+          "kind": "build",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "developer",
+              "name": "Developer",
+              "color": "#1A1A1A",
+              "face": "prompt",
+              "about": "Writes the code and its tests.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": true,
+              "onReject": "ask",
+              "instructions": "Implement the approved change and its tests.\n\nRun the canonical verification command before handing off.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Only one agent edits at a time"
+                },
+                {
+                  "level": "block",
+                  "text": "Run the tests before handing off"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "name": "Review",
+          "kind": "review",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "permissions",
+              "name": "Permissions",
+              "color": "#0B8A6A",
+              "face": "plain",
+              "about": "Checks who can see and change the data.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "For each changed route, check who can see and change the data.\n\nLook for a missing Policy and for data that crosses from one customer to another.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Changed route without a permission check"
+                },
+                {
+                  "level": "block",
+                  "text": "Data from one customer visible to another"
+                }
+              ]
+            },
+            {
+              "id": "unit-tests",
+              "name": "Pest tests",
+              "color": "#4B7A1E",
+              "face": "code",
+              "about": "Only looks at unit tests: what changed and the edge cases.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Look only at unit tests for the changed code.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "New business rule without a test"
+                },
+                {
+                  "level": "warn",
+                  "text": "Edge case without a test"
+                }
+              ]
+            },
+            {
+              "id": "p1-hunter",
+              "name": "P1 Hunter",
+              "color": "#CC420C",
+              "face": "target",
+              "about": "Hunts serious bugs in the diff before the PR does, even ones nobody planned for.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Review the diff against the base branch as an outside reviewer. You do not receive the execution contract.\n\nReport only P0 and P1 problems introduced by this change. A finding blocks even when no acceptance criterion mentions it.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Data leak or data loss"
+                },
+                {
+                  "level": "block",
+                  "text": "Security hole in the changed code"
+                },
+                {
+                  "level": "block",
+                  "text": "Race, duplicate or half-done transaction"
+                },
+                {
+                  "level": "warn",
+                  "text": "P2 or smaller"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "qa",
+          "name": "QA",
+          "kind": "qa",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "qa",
+              "name": "QA",
+              "color": "#C2304F",
+              "face": "lens",
+              "about": "Uses the real product with test data. Never reads the code.",
+              "skill": {
+                "id": "toscanini:toscanini-verification",
+                "title": "Toscanini verification",
+                "source": "toscanini"
+              },
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Exercise the running product through its real interface or API.\n\nEstablish that the environment is local or designated for testing before changing data.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Approved scenario that does not work"
+                },
+                {
+                  "level": "block",
+                  "text": "Console or network error"
+                },
+                {
+                  "level": "block",
+                  "text": "Never touch production data"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "bench": []
+    }
+  },
+  {
+    "id": "example-2",
+    "example": true,
+    "by": "Example",
+    "technologies": [
+      "swift"
+    ],
+    "flow": {
+      "schemaVersion": 1,
+      "name": "iPhone app",
+      "about": "SwiftUI review and tests in the simulator before the PR.",
+      "origin": "",
+      "icon": "apple",
+      "color": "#1A1A1A",
+      "types": [
+        {
+          "id": "feature",
+          "name": "New feature"
+        },
+        {
+          "id": "small-fix",
+          "name": "Small fix"
+        },
+        {
+          "id": "bug-fix",
+          "name": "Bug fix"
+        },
+        {
+          "id": "production-bug",
+          "name": "Production bug"
+        }
+      ],
+      "steps": [
+        {
+          "id": "spec",
+          "name": "Spec",
+          "kind": "spec",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "spec",
+              "name": "Spec Kit",
+              "color": "#2F6BFF",
+              "face": "calm",
+              "about": "Makes sure the task is clear before anyone writes code.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "ask",
+              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Acceptance criteria must be testable"
+                },
+                {
+                  "level": "block",
+                  "text": "Product questions come back to me"
+                },
+                {
+                  "level": "warn",
+                  "text": "List empty, error and permission states"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "design",
+          "name": "Design",
+          "kind": "plan",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "designer",
+              "name": "Designer",
+              "color": "#B8429A",
+              "face": "smile",
+              "about": "Studies the screens you have and defines how the new one should look.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "ask",
+              "instructions": "Inspect existing screens, components, tokens and design guidance. Reuse existing primitives. Do not edit production code.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Reuse the project components"
+                },
+                {
+                  "level": "warn",
+                  "text": "Cover loading, empty and error"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "build",
+          "name": "Build",
+          "kind": "build",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "developer",
+              "name": "Developer",
+              "color": "#1A1A1A",
+              "face": "prompt",
+              "about": "Writes the code and its tests.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": true,
+              "onReject": "ask",
+              "instructions": "Implement the approved change and its tests.\n\nRun the canonical verification command before handing off.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Only one agent edits at a time"
+                },
+                {
+                  "level": "block",
+                  "text": "Run the tests before handing off"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "name": "Review",
+          "kind": "review",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "swift-review",
+              "name": "Swift review",
+              "color": "#CC420C",
+              "face": "glasses",
+              "about": "Reads the whole diff looking for drift from what was agreed.",
+              "skill": {
+                "id": "catalog:twostraws/SwiftUI-Agent-Skill/swiftui-pro",
+                "title": "Swiftui pro",
+                "source": "catalog",
+                "repo": "twostraws/SwiftUI-Agent-Skill",
+                "path": "swiftui-pro"
+              },
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Start in a fresh context with the approved contract and the raw diff.\n\nInspect every changed hunk and its directly affected paths. Report every material finding in one verdict.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Drift from an approved criterion"
+                },
+                {
+                  "level": "block",
+                  "text": "Broken authorization"
+                },
+                {
+                  "level": "warn",
+                  "text": "Problem that was already there"
+                }
+              ]
+            },
+            {
+              "id": "unit-tests",
+              "name": "Unit tests",
+              "color": "#4B7A1E",
+              "face": "code",
+              "about": "Only looks at unit tests: what changed and the edge cases.",
+              "skill": {
+                "id": "catalog:twostraws/Swift-Testing-Agent-Skill/swift-testing-pro",
+                "title": "Swift testing pro",
+                "source": "catalog",
+                "repo": "twostraws/Swift-Testing-Agent-Skill",
+                "path": "swift-testing-pro"
+              },
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Look only at unit tests for the changed code.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "New business rule without a test"
+                },
+                {
+                  "level": "warn",
+                  "text": "Edge case without a test"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "journeys",
+          "name": "Journeys",
+          "kind": "qa",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "app-journey",
+              "name": "App Journey",
+              "color": "#1A1A1A",
+              "face": "phone",
+              "about": "Uses the app in a simulator, like a customer.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "warn",
+              "instructions": "Open the app in the simulator and complete the journey the task changed.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "The main journey does not finish"
+                },
+                {
+                  "level": "warn",
+                  "text": "A screen without a way back"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "bench": []
+    }
+  },
+  {
+    "id": "example-3",
+    "example": true,
+    "by": "Example",
+    "technologies": [],
+    "flow": {
+      "schemaVersion": 1,
+      "name": "Small team",
+      "about": "Only three agents: one builds, one reviews, one tries it out.",
+      "origin": "",
+      "icon": "star",
+      "color": "#A8650A",
+      "types": [
+        {
+          "id": "feature",
+          "name": "New feature"
+        },
+        {
+          "id": "small-fix",
+          "name": "Small fix"
+        },
+        {
+          "id": "bug-fix",
+          "name": "Bug fix"
+        },
+        {
+          "id": "production-bug",
+          "name": "Production bug"
+        }
+      ],
+      "steps": [
+        {
+          "id": "build",
+          "name": "Build",
+          "kind": "build",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "developer",
+              "name": "Developer",
+              "color": "#1A1A1A",
+              "face": "prompt",
+              "about": "Writes the code and its tests.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": true,
+              "onReject": "ask",
+              "instructions": "Implement the approved change and its tests.\n\nRun the canonical verification command before handing off.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Only one agent edits at a time"
+                },
+                {
+                  "level": "block",
+                  "text": "Run the tests before handing off"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "name": "Review",
+          "kind": "review",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "code-review",
+              "name": "Code review",
+              "color": "#7A4FD6",
+              "face": "glasses",
+              "about": "Reads the whole diff looking for drift from what was agreed.",
+              "skill": null,
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Start in a fresh context with the approved contract and the raw diff.\n\nInspect every changed hunk and its directly affected paths. Report every material finding in one verdict.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Drift from an approved criterion"
+                },
+                {
+                  "level": "block",
+                  "text": "Broken authorization"
+                },
+                {
+                  "level": "warn",
+                  "text": "Problem that was already there"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "qa",
+          "name": "QA",
+          "kind": "qa",
+          "mode": "together",
+          "agents": [
+            {
+              "id": "qa",
+              "name": "QA",
+              "color": "#C2304F",
+              "face": "lens",
+              "about": "Uses the real product with test data. Never reads the code.",
+              "skill": {
+                "id": "toscanini:toscanini-verification",
+                "title": "Toscanini verification",
+                "source": "toscanini"
+              },
+              "skills": {},
+              "when": {},
+              "edits": false,
+              "onReject": "step:build",
+              "instructions": "Exercise the running product through its real interface or API.\n\nEstablish that the environment is local or designated for testing before changing data.",
+              "rules": [
+                {
+                  "level": "block",
+                  "text": "Approved scenario that does not work"
+                },
+                {
+                  "level": "block",
+                  "text": "Console or network error"
+                },
+                {
+                  "level": "block",
+                  "text": "Never touch production data"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "bench": []
+    }
+  }
+]

@@ -1,0 +1,84 @@
+// Turns a flow into the text each coding agent reads.
+
+import { technologiesOf } from "./join.mjs";
+import { PREFIX } from "./common.mjs";
+
+export const START = "<!-- toscanini:flow:start -->";
+export const END = "<!-- toscanini:flow:end -->";
+const line = (value) => String(value).replace(/\s+/g, " ").trim();
+const names = (items) => items.map((item) => `\`${item}\``).join(", ");
+
+function skillLines(agent, technologies, skills) {
+  const at = (ref) => ref && skills[ref.id]?.dir;
+  const specific = technologies.filter((id) => at(agent.skills[id])).map((id) => `- For ${id}: \`${at(agent.skills[id])}/SKILL.md\``);
+  const general = at(agent.skill) && (technologies.some((id) => !agent.skills[id]) || !technologies.length)
+    ? [`- ${specific.length ? "For everything else: " : ""}\`${at(agent.skill)}/SKILL.md\``] : [];
+  return [...specific, ...general];
+}
+
+export function agentText(flow, step, agent, { areas, skills }) {
+  const rules = (level) => agent.rules.filter((rule) => rule.level === level && rule.text.trim()).map((rule) => `- ${line(rule.text)}`);
+  const read = skillLines(agent, technologiesOf(areas), skills), reject = rules("block"), mention = rules("warn");
+  return [
+    `You are ${line(agent.name)}, in the ${line(step.name)} step of the "${line(flow.name)}" flow.${agent.about ? ` ${line(agent.about)}` : ""}`,
+    `## Before you start\n\nRead the brief named in your assignment. It has the task, what was decided and what must be fixed.${read.length ? `\n\nThen read your skill completely and follow it:\n\n${read.join("\n")}` : ""}`,
+    agent.instructions.trim() ? `## What you do\n\n${agent.instructions.trim()}` : "",
+    reject.length ? `## Rules that block\n\nReject when one of these happens or is not respected:\n\n${reject.join("\n")}` : "",
+    mention.length ? `## Mention, but do not reject only for this\n\n${mention.join("\n")}` : "",
+    `## Limits\n\n${agent.edits ? "You are the only one who changes product code in this step." : "Do not change product code. You may write documents and automated tests when your work asks for them."}\nDo not start other agents of the flow and do not run \`toscanini task\` commands.`,
+    `## How to finish\n\nEnd with one message: what you did or found, with the file and line of every problem, and the evidence. Its last line must be exactly one of:\n\nVERDICT: APPROVE\nVERDICT: REJECT\n\n${agent.edits ? "APPROVE means the work is complete and checked. REJECT means you could not finish it; say why." : "REJECT when a rule that blocks asks for it, or when you need a decision from the person; write the question."}`,
+  ].filter(Boolean).join("\n\n") + "\n";
+}
+
+const about = (step, agent) => line(`${agent.name}, from the ${step.name} step of the Toscanini flow. ${agent.about} Use only when \`toscanini task next\` names it.`);
+
+export const claudeAgent = (step, agent, text) => `---\nname: ${PREFIX}${agent.id}\ndescription: ${JSON.stringify(about(step, agent))}\n---\n\n${text}`;
+// A JSON string is also a valid TOML basic string, except for the one control character JSON leaves alone.
+const toml = (value) => JSON.stringify(value).replaceAll("\u007f", "\\u007f");
+/** Codex asks for a task name without hyphens, so the agent has the same one and there is only one name to use. */
+export const codexName = (id) => `${PREFIX}${id}`.replaceAll("-", "_");
+export const codexAgent = (step, agent, text) => `name = ${toml(codexName(agent.id))}\ndescription = ${toml(about(step, agent))}\ndeveloper_instructions = ${toml(text)}\n`;
+
+function joins(flow, agent) {
+  const skips = (agent.when.skips ?? []).map((id) => flow.types.find((type) => type.id === id)?.name ?? id);
+  const parts = [
+    skips.length ? `not for ${skips.join(", ")}` : "",
+    agent.when.technologies ? `only for ${agent.when.technologies.join(" or ")}` : "",
+    agent.when.globs ? `only when a file like ${names(agent.when.globs)} changes` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join("; ") : "always";
+}
+function rejects(flow, agent) {
+  if (agent.onReject === "warn") return "the task goes on and the finding is shown at the end";
+  const step = flow.steps.find((item) => `step:${item.id}` === agent.onReject);
+  return step ? `the task goes back to ${line(step.name)}` : "stop and ask the person";
+}
+
+export function flowText(flow, { types }) {
+  const steps = flow.steps.map((step, at) => [
+    `## ${at + 1}. ${line(step.name)}`,
+    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first." : step.agents.length > 1 ? "These agents run at the same time." : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
+    ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${PREFIX}${agent.id}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.\n  - If it rejects: ${rejects(flow, agent)}.`),
+    step.approval ? "Then the task stops until the person approves." : "",
+  ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));
+  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from flow.json. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\n${steps.join("\n\n")}\n`;
+}
+
+export function policy(flow, { types }) {
+  return `${START}
+## Toscanini
+
+This project follows the "${line(flow.name)}" flow. The steps are in \`.toscanini/flow.md\`.
+
+For every request that changes code, in any size:
+
+1. Before changing anything, run \`toscanini task start "<short title>" --type <type>\`. Types: ${types.map((type) => `\`${type.id}\` (${line(type.name)})`).join(", ")}.
+2. Do what it prints, then run \`toscanini task next\`. Repeat until it says the task is finished.
+3. When it names agents, start each one as a subagent exactly as it says and give it the brief it shows. The person asked for this delegation by choosing this flow. Never do an agent's work or give its verdict yourself.
+4. When it says to ask the person, ask, and record their words with \`toscanini task answer\`.
+
+Only when the person says to work without the flow, run \`toscanini task skip "<their reason>"\`. Never decide that yourself. Questions and reading need no task.
+
+If the \`toscanini\` command is missing, try \`~/.toscanini/bin/toscanini\`. If that is missing too, tell the person, then follow \`.toscanini/flow.md\` by hand in the same order.
+${END}`;
+}

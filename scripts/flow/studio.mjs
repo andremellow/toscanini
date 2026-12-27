@@ -1,0 +1,57 @@
+// The only place that asks Studio for its data.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { openStore } from "../studio/store.mjs";
+import { json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
+import { apply, compare, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+
+export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
+export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
+
+export function studioConfig(store, project) {
+  const found = store.projectFlow(project.id);
+  const flow = found.flow ?? found;
+  return projectConfig({ flow, areas: found.areas ?? project.areas, types: found.types && found.flow ? found.types : project.types ?? null });
+}
+
+/** Runs work with Studio's data, and always closes it. */
+export async function withStudio(work) {
+  const store = studioStore();
+  try { return await work(store); } finally { store.close?.(); }
+}
+export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items, ...options });
+
+// What the people of the team have learned stays on this computer: it goes into the brief of a task, never into the repository.
+const lessonsFile = (root) => join(root, ".toscanini", "runtime", "lessons.json");
+function keepLessons(root, flow) {
+  const agents = {};
+  for (const agent of flow.steps.flatMap((step) => step.agents)) if (agent.lessons?.length) agents[agent.id] = agent.lessons.map(({ text, project }) => ({ text, everywhere: !project }));
+  write(lessonsFile(root), json({ at: Date.now(), agents }));
+}
+const checkedLately = (root) => Date.now() - (readJson(lessonsFile(root))?.at ?? 0) < 12 * 60 * 60_000;
+export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
+
+const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
+
+/** Before a task: take the flow from Studio if it changed there. A problem here never stops the work. */
+export async function freshen(root) {
+  try {
+    return await withStudio(async (store) => {
+      const project = studioProject(store, root);
+      if (!project) return "";
+      keepLessons(root, store.projectFlow(project.id));
+      const studio = studioConfig(store, project), state = compare(root, studio);
+      if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
+      // A newer Toscanini may write these files in a better way, even when the flow is the same.
+      if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store));
+      if (state !== "studio") return "";
+      const next = await planned(root, studio, store);
+      apply(root, next);
+      return `The flow was updated from Toscanini Studio.${next.conflicts.length ? ` These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : ""}\n\n`;
+    });
+  } catch (error) {
+    // Codex keeps commands away from the home folder. There the check happens when the conversation starts.
+    return checkedLately(root) ? "" : `Note: Toscanini could not check Studio for changes (${error.message}). This task uses the flow in the repository.\n\n`;
+  }
+}

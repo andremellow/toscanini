@@ -1,0 +1,377 @@
+import { applyChanges, apart, dress, dressProject, mapAgents, personOf, whole } from "../../scripts/studio/changes.mjs";
+
+export { applyChanges, apart, dress, dressProject, mapAgents, personOf, whole };
+export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
+export type Skill = SkillRef & { about: string; project?: string; projectName?: string };
+export type CatalogSkill = Skill & { by: string; technology: string; label: string; use: string; stars: number; license: string; scripts: number };
+/** When an agent joins. Every part that is there must fit; with none, it always joins. `skips` lists the types of work it is switched off for. */
+export type When = { skips?: string[]; technologies?: string[]; globs?: string[] };
+/** A type of work, like a bug fix. One flow serves them all; each agent can be switched off for some. */
+export type WorkType = { id: string; name: string };
+export type Rule = { level: "block" | "warn" | "off"; text: string };
+/** Back to a step, by its id; or stop and ask; or only warn. */
+export type Reject = "ask" | "warn" | `step:${string}`;
+export type Agent = {
+  id: string; name: string; color: string; face: string; about: string;
+  skill: SkillRef | null; skills: Record<string, SkillRef>;
+  when: When; edits: boolean; onReject: Reject; instructions: string; rules: Rule[];
+  /** Set when this is someone of the team. Then the name, face and skills come from there, and instructions and rules only count here. */
+  member: string;
+};
+/** Someone of the team: the same person, with the same memory, in every flow and project. */
+export type Member = Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "instructions" | "rules"> & { id: string; rev: number };
+/** One thing a member learned. Without a project it counts everywhere. */
+export type Lesson = { id: string; rev: number; member: string; text: string; project: string; addedAt: string };
+export type StepKind = "spec" | "plan" | "build" | "review" | "qa" | "custom";
+export type Mode = "together" | "pick-one";
+/** With `approval`, the task stops after this step until the person says OK. */
+export type Step = { id: string; name: string; kind: StepKind; mode: Mode; agents: Agent[]; approval?: boolean };
+export type Flow = { schemaVersion: 1; name: string; about: string; origin: string; icon: string; color: string; types: WorkType[]; steps: Step[]; bench: Agent[] };
+/** `project` is set when the flow was made only for that project. */
+export type SavedFlow = Flow & { id: string; rev: number; project: string };
+export type Area = { dir: string; technology: string };
+
+/** What a project changes. `seen` lists the agents the global flow had, so one that arrives later still finds its place. */
+export type Layout = { steps: (Omit<Step, "agents"> & { agents: string[] })[]; bench: string[]; seen: string[] };
+export type Changes = { agents: Record<string, Partial<Agent>>; added: Agent[]; layout?: Layout };
+/** `types` lists the types of work the project uses, or null for all of them. */
+export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; types: string[] | null; flow: string; base: Flow; changes: Changes };
+
+export const TECHNOLOGIES: Record<string, string> = {
+  laravel: "Laravel", php: "PHP", react: "React", nextjs: "Next.js", vue: "Vue", svelte: "Svelte", node: "Node", swift: "Swift", kotlin: "Kotlin",
+  flutter: "Flutter", "react-native": "React Native", python: "Python", django: "Django", ruby: "Ruby", rails: "Rails", java: "Java", go: "Go", rust: "Rust", other: "Something else",
+};
+/** How a project's technologies are recognized. It mirrors technologiesIn in scripts/studio/projects.mjs. */
+export const CLUES: Record<string, string> = {
+  laravel: "laravel/framework in composer.json", php: "a composer.json", react: "react in package.json", nextjs: "next in package.json", vue: "vue in package.json", svelte: "svelte in package.json", node: "a package.json",
+  swift: "an Xcode project or a Package.swift", kotlin: "Kotlin in build.gradle", flutter: "a pubspec.yaml", "react-native": "react-native in package.json", python: "a pyproject.toml or requirements.txt", django: "a manage.py",
+  ruby: "a Gemfile", rails: "rails in the Gemfile", java: "a pom.xml or build.gradle", go: "a go.mod", rust: "a Cargo.toml",
+};
+export const techName = (id: string) => TECHNOLOGIES[id] ?? id;
+
+export const FILE_KINDS = [
+  { id: "screens", label: "Screens", phrase: "screens change", sample: "resources/views/orders.blade.php", globs: ["**/views/**", "**/components/**", "**/screens/**", "**/pages/**", "**/ui/**", "**/*.blade.php", "**/*.tsx", "**/*.vue", "**/*.svelte", "**/*View.swift", "**/*.dart"] },
+  { id: "database", label: "Database", phrase: "the database changes", sample: "database/migrations/add_orders.sql", globs: ["**/migrations/**", "**/models/**", "**/*.sql", "**/schema.*"] },
+  { id: "payments", label: "Payments", phrase: "payments change", sample: "app/payments/refund.txt", globs: ["**/*payment*/**", "**/*payment*", "**/*billing*/**", "**/*billing*", "**/*checkout*/**", "**/*checkout*", "**/*invoice*"] },
+];
+export const fileKind = (globs: string[]) => FILE_KINDS.find((kind) => same(kind.globs, globs));
+
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+export const agentsOf = (flow: Flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench];
+export const findAgent = (flow: Flow, id: string | null) => agentsOf(flow).find((agent) => agent.id === id);
+
+export function freshId(name: string, taken: string[]) {
+  const base = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "agent";
+  let id = base;
+  for (let n = 2; taken.includes(id); n += 1) id = `${base}-${n}`;
+  return id;
+}
+
+// ---- who joins a task
+
+/** `null` means "not known", and what is not known leaves nobody out: the global flow, for one, has no project and so no technology. */
+export type Task = { type: string | null; technologies: string[] | null; files: string[] | null };
+
+export function matches(glob: string, path: string) {
+  const pattern = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*\*|\*|\?/g, (part) => (part === "**/" ? "(?:.*/)?" : part === "**" ? ".*" : part === "*" ? "[^/]*" : "[^/]"));
+  return new RegExp(`^${pattern}$`, "i").test(path);
+}
+const NOTHING_KNOWN: Task = { type: null, technologies: null, files: null };
+const fitsType = ({ when }: Agent, { type }: Task) => !type || !when.skips?.includes(type);
+const fitsTechnology = ({ when }: Agent, { technologies }: Task) => !when.technologies || !technologies || when.technologies.some((id) => technologies.includes(id));
+const fitsFiles = ({ when }: Agent, { files }: Task) => !when.globs || !files || files.some((file) => when.globs!.some((glob) => matches(glob, file)));
+export const fits = (agent: Agent, task: Task) => fitsType(agent, task) && fitsTechnology(agent, task) && fitsFiles(agent, task);
+
+/** How specific an agent is: made for a technology or some files, then for some types of work, then for anything. */
+const rank = ({ when }: Agent) => (when.technologies || when.globs ? 0 : when.skips ? 1 : 2);
+/** Who joins this task. In a "pick one" step the most specific agent that fits runs, and between equals the first one. Before the technology or the files are known, everyone who may be picked shows. */
+export function joining(step: Step, task: Task) {
+  const able = step.agents.filter((agent) => fits(agent, task));
+  return step.mode === "together" || (!task.technologies && !task.files) ? able : able.toSorted((a, b) => rank(a) - rank(b)).slice(0, 1);
+}
+const forTechnology = ({ when }: Agent) => (when.technologies ?? []).map(techName).join(" or ");
+function forFiles({ when }: Agent) {
+  const globs = when.globs?.filter((glob) => glob.trim());
+  return !globs ? "" : fileKind(globs)?.phrase ?? (globs.length ? `${globs[0]}${globs.length > 1 ? " +" + (globs.length - 1) : ""} changes` : "no files chosen");
+}
+/** The technology and the files an agent waits for, in words. */
+export const condition = (agent: Agent) => [forTechnology(agent), forFiles(agent)].filter(Boolean).join(" and ");
+/** The types of work an agent is for, in the fewest words. Empty when it is for all of them. */
+export function typesOf(flow: Flow, { when }: Agent) {
+  const off = flow.types.filter((type) => when.skips?.includes(type.id)), on = flow.types.filter((type) => !off.includes(type));
+  if (!off.length) return "";
+  if (!on.length) return "no type of work";
+  return on.length <= off.length ? `only ${listed(on.map((type) => type.name))}` : `not ${listed(off.map((type) => type.name))}`;
+}
+/** Why an agent joins a task or stays out, in words. */
+export function reason(flow: Flow, step: Step, agent: Agent, task: Task): string {
+  if (!fitsType(agent, task)) return `off for ${flow.types.find((type) => type.id === task.type)?.name}`;
+  if (!fitsTechnology(agent, task)) return `only for ${forTechnology(agent)}`;
+  if (!fitsFiles(agent, task)) return `only if ${forFiles(agent)}`;
+  const [picked] = joining(step, task);
+  if (step.mode === "pick-one" && step.agents.length > 1) {
+    if (picked !== agent) return `only one runs in ${step.name}, and ${picked.name} fits first`;
+    if (rank(agent) === 2) return `nobody more specific fits in ${step.name}`;
+  }
+  const why = [agent.when.technologies ? `it is for ${forTechnology(agent)}` : "", forFiles(agent)].filter(Boolean);
+  return why.length ? `because ${why.join(" and ")}` : agent.when.skips ? "on for this type" : "always";
+}
+export function skillsFor(agent: Agent, technologies: string[]) {
+  const chosen = technologies.flatMap((id) => agent.skills[id] ?? []);
+  const rest = technologies.some((id) => !agent.skills[id]) || !technologies.length;
+  const all = [...chosen, ...(rest && agent.skill ? [agent.skill] : [])];
+  return all.filter((skill, at) => all.findIndex((other) => other.id === skill.id) === at);
+}
+
+// ---- where a rejected task goes back to
+
+export const backTo = (step: Step): Reject => `step:${step.id}`;
+const placeOf = (flow: Flow, agent: Agent) => flow.steps.findIndex((step) => step.agents.some((other) => other.id === agent.id));
+/** The step a rejection leads to, wherever it is now. */
+export const rejectStep = (flow: Flow, agent: Agent) => flow.steps.find((step) => backTo(step) === agent.onReject);
+/** Only steps before the agent's own make sense: a task cannot go back to what did not happen yet. */
+export const stepsBefore = (flow: Flow, agent: Agent) => flow.steps.slice(0, Math.max(0, placeOf(flow, agent)));
+/** Says what is wrong when moving or deleting things left the choice pointing nowhere useful. Nothing is changed for the person. */
+export function rejectProblem(flow: Flow, agent: Agent): string {
+  const at = placeOf(flow, agent);
+  if (at < 0 || !agent.onReject.startsWith("step:")) return "";
+  const step = rejectStep(flow, agent);
+  if (!step) return "went back to a step that is gone";
+  const to = flow.steps.indexOf(step);
+  return to < at ? "" : to === at ? `goes back to ${step.name}, the step it is in` : `goes back to ${step.name}, which comes later`;
+}
+/** For a new agent: the closest step before it where files are edited, or stop and ask. */
+export function usualReject(flow: Flow, agent: Agent): Reject {
+  const step = stepsBefore(flow, agent).findLast((other) => other.agents.some((one) => one.edits));
+  return step ? backTo(step) : "ask";
+}
+
+/** A "pick one" step needs someone without technology or files to fall back on, in every type of work it takes part in. */
+function skippedNotes(flow: Flow, step: Step): Note[] {
+  if (step.mode !== "pick-one" || step.agents.length < 2) return [];
+  const open = (type: string | null) => { const on = step.agents.filter((agent) => fitsType(agent, { ...NOTHING_KNOWN, type })); return on.length > 0 && on.every((agent) => rank(agent) === 0); };
+  const types = flow.types.filter((type) => open(type.id));
+  if (!types.length && (flow.types.length || !open(null))) return [];
+  return [{ agent: step.agents.at(-1)!.id, text: types.length === flow.types.length ? `If nobody fits, ${step.name} is skipped` : `In ${listed(types.map((type) => type.name))}, ${step.name} is skipped if nobody fits` }];
+}
+/** Types of work for which everyone who edits files is switched off. */
+function nobodyBuilds(flow: Flow): Note[] {
+  const writers = flow.steps.flatMap((step) => step.agents.filter((agent) => agent.edits));
+  const types = flow.types.filter((type) => writers.length && writers.every((agent) => agent.when.skips?.includes(type.id)));
+  return types.length ? [{ agent: writers[0].id, text: `Nobody edits files in ${listed(types.map((type) => type.name))}` }] : [];
+}
+/** Someone of the team who checks work in one step and does it in another. */
+function ownReviews(flow: Flow): Note[] {
+  const placed = flow.steps.flatMap((step) => step.agents.map((agent) => ({ agent, step }))).filter(({ agent }) => agent.member);
+  return placed.flatMap(({ agent, step }) => (step.kind === "review" && placed.some((other) => other.agent.member === agent.member && other.agent.edits) ? [{ agent: agent.id, text: `${agent.name} reviews work they did, and may miss their own mistakes` }] : []));
+}
+
+export type Note = { agent: string; text: string };
+/** Things worth a look. None of them stops anyone from saving or running. */
+export function notes(flow: Flow): Note[] {
+  const build = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits));
+  return flow.steps.flatMap((step, at) => [
+    ...step.agents.flatMap((agent) => {
+      const wrong = rejectProblem(flow, agent);
+      if (wrong) return [{ agent: agent.id, text: `If ${agent.name} rejects, it ${wrong}` }];
+      if (step.kind === "review" && at < build) return [{ agent: agent.id, text: `${agent.name} reviews before anything is built` }];
+      if (!agent.member && !agent.skill && !Object.keys(agent.skills).length && !agent.instructions.trim()) return [{ agent: agent.id, text: `${agent.name} has no skill or instruction yet` }];
+      return [];
+    }),
+    ...skippedNotes(flow, step),
+  ]).concat(nobodyBuilds(flow), ownReviews(flow));
+}
+
+// ---- changing a flow
+
+export type Place = { gap: number; name?: string } | { beside: string } | { step: string } | { bench: true };
+
+// A step stays when its last agent leaves. Only the person removes it.
+const without = (flow: Flow, id: string): Flow => ({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.filter((agent) => agent.id !== id) })), bench: flow.bench.filter((agent) => agent.id !== id) });
+const nameKey = (name: string) => name.trim().toLowerCase();
+export function freeStepName(flow: Flow, name = "New step") {
+  const taken = flow.steps.map((step) => nameKey(step.name));
+  let free = name;
+  for (let n = 2; taken.includes(nameKey(free)); n += 1) free = `${name} ${n}`;
+  return free;
+}
+export const addStep = (flow: Flow, gap: number, name?: string, agents: Agent[] = []): Flow => {
+  const free = freeStepName(flow, name?.trim() || undefined);
+  return { ...flow, steps: flow.steps.toSpliced(gap, 0, { id: freshId(free, flow.steps.map((step) => step.id)), name: free, kind: "custom", mode: "together", agents }) };
+};
+export function moveStep(flow: Flow, id: string, gap: number): Flow {
+  const at = flow.steps.findIndex((step) => step.id === id);
+  if (at < 0) return flow;
+  return { ...flow, steps: flow.steps.toSpliced(at, 1).toSpliced(gap > at ? gap - 1 : gap, 0, flow.steps[at]) };
+}
+/** Removes a step. Its agents go to the bench, so none is lost. */
+export function removeStep(flow: Flow, id: string): Flow {
+  const step = flow.steps.find((other) => other.id === id);
+  return step ? { ...flow, steps: flow.steps.filter((other) => other !== step), bench: [...flow.bench, ...step.agents] } : flow;
+}
+/** Names used by more than one step. */
+export const repeated = (flow: Flow) => [...new Map(flow.steps.filter((step) => flow.steps.some((other) => other !== step && nameKey(other.name) === nameKey(step.name))).map((step) => [nameKey(step.name), step])).values()];
+/** Puts the agents of every step with this name in the first one of them. */
+export function joinSteps(flow: Flow, name: string): Flow {
+  const twins = flow.steps.filter((step) => nameKey(step.name) === nameKey(name));
+  const gone = twins.slice(1).map(backTo), moved = (agent: Agent) => (gone.includes(agent.onReject) ? { ...agent, onReject: backTo(twins[0]) } : agent);
+  const joined = { ...flow, steps: flow.steps.filter((step) => step === twins[0] || !twins.includes(step)).map((step) => (step === twins[0] ? { ...step, agents: twins.flatMap((twin) => twin.agents) } : step)) };
+  return { ...joined, steps: joined.steps.map((step) => ({ ...step, agents: step.agents.map(moved) })), bench: joined.bench.map(moved) };
+}
+
+/** Puts an agent somewhere, new or already in the flow: into a step that exists, or in a gap, where it gets a new step. */
+export function place(flow: Flow, agent: Agent, where: Place, mode?: Mode): Flow {
+  const cleared = without(flow, agent.id);
+  if ("bench" in where) return { ...cleared, bench: [...cleared.bench, agent] };
+  if ("gap" in where) return addStep(cleared, where.gap, where.name, [agent]);
+  if ("step" in where) return { ...cleared, steps: cleared.steps.map((step) => (step.id === where.step ? { ...step, agents: [...step.agents, agent] } : step)) };
+  if (where.beside === agent.id) return flow;
+  return { ...cleared, steps: cleared.steps.map((step) => {
+    const at = step.agents.findIndex((other) => other.id === where.beside);
+    return at < 0 ? step : { ...step, mode: mode ?? step.mode, agents: step.agents.toSpliced(at + 1, 0, agent) };
+  }) };
+}
+export function patchAgent(flow: Flow, id: string, patch: Partial<Agent>): Flow {
+  const change = (agent: Agent) => (agent.id === id ? { ...agent, ...patch } : agent);
+  return { ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(change) })), bench: flow.bench.map(change) };
+}
+export const patchStep = (flow: Flow, id: string, patch: Partial<Step>): Flow => ({ ...flow, steps: flow.steps.map((step) => (step.id === id ? { ...step, ...patch } : step)) });
+/** Gives an agent a new step right after the one it is in. A name that already exists means that step. */
+export function intoNewStep(flow: Flow, agent: Agent, name: string): Flow {
+  const known = flow.steps.find((step) => nameKey(step.name) === nameKey(name));
+  if (known) return known.agents.includes(agent) ? flow : place(flow, agent, { step: known.id });
+  const at = flow.steps.findIndex((step) => step.agents.some((other) => other.id === agent.id));
+  return place(flow, agent, { gap: at < 0 ? flow.steps.length : at + 1, name });
+}
+/** Changes one or more parts of an agent's When. A part left empty goes away, which means "any". */
+export function setWhen(flow: Flow, agent: Agent, part: When): Flow {
+  const all = { ...agent.when, ...part }, when: When = {};
+  if (all.skips?.length) when.skips = all.skips;
+  if (all.technologies?.length) when.technologies = all.technologies;
+  if (all.globs?.length) when.globs = all.globs;
+  return patchAgent(flow, agent.id, { when });
+}
+export function switchType(flow: Flow, agent: Agent, type: string, on: boolean): Flow {
+  const rest = (agent.when.skips ?? []).filter((id) => id !== type);
+  // Always in the order of the flow's types, so switching off and on again is no change.
+  const skips = flow.types.map(({ id }) => id).filter((id) => rest.includes(id) || (!on && id === type));
+  return setWhen(flow, agent, { skips });
+}
+
+/** Adds a type of work. It starts with every agent on, or with the same ones as another type. */
+export function addType(flow: Flow, name: string, like = ""): Flow {
+  const type = { id: freshId(name, flow.types.map(({ id }) => id)), name: name.trim() };
+  const next = { ...flow, types: [...flow.types, type] };
+  return mapAgents(next, (agent) => (like && agent.when.skips?.includes(like) ? { ...agent, when: { ...agent.when, skips: [...agent.when.skips, type.id] } } : agent));
+}
+export const renameType = (flow: Flow, id: string, name: string): Flow => ({ ...flow, types: flow.types.map((type) => (type.id === id ? { ...type, name: name.trim() } : type)) });
+export function removeType(flow: Flow, id: string): Flow {
+  const next = { ...flow, types: flow.types.filter((type) => type.id !== id) };
+  return agentsOf(flow).filter((agent) => agent.when.skips?.includes(id)).reduce((now, agent) => switchType(now, agent, id, true), next);
+}
+
+export const removeAgent = (flow: Flow, id: string) => without(flow, id);
+
+/** Into the step before or after. The steps themselves stay as they are. */
+export function nudge(flow: Flow, id: string, by: -1 | 1): Flow {
+  const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.id === id));
+  const agent = findAgent(flow, id), next = flow.steps[at + by];
+  return at < 0 || !agent || !next ? flow : place(flow, agent, { step: next.id });
+}
+
+// ---- a project keeps only what it changes
+
+export const NO_CHANGES: Changes = { agents: {}, added: [] };
+const strip = ({ agents, ...step }: Step) => ({ ...step, agents: agents.map((agent) => agent.id) });
+
+export function diff(base: Flow, now: Flow): Changes {
+  const changes: Changes = { agents: {}, added: [] };
+  for (const agent of agentsOf(now)) {
+    const before = findAgent(base, agent.id);
+    if (!before) { changes.added.push(agent); continue; }
+    const fields = Object.fromEntries(Object.entries(agent).filter(([key, value]) => !same(value, before[key as keyof Agent])));
+    if (Object.keys(fields).length) changes.agents[agent.id] = fields;
+  }
+  if (!same([now.steps.map(strip), now.bench.map((agent) => agent.id)], [base.steps.map(strip), base.bench.map((agent) => agent.id)])) {
+    changes.layout = { steps: now.steps.map(strip), bench: now.bench.map((agent) => agent.id), seen: agentsOf(base).map((agent) => agent.id) };
+  }
+  return changes;
+}
+export const countChanges = (changes: Changes) => Object.keys(changes.agents).length + changes.added.length + (changes.layout ? 1 : 0);
+
+export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench });
+export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.project);
+/** The flow a project runs. One made only for it is used as it is; a shared one comes with what the project changes. */
+export function runs(project: Project, flows: SavedFlow[]): Flow {
+  const own = flows.find((flow) => flow.id === project.flow && flow.project === project.id);
+  return own ? bare(own) : applyChanges(project.base, project.changes);
+}
+/** Technologies some agent of the flow has a skill for, or waits for. */
+export const techsOf = (flow: Flow) => [...new Set(agentsOf(flow).flatMap((agent) => [...Object.keys(agent.skills), ...(agent.when.technologies ?? [])]))];
+export const isBehind = (project: Project, flow: Flow & { project?: string }) => !flow.project && !same([project.base.types, project.base.steps, project.base.bench], [flow.types, flow.steps, flow.bench]);
+
+/** What arrives when a project moves from the version it follows to the latest one, in words. */
+export function news(from: Flow, to: Flow): string[] {
+  const change = diff(from, to);
+  const gone = agentsOf(from).filter((agent) => !findAgent(to, agent.id));
+  return [
+    ...change.added.map((agent) => `${agent.name} is new`),
+    ...Object.keys(change.agents).map((id) => `${findAgent(to, id)!.name} changed`),
+    ...gone.map((agent) => `${agent.name} is gone`),
+    ...(change.layout && !change.added.length && !gone.length ? ["the steps changed"] : []),
+    ...(same(from.types, to.types) ? [] : ["the types of work changed"]),
+  ];
+}
+/** The shared agent became someone of the team, but this project had changed who it is. */
+function staysApart(project: Project, flow: Flow, id: string) {
+  const mine = project.changes.agents[id], next = findAgent(flow, id);
+  return !!next?.member && !findAgent(project.base, id)?.member && mine.member === undefined && Object.keys(personOf(next)).some((key) => key in mine);
+}
+/** Agents changed on both sides. The project's version stays. */
+export function clashes(project: Project, flow: Flow): string[] {
+  const arriving = diff(project.base, flow).agents;
+  return Object.entries(project.changes.agents)
+    .filter(([id, mine]) => Object.keys(arriving[id] ?? {}).some((key) => key in mine) || staysApart(project, flow, id))
+    .map(([id]) => findAgent(flow, id)?.name ?? id);
+}
+/** Agents a project adjusted that the global flow no longer has. They stay, as agents of this project. */
+export function follow(project: Project, flow: Flow): Pick<Project, "base" | "changes"> {
+  const lost = Object.keys(project.changes.agents).filter((id) => !findAgent(flow, id) && findAgent(project.base, id));
+  const now = applyChanges(project.base, project.changes);
+  const kept = lost.map((id) => findAgent(now, id)!);
+  const added = [...project.changes.added, ...kept];
+  const base = bare(flow);
+  const mine = (id: string, change: Partial<Agent>): Partial<Agent> => { if (!staysApart(project, flow, id)) return change; const own = findAgent(now, id)!; return { ...change, ...personOf(own), instructions: own.instructions, rules: own.rules, member: "" }; };
+  const changes: Changes = { ...project.changes, agents: Object.fromEntries(Object.entries(project.changes.agents).filter(([id]) => !lost.includes(id)).map(([id, change]) => [id, mine(id, change)])), added };
+  if (kept.length && !changes.layout) {
+    let next = applyChanges(base, { ...changes, added: project.changes.added });
+    for (const agent of kept) {
+      const step = project.base.steps.find((other) => other.agents.some((one) => one.id === agent.id));
+      const beside = next.steps.find((other) => other.id === step?.id)?.agents.at(-1);
+      next = place(next, agent, beside ? { beside: beside.id } : { gap: next.steps.length });
+    }
+    return { base, changes: diff(base, next) };
+  }
+  return { base, changes };
+}
+
+const FACES = ["smile", "beard", "long", "glasses", "short", "bun", "robot", "curls", "moustache", "cat", "headphones", "pigtails"];
+export const COLORS = ["#2F6BFF", "#0B8A6A", "#B8429A", "#7A4FD6", "#CC420C", "#0E7C9E", "#A8650A", "#C2304F", "#4B7A1E", "#5B6472"];
+export function newAgent(flow: Flow, name: string, given: Partial<Agent>): Agent {
+  const agents = agentsOf(flow);
+  const color = COLORS.toSorted((a, b) => agents.filter((agent) => agent.color === a).length - agents.filter((agent) => agent.color === b).length)[0];
+  return { id: freshId(name, agents.map((agent) => agent.id)), name, color, face: FACES[agents.length % FACES.length], about: "", skill: null, skills: {}, when: {}, edits: false, onReject: "ask", instructions: "", rules: [], member: "", ...given };
+}
+
+// ---- the team
+
+/** How an agent looks in a flow when it is someone of the team. What they know stays with them. */
+export const asMember = (member: Member) => ({ ...personOf(member), member: member.id, instructions: "", rules: [] });
+export type Post = { flow: SavedFlow; steps: string[] };
+/** Where someone of the team works: the flows, with their steps, and the projects that run them. */
+export function worksIn(id: string, flows: SavedFlow[], projects: Project[]) {
+  const stepsOf = (flow: Flow) => flow.steps.filter((step) => step.agents.some((agent) => agent.member === id)).map((step) => step.name);
+  const posts: Post[] = flows.map((flow) => ({ flow, steps: stepsOf(flow) })).filter(({ flow, steps }) => steps.length || flow.bench.some((agent) => agent.member === id));
+  return { posts, projects: projects.filter((project) => stepsOf(runs(project, flows)).length) };
+}

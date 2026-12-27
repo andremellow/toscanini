@@ -1,0 +1,225 @@
+// The commands that use a flow inside a project.
+
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+import { digest as hash, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { hookCommand } from "./hook.mjs";
+import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
+import { inspectFolder } from "../studio/projects.mjs";
+import { freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import * as tasks from "./task.mjs";
+
+const classic = (root) => existsSync(join(root, ".toscanini", "manifest.json"));
+
+async function choose(question, options) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    options.forEach((option, at) => console.log(`  ${at + 1}. ${option}`));
+    for (;;) {
+      const answer = (await rl.question(`${question} [1] `)).trim() || "1", at = Number(answer) - 1;
+      if (options[at]) return at;
+    }
+  } finally { rl.close(); }
+}
+async function yes(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return !/^n/i.test((await rl.question(`${question} [Y/n] `)).trim()); } finally { rl.close(); }
+}
+
+function toolsFrom(value) {
+  if (!value) return undefined;
+  const tools = value.split(",").map((item) => item.trim());
+  if (tools.some((tool) => !TOOLS.includes(tool))) throw new Error(`--for accepts ${TOOLS.join(" or ")}, or both with a comma`);
+  return tools;
+}
+
+function show({ changes, conflicts, problems = [] }) {
+  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md")) console.log(`  ${action.padEnd(6)} ${path}`);
+  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand; --force replaces it)`);
+  for (const problem of problems) console.log(`\nNote: ${problem}`);
+}
+
+export async function initCommand(args) {
+  const { values } = parseArgs({ args, options: { target: { type: "string", default: "." }, flow: { type: "string" }, for: { type: "string" }, yes: { type: "boolean", short: "y", default: false }, "dry-run": { type: "boolean", default: false }, replace: { type: "boolean", default: false }, force: { type: "boolean", default: false } }, strict: true });
+  const root = repositoryOf(values.target), talk = process.stdin.isTTY && process.stdout.isTTY && !values.yes;
+  if (root === realpathSync(homedir())) throw new Error("This is your home folder. Run it inside a project.");
+  if (classic(root) && !values.replace) throw new Error("This project has the earlier Toscanini, with fixed agents. Both together would give your agents two different sets of orders.\nTo change it to a flow, run: toscanini init --replace --dry-run, and then without --dry-run.\nFiles that were changed by hand there are kept.");
+  await withStudio(async (store) => {
+    const old = classic(root) ? retireClassic(root) : null;
+    let project = studioProject(store, root);
+    const here = existsSync(join(root, ".toscanini", "flow.json"));
+    let config;
+    if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
+      config = readFlow(root);
+      console.log(`This project already has the flow "${config.flow.name}", from its repository. It stays as it is.`);
+    } else {
+      const flows = store.flows().items;
+      let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === project?.flow);
+      if (values.flow && !flow) throw new Error(`There is no flow called "${values.flow}". You have: ${flows.map((item) => item.name).join(", ")}`);
+      if (!flow) flow = flows.length > 1 && talk ? flows[await choose("Which flow should this project use?", flows.map((item) => item.name))] : flows.find((item) => item.id === "toscanini-flow") ?? flows[0];
+      if (!project || values.flow) {
+        if (values["dry-run"]) config = projectConfig({ flow, areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
+        else if (!project) project = store.useProject({ path: root, flow: flow.id });
+        else if (project.flow !== flow.id) project = store.saveProject(project.id, { ...project, flow: flow.id, base: flow, changes: {} }, project.rev);
+      }
+      config ??= studioConfig(store, project);
+    }
+    const next = await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force });
+    console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
+    if (old) show(old);
+    show(next);
+    if (values["dry-run"]) return console.log("\nNothing was written.");
+    if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
+    if (old) apply(root, old);
+    // The earlier version had its part in files the flow also uses, so what is left is read again.
+    apply(root, old ? await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force }) : next);
+    installShim();
+    const out = ignored(root, next.changes.map((change) => change.path));
+    if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
+    console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);
+  });
+}
+
+/** The earlier installer wrote a hash of each file, so a file that a person changed is recognized and stays. */
+function retireClassic(root) {
+  const manifest = readJson(join(root, ".toscanini", "manifest.json"), {});
+  const changes = [], conflicts = [];
+  for (const [path, { sha256 }] of Object.entries(manifest.files ?? {})) {
+    const full = join(root, path);
+    if (!existsSync(full)) continue;
+    if (path === "AGENTS.md") {
+      const text = readFileSync(full, "utf8"), rest = text.replace(/<!-- toscanini:start -->[\s\S]*?<!-- toscanini:end -->\n?/, "").trim();
+      changes.push({ path, action: rest ? "update" : "remove", content: rest ? `${rest}\n` : "" });
+    } else if (hash(readFileSync(full)) === sha256) changes.push({ path, action: "remove" });
+    else conflicts.push(path);
+  }
+  changes.push({ path: ".toscanini/manifest.json", action: "remove" });
+  return { changes, conflicts };
+}
+
+export async function updateCommand(root, { dryRun, from, force }) {
+  await withStudio(async (store) => {
+    const project = studioProject(store, root), studio = project && studioConfig(store, project), state = compare(root, studio);
+    if (from && !["studio", "project"].includes(from)) throw new Error("--from accepts studio or project");
+    if (from === "studio" && !studio) throw new Error("This project is not in Studio on this computer. Run 'toscanini init'.");
+    if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
+    const useStudio = from ? from === "studio" : state === "studio";
+    const next = await planned(root, useStudio ? studio : readFlow(root), store, { force });
+    if (!next.changes.length && !next.conflicts.length) console.log("This project is up to date.");
+    else show(next);
+    if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
+    if (!dryRun) apply(root, next);
+  });
+}
+
+const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow
+toscanini task next                             what to do now
+toscanini task files <path>...                  files the task expects to change
+toscanini task ask "<question>"                 ask the person something and wait
+toscanini task answer "<words>" --again | --back <step> | --go-on
+toscanini task done <agent> approve|reject "<message>"
+toscanini task status | list
+toscanini task cancel "<reason>"                stop a task, when the person asks
+toscanini task skip "<reason>"                  work without the flow, when the person asks
+
+Add --session <id> when your coding agent shows one.`;
+
+export async function taskCommand(args) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const [action, ...rest] = positionals;
+  if (values.help || !action) return console.log(TASK_HELP);
+  const root = projectRoot(values.target);
+  if (!root) throw new Error("This folder has no Toscanini flow. Run 'toscanini init' in the project.");
+  const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
+  if (action === "start") {
+    const note = await freshen(root);
+    const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool: process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null, lessons: lessonsFor(root) }));
+    return console.log(note + tasks.inTurn(root, () => tasks.say(root, task)));
+  }
+  if (action === "skip") { tasks.inTurn(root, () => tasks.skip(root, session, rest.join(" "))); return console.log("This conversation now works without the flow, until a new task starts."); }
+  if (action === "list") {
+    const open = tasks.openTasks(root);
+    return console.log(open.map((task) => `${task.id}  ${task.status}  ${tasks.currentStep(task)?.name ?? ""}  ${task.title}`).join("\n") || "No open tasks.");
+  }
+  console.log(tasks.inTurn(root, () => {
+    const open = tasks.openTasks(root);
+    const task = (session && tasks.sessionTask(root, session)) || (open.length === 1 && (!session || !open[0].session) ? open[0] : null);
+    if (!task) throw new Error(open.length > 1 ? "More than one task is open here. Say which with --session" : 'There is no open task. Start one: toscanini task start "<title>" --type <type>');
+    if (action === "status") return `${task.title}: ${task.status}\n${tasks.report(task)}`;
+    if (action === "next") return tasks.say(root, tasks.move(root, task));
+    if (["finished", "cancelled"].includes(task.status)) throw new Error("This task is over. Start a new one.");
+    if (action === "files") return tasks.say(root, tasks.planFiles(root, task, rest));
+    if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
+    if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return "Cancelled."; }
+    if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
+    if (action === "answer") {
+      const go = [values.again && "again", values.back, values["go-on"] && "on"].filter(Boolean);
+      if (go.length !== 1) throw new Error("Choose one: --again, --back <step> or --go-on");
+      return tasks.say(root, tasks.answer(root, task, rest.join(" "), { go: go[0] }));
+    }
+    throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
+  }));
+}
+
+export function removeCommand(root, { dryRun }) {
+  const next = removal(root);
+  show(next);
+  if (dryRun) return console.log("\nNothing was removed.");
+  apply(root, next);
+  console.log("\nToscanini is out of this project. Your flows are still in Studio.");
+}
+
+export function doctorCommand(root) {
+  const problems = check(root), lock = readLock(root);
+  if (!existsSync(shim())) problems.push("Toscanini's own command is not set up on this computer. Run 'toscanini setup'.");
+  if (lock?.toscanini !== version) problems.push(`This project was written by Toscanini ${lock?.toscanini}, and this computer has ${version}. Run 'toscanini update'.`);
+  console.log(`Flow: ${readFlow(root).flow.name} (${flowDigest(readFlow(root)).slice(0, 8)})\n${problems.map((problem) => `- ${problem}`).join("\n") || "Everything is in place."}`);
+  if (problems.length) process.exitCode = 1;
+}
+
+// ---- this computer
+
+const shim = () => join(toscaniniHome(), "bin", "toscanini");
+/** Apps opened from the Dock often do not see the terminal's PATH, so hooks call this file, which knows where Node is. */
+function installShim() {
+  mkdirSync(join(toscaniniHome(), "bin"), { recursive: true });
+  const quote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+  writeFileSync(shim(), `#!/bin/sh\n# Written by 'toscanini setup'.\nif [ -x ${quote(process.execPath)} ] && [ -f ${quote(join(packageRoot, "scripts", "toscanini.mjs"))} ]; then exec ${quote(process.execPath)} ${quote(join(packageRoot, "scripts", "toscanini.mjs"))} "$@"; fi\nfor T in $(command -v -a toscanini 2>/dev/null); do [ "$T" = "$0" ] || exec "$T" "$@"; done\necho "Toscanini moved. Run 'toscanini setup' again." >&2\nexit 1\n`);
+  chmodSync(shim(), 0o755);
+}
+
+export function setupCommand() {
+  installShim();
+  const skill = readFileSync(join(packageRoot, "templates", "flow", "SKILL.md"), "utf8"), done = [];
+  for (const [name, folder] of [["Claude Code", process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")], ["Codex", join(homedir(), ".agents")]]) {
+    if (name === "Claude Code" && !existsSync(folder)) continue;
+    if (name === "Codex" && !existsSync(process.env.CODEX_HOME || join(homedir(), ".codex"))) continue;
+    write(join(folder, "skills", "toscanini", "SKILL.md"), skill);
+    done.push(name);
+  }
+  console.log(`Toscanini ${version} is ready on this computer.${done.length ? ` You can also ask ${done.join(" or ")} to "start Toscanini in this project".` : ""}`);
+}
+
+const PACKAGE = "maestro-toscanini", REPOSITORY = "github:andremellow/toscanini";
+export async function upgradeCommand(args) {
+  const { values } = parseArgs({ args, options: { from: { type: "string" } }, strict: true });
+  const settings = join(toscaniniHome(), "install.json"), saved = readJson(settings, {});
+  // Until the package is published by its owner, its name on npm must not be trusted.
+  const from = values.from ?? saved.source ?? "github", remote = from === "npm" || /^github(#|$)/.test(from);
+  const source = remote ? from : resolve(from);
+  if (!remote && !existsSync(source)) throw new Error(`${source} is not there anymore. Use --from with the new place, or --from github.`);
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawnSync(npm, ["install", "--global", ...(remote && source !== "npm" ? ["--allow-git=root"] : []), source === "npm" ? `${PACKAGE}@latest` : remote ? source.replace("github", REPOSITORY) : source], { stdio: "inherit" });
+  if (result.error || result.status) throw new Error("npm could not install the new version. The one you had is still there.");
+  write(settings, json({ ...saved, source }));
+  const prefix = spawnSync(npm, ["root", "--global"], { encoding: "utf8" }).stdout?.trim();
+  const next = join(prefix, PACKAGE, "scripts", "toscanini.mjs");
+  spawnSync(process.execPath, [next, "setup"], { stdio: "inherit" });
+  console.log("If Studio is open, close it and run 'toscanini studio' again. In each project, the next task or 'toscanini update' brings the new files.");
+}
+
+export { hookCommand };

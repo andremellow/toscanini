@@ -1,0 +1,134 @@
+import { spawn } from "node:child_process";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { mapAgents } from "./studio/changes.mjs";
+import { cleanFlow } from "./studio/flow.mjs";
+import { check, linkKey, localAddresses } from "./studio/network.mjs";
+import { activity, inspectFolder, installedIn, resolveFolder } from "./studio/projects.mjs";
+import { flowOnGitHub, localSkills, skillsOnGitHub, skillText } from "./studio/skills.mjs";
+import { Conflict, NotFound, openStore } from "./studio/store.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const pages = join(root, "studio", "dist");
+const data = (name) => JSON.parse(readFileSync(join(root, "studio", "data", name), "utf8"));
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
+const DEFAULT_PORT = 4400;
+
+async function body(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 5 * 1024 * 1024) throw new Error("This is too large to save");
+    chunks.push(chunk);
+  }
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+}
+
+export function createStudio({ home, userHome, fetcher, lan = false, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
+  const store = openStore(home, data("default-flow.json"));
+  const key = lan ? linkKey(store.root) : null;
+  const skills = () => localSkills(join(root, "skills"), store.projects().items, userHome);
+  // In a flow from someone else, nobody is from this team.
+  const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
+  const publicSkill = ({ file, ...skill }) => skill;
+
+  const routes = {
+    "GET /api/state": () => {
+      const flows = store.flows(), projects = store.projects(), team = store.team();
+      return {
+        version, folder: store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), problems: [...flows.problems, ...projects.problems, ...team.problems],
+        skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
+      };
+    },
+    "GET /api/activity": () => Object.fromEntries(store.projects().items.map((project) => [project.id, activity(project.path)])),
+    "GET /api/found": () => ({ folders: installedIn(store.projects().items.map((project) => project.path), userHome) }),
+    "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
+    "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),
+    "POST /api/github/skills": async ({ input }) => ({ skills: await skillsOnGitHub(input.link, fetcher) }),
+    "POST /api/github/flow": async ({ input }) => { const found = await flowOnGitHub(input.link, fetcher); return { ...found, flow: strangers(found.flow) }; },
+    "POST /api/check-flow": ({ input }) => ({ flow: strangers(input.flow), scripts: [] }),
+    "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
+    "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
+    "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
+    "POST /api/projects": ({ input }) => store.createProject({ ...input.project, path: resolveFolder(input.project?.path) }),
+    "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
+    "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
+    "POST /api/members": ({ input }) => store.createMember(input.member),
+    "PUT /api/members/:id": ({ id, input }) => store.saveMember(id, input.member, input.rev),
+    "DELETE /api/members/:id": ({ id }) => { store.removeMember(id); return {}; },
+    "POST /api/lessons": ({ input }) => store.addLesson(input.lesson),
+    "PUT /api/lessons/:id": ({ id, input }) => store.saveLesson(id, input.lesson, input.rev),
+    "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
+  };
+
+  function page(path, response) {
+    let file = join(pages, normalize(decodeURIComponent(path)));
+    if (file !== pages && !file.startsWith(pages + sep)) file = pages;
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      if (extname(path)) { response.writeHead(404); response.end(); return; }
+      file = join(pages, "index.html");
+    }
+    response.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store" });
+    createReadStream(file).pipe(response);
+  }
+
+  const server = createServer(async (request, response) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    const send = (status, value) => { response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(JSON.stringify(value)); };
+    try {
+      const { refuse, cookie } = check(request, key);
+      if (refuse) return send(403, { error: refuse });
+      if (cookie) { response.writeHead(302, { "Set-Cookie": cookie, Location: "/", "Cache-Control": "no-store" }); return response.end(); }
+      const url = new URL(request.url, "http://studio");
+      if (!url.pathname.startsWith("/api/")) {
+        if (request.method !== "GET") return send(405, { error: "Not allowed" });
+        return page(url.pathname, response);
+      }
+      if (request.method !== "GET" && !/^application\/json\b/.test(request.headers["content-type"] ?? "")) return send(415, { error: "Send JSON" });
+      const [, , group, id] = url.pathname.split("/");
+      const route = routes[`${request.method} ${url.pathname}`] ?? (id && url.pathname.split("/").length === 4 ? routes[`${request.method} /api/${group}/:id`] : undefined);
+      if (!route) return send(404, { error: "Not found" });
+      return send(200, await route({ query: url.searchParams, id, input: request.method === "GET" ? null : await body(request) }));
+    } catch (error) {
+      return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: error.message });
+    }
+  });
+  server.on("close", () => store.close());
+  return Object.assign(server, { key });
+}
+
+async function listen(server, port, address) {
+  await new Promise((done, fail) => { server.once("error", fail); server.listen(port, address, () => { server.off("error", fail); done(); }); });
+  return server.address().port;
+}
+
+function openBrowser(url) {
+  const [command, ...args] = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
+  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  child.on("error", () => {});
+  child.unref();
+}
+
+export async function studioCommand(args) {
+  const { values } = parseArgs({ args, options: { port: { type: "string" }, lan: { type: "boolean", default: false }, "no-open": { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false } }, strict: true });
+  if (values.help) { console.log("toscanini studio [--port PORT] [--lan] [--no-open]\n\nOpens Toscanini Studio in the browser. One window shows every project on this computer.\n--lan also prints a link for other computers on the same network. Whoever has the link can use Studio."); return; }
+  if (!existsSync(join(pages, "index.html"))) throw new Error(`Studio has not been built in this copy. Run 'npm run studio:build' in ${resolve(root)}`);
+  const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("port must be between 0 and 65535");
+  const server = createStudio({ lan: values.lan }), address = values.lan ? "0.0.0.0" : "127.0.0.1";
+  let used;
+  try { used = await listen(server, port, address); } catch (error) {
+    if (error.code !== "EADDRINUSE") throw error;
+    if (values.port !== undefined) throw new Error(`Port ${port} is already in use`);
+    used = await listen(server, 0, address);
+  }
+  const url = `http://localhost:${used}`;
+  console.log(`Toscanini Studio is open at ${url}${values.lan ? localAddresses().map((ip) => `\nOn this network: http://${ip}:${used}/?key=${server.key}`).join("") : ""}\nPress Ctrl+C to close it.`);
+  if (!values["no-open"]) openBrowser(url);
+}

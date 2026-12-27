@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { createStudio } from "../scripts/studio.mjs";
+import { activity, inspectFolder, installedIn } from "../scripts/studio/projects.mjs";
+import { check, isPrivate } from "../scripts/studio/network.mjs";
+import { openRecords } from "../scripts/studio/records.mjs";
+import { openStore } from "../scripts/studio/store.mjs";
+import { flowOnGitHub, frontMatter, parseLink, skillsOnGitHub } from "../scripts/studio/skills.mjs";
+
+const servers = [];
+after(() => servers.forEach((server) => server.close()));
+async function studio(options = {}) {
+  const home = mkdtempSync(join(tmpdir(), "studio-")), userHome = mkdtempSync(join(tmpdir(), "user-"));
+  const server = createStudio({ home, userHome, ...options });
+  servers.push(server);
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  const call = (method, path, body, headers = {}) => new Promise((done, fail) => {
+    const text = body ? JSON.stringify(body) : "";
+    const sent = request({ port, host: "127.0.0.1", method, path, headers: { host: `localhost:${port}`, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}), ...headers } }, (response) => {
+      let answer = "";
+      response.on("data", (chunk) => (answer += chunk)).on("end", () => done({ status: response.statusCode, body: answer.startsWith("{") ? JSON.parse(answer) : answer }));
+    });
+    sent.on("error", fail);
+    sent.end(text);
+  });
+  return { home, userHome, call };
+}
+const project = (files) => {
+  const path = mkdtempSync(join(tmpdir(), "project-"));
+  for (const [name, text] of Object.entries(files)) { mkdirSync(join(path, name, ".."), { recursive: true }); writeFileSync(join(path, name), text); }
+  return path;
+};
+
+test("a flow is saved with its agents, and an old version cannot overwrite a new one", async () => {
+  const { home, call } = await studio();
+  const flow = (await call("GET", "/api/state")).body.flows[0];
+  flow.steps[0].agents[0].instructions = "Só pergunte uma vez.";
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).body.rev, 2);
+  assert.equal((await call("GET", "/api/state")).body.flows[0].steps[0].agents[0].instructions, "Só pergunte uma vez.");
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 409);
+  const [gone] = flow.steps.shift().agents;
+  await call("PUT", `/api/flows/${flow.id}`, { rev: 2, flow });
+  const records = openRecords(join(home, "toscanini.db"));
+  assert.equal(records.get("agent", `${flow.id}/${gone.id}`), null);
+  assert.equal(records.known("agent", `${flow.id}/${gone.id}`), true, "a deleted agent leaves a mark, so a sync can tell the others");
+  assert.equal(records.get("agent", `${flow.id}/qa`).rev, 1, "an agent that did not change is not written again");
+  records.close();
+});
+
+test("flows and projects saved as files come into the database once, and the files are kept", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-")), old = join(home, "studio"), folder = project({ "composer.json": "{}" });
+  const flow = JSON.parse(readFileSync(new URL("../studio/data/default-flow.json", import.meta.url), "utf8"));
+  mkdirSync(join(old, "flows", "iphone", "agents"), { recursive: true });
+  mkdirSync(join(old, "flows", "broken"));
+  mkdirSync(join(old, "projects"));
+  writeFileSync(join(old, "flows", "broken", "flow.json"), "{");
+  writeFileSync(join(old, "flows", "iphone", "flow.json"), JSON.stringify({ ...flow, name: "iPhone", rev: 7 }));
+  writeFileSync(join(old, "flows", "iphone", "agents", "qa.md"), "Open the simulator.\n");
+  const changes = { agents: { qa: { when: { type: "technology", technologies: ["swift"] } } }, added: [] };
+  writeFileSync(join(old, "projects", "shop.json"), JSON.stringify({ name: "Shop", path: folder, areas: [], flow: "iphone", base: flow, changes, rev: 3 }));
+  const store = openStore(home);
+  const [saved] = store.flows().items;
+  assert.deepEqual([store.flows().items.length, saved.id, saved.name, saved.rev], [1, "iphone", "iPhone", 7]);
+  assert.equal(saved.steps[4].agents[0].instructions, "Open the simulator.");
+  assert.deepEqual(store.flows().problems.map(({ name }) => name), ["broken"]);
+  const shop = store.projectAt(folder);
+  assert.deepEqual([shop.id, shop.name, shop.types], ["shop", "Shop", null]);
+  assert.deepEqual(store.projectFlow("shop").steps[4].agents[0].when, { technologies: ["swift"] });
+  store.close();
+  assert.ok(existsSync(join(old, "before-database", "flows", "iphone", "agents", "qa.md")));
+  assert.ok(!existsSync(join(old, "flows")));
+  const again = openStore(home);
+  assert.deepEqual([again.flows().items.length, again.flows().problems.length], [1, 0]);
+  again.close();
+});
+
+test("a project uses a shared flow, or one of its own that no other project can follow", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-")), store = openStore(home), folder = project({ "Package.swift": "" });
+  const mine = store.useProject({ path: folder });
+  assert.deepEqual([mine.areas, mine.flow], [[{ dir: "/", technology: "swift" }], "toscanini-flow"]);
+  assert.equal(store.useProject({ path: folder, name: "Other" }).id, mine.id);
+  const own = store.createFlow({ ...store.projectFlow(mine.id), name: "Only here" }, mine.id);
+  assert.equal(store.saveProject(mine.id, { ...mine, flow: own.id }, mine.rev).flow, own.id);
+  own.steps[0].name = "Interview";
+  store.saveFlow(own.id, own, 1);
+  assert.equal(store.projectFlow(mine.id).steps[0].name, "Interview");
+  assert.throws(() => store.useProject({ path: project({}), flow: own.id }), /another project/);
+  assert.throws(() => store.removeFlow("toscanini-flow"), /Keep at least one/);
+  const chosen = store.saveProject(mine.id, { ...store.readProject(mine.id), types: ["bug-fix"] }, store.readProject(mine.id).rev);
+  assert.deepEqual(chosen.types, ["bug-fix"]);
+  store.removeProject(mine.id);
+  assert.deepEqual([store.projects().items.length, store.flows().items.length], [0, 1]);
+  store.close();
+});
+
+test("someone of the team is the same everywhere, with one memory", async () => {
+  const { home, call } = await studio(), folder = project({ "composer.json": "{}" });
+  const send = async (method, path, body) => { const answer = await call(method, path, body); assert.equal(answer.status, 200, answer.body.error); return answer.body; };
+  const flow = (await call("GET", "/api/state")).body.flows[0], step = flow.steps.findIndex(({ agents }) => agents.some(({ id }) => id === "developer"));
+  const place = flow.steps[step].agents[0];
+  const ana = await send("POST", "/api/members", { member: { ...place, name: "Ana", instructions: "Small steps.", rules: [{ level: "block", text: "Has a test" }] } });
+  Object.assign(place, { member: ana.id, instructions: "Only here.", rules: [] });
+  await send("PUT", `/api/flows/${flow.id}`, { rev: 1, flow });
+  const shop = await send("POST", "/api/projects", { project: { name: "Shop", path: folder, areas: [] } });
+  const other = await send("POST", "/api/projects", { project: { name: "Other", path: project({}), areas: [] } });
+  assert.equal(shop.flow, "toscanini-flow");
+  await send("PUT", `/api/projects/${shop.id}`, { rev: shop.rev, project: { ...shop, changes: { agents: { developer: { instructions: "In the shop." } }, added: [] } } });
+  await send("PUT", `/api/members/${ana.id}`, { rev: ana.rev, member: { ...ana, name: "Ana Paula" } });
+  assert.equal((await call("PUT", `/api/members/${ana.id}`, { rev: ana.rev, member: ana })).status, 409);
+  const everywhere = await send("POST", "/api/lessons", { lesson: { member: ana.id, text: " Use Form Requests " } });
+  const local = await send("POST", "/api/lessons", { lesson: { member: ana.id, text: "Texts in English", project: shop.id } });
+  assert.equal((await call("POST", "/api/lessons", { lesson: { member: ana.id, text: " " } })).status, 400);
+
+  const store = openStore(home), who = (id) => store.projectFlow(id).steps[step].agents[0];
+  assert.deepEqual([who(shop.id).name, who(shop.id).instructions, who(shop.id).rules.length], ["Ana Paula", "Small steps.\n\nIn the shop.", 1]);
+  assert.deepEqual(who(shop.id).lessons.map(({ text }) => text), ["Use Form Requests", "Texts in English"]);
+  assert.deepEqual([who(other.id).instructions, who(other.id).lessons.map(({ text }) => text)], ["Small steps.\n\nOnly here.", ["Use Form Requests"]]);
+  await send("PUT", `/api/lessons/${local.id}`, { rev: local.rev, lesson: { text: "Texts in English", project: "" } });
+  assert.equal(who(other.id).lessons.length, 2);
+  await send("DELETE", `/api/lessons/${everywhere.id}`, {});
+  assert.equal(who(other.id).lessons.length, 1);
+
+  await send("DELETE", `/api/members/${ana.id}`, {});
+  assert.deepEqual([who(shop.id).member, who(shop.id).name, who(shop.id).instructions, who(shop.id).rules.length], ["", "Ana Paula", "Small steps.\n\nIn the shop.", 1]);
+  assert.deepEqual([who(other.id).instructions, who(other.id).lessons, store.lessons()], ["Small steps.\n\nOnly here.", [], []]);
+  const { flows } = (await call("GET", "/api/state")).body;
+  assert.equal(flows[0].steps[step].agents[0].instructions, "Small steps.\n\nOnly here.");
+  assert.equal((await send("POST", "/api/check-flow", { flow })).flow.steps[step].agents[0].member, "");
+  store.close();
+});
+
+test("folders where Toscanini is installed are found without writing there", () => {
+  const home = mkdtempSync(join(tmpdir(), "user-"));
+  for (const name of ["Code/shop", "Code/group/api", "Code/repo/inside", "Code/shop-fix"]) mkdirSync(join(home, name, ".toscanini"), { recursive: true });
+  for (const name of ["Code/shop", "Code/group/api", "Code/repo/inside"]) writeFileSync(join(home, name, ".toscanini", "manifest.json"), "{}");
+  writeFileSync(join(home, "Code/shop-fix/.toscanini/flow.json"), "{}");
+  writeFileSync(join(home, "Code/shop-fix/.git"), "gitdir: ../shop/.git/worktrees/shop-fix");
+  mkdirSync(join(home, "Code/repo/.git"));
+  const real = realpathSync(home);
+  assert.deepEqual(installedIn([join(real, "Code/shop")], home).map(({ name }) => name), ["api"]);
+});
+
+test("a bad flow is refused and leaves the saved one alone", async () => {
+  const { call } = await studio();
+  const flow = (await call("GET", "/api/state")).body.flows[0];
+  for (const id of ["../../escape", flow.steps[1].agents[0].id]) {
+    const bad = structuredClone(flow);
+    bad.steps[0].agents[0].id = id;
+    assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow: bad })).status, 400);
+  }
+  assert.equal((await call("GET", "/api/state")).body.flows[0].rev, 1);
+});
+
+test("a flow from the first version keeps where rejected work goes", async () => {
+  const { call } = await studio();
+  const flow = (await call("GET", "/api/state")).body.flows[0];
+  for (const agent of flow.steps.flatMap((step) => step.agents)) agent.onReject = "build";
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 200);
+  const saved = (await call("GET", "/api/state")).body.flows[0];
+  assert.ok(saved.steps.flatMap((step) => step.agents).every((agent) => agent.onReject === "step:build"));
+  saved.steps[0].agents[0].onReject = "step:../x";
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 2, flow: saved })).status, 400);
+});
+
+test("a step can wait for the person, and one from before that does not", async () => {
+  const { home, call } = await studio();
+  const flow = (await call("GET", "/api/state")).body.flows[0];
+  assert.deepEqual(flow.steps.filter(({ approval }) => approval).map(({ name }) => name), ["Plan"]);
+  for (const step of flow.steps) delete step.approval;
+  flow.steps[0].approval = true;
+  await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow });
+  const store = openStore(home), shop = store.useProject({ path: project({}) });
+  assert.deepEqual(store.projectFlow(shop.id).steps.map(({ approval }) => approval), [true, ...Array(5).fill(undefined)]);
+  store.close();
+});
+
+test("a flow from before the types of work opens with the usual ones and the same conditions", async () => {
+  const { call } = await studio();
+  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const now = flow.steps.flatMap((step) => step.agents).map((agent) => agent.when), types = flow.types;
+  delete flow.types;
+  for (const agent of flow.steps.flatMap((step) => step.agents)) agent.when = { type: agent.when.technologies ? "technology" : agent.when.globs ? "files" : "always", ...agent.when };
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 200);
+  const saved = (await call("GET", "/api/state")).body.flows[0];
+  assert.deepEqual(saved.types, types);
+  assert.deepEqual(saved.steps.flatMap((step) => step.agents).map((agent) => agent.when), now);
+});
+
+test("a project is added without writing in its folder, and removing it keeps the folder", async () => {
+  const { call } = await studio();
+  const path = project({ "composer.json": '{"require":{"laravel/framework":"^12"}}' });
+  const found = (await call("GET", `/api/inspect?path=${encodeURIComponent(path)}`)).body;
+  assert.deepEqual(found.areas, [{ dir: "/", technology: "laravel" }]);
+  const made = await call("POST", "/api/projects", { project: { ...found, flow: "toscanini-flow" } });
+  assert.equal(made.status, 200);
+  assert.equal(made.body.base.steps.length, 6);
+  assert.equal((await call("POST", "/api/projects", { project: { ...found, flow: "toscanini-flow" } })).status, 400);
+  assert.equal((await call("DELETE", "/api/flows/toscanini-flow", {})).status, 400);
+  assert.equal((await call("DELETE", `/api/projects/${made.body.id}`, {})).status, 200);
+  assert.deepEqual(readdirSync(path), ["composer.json"]);
+});
+
+test("other sites cannot use the server", async () => {
+  const { call } = await studio();
+  assert.equal((await call("GET", "/api/state", null, { host: "evil.example:80" })).status, 403);
+  assert.equal((await call("POST", "/api/flows", { flow: {} }, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await call("POST", "/api/flows", { flow: {} }, { "content-type": "text/plain" })).status, 415);
+  assert.notEqual((await call("GET", "/..%2f..%2fpackage.json")).body.name, "maestro-toscanini");
+});
+
+test("the network link needs the key, a private address and our own name", () => {
+  const own = hostname();
+  const ask = (options = {}, key = "secret") => check({ method: "GET", url: options.url ?? "/api/state", headers: { host: `${options.host ?? own}:4400`, cookie: options.cookie, origin: options.origin }, socket: { remoteAddress: options.from ?? "::ffff:192.168.0.9" } }, key);
+  assert.deepEqual([isPrivate("172.16.0.1"), isPrivate("172.32.0.1"), isPrivate("8.8.8.8"), isPrivate("2001:db8::1")], [true, false, false, false]);
+  assert.deepEqual(ask({ host: "localhost", from: "127.0.0.1" }, null), {});
+  assert.ok(ask({ host: "localhost" }, null).refuse);
+  assert.ok(ask().refuse);
+  assert.ok(ask({ url: "/?key=wrong" }).refuse);
+  assert.match(ask({ url: "/?key=secret" }).cookie, /^toscanini_studio=secret;.*HttpOnly/);
+  assert.deepEqual(ask({ cookie: "a=b; toscanini_studio=secret" }), {});
+  assert.ok(ask({ cookie: "toscanini_studio=secret", host: "evil.example" }).refuse);
+  assert.ok(ask({ cookie: "toscanini_studio=secret", from: "8.8.8.8" }).refuse);
+  assert.ok(ask({ cookie: "toscanini_studio=secret", origin: "https://evil.example" }).refuse);
+});
+
+test("technologies come from each folder, not only the top one", () => {
+  const native = inspectFolder(project({ "ios/App.xcodeproj/x": "", "android/build.gradle.kts": 'plugins { kotlin("android") }', "node_modules/a/package.json": "{}" }));
+  assert.deepEqual(native.areas, [{ dir: "android/", technology: "kotlin" }, { dir: "ios/", technology: "swift" }]);
+  const flutter = inspectFolder(project({ "pubspec.yaml": "name: a", "ios/Runner.xcodeproj/x": "", "android/build.gradle": "kotlin" }));
+  assert.deepEqual(flutter.areas, [{ dir: "/", technology: "flutter" }]);
+});
+
+test("the last event of a project is read from its log", () => {
+  const path = project({ ".toscanini/runtime/events.jsonl": '{"role":"qa","state":"started","summary":"a","timestamp":"2026-01-01T00:00:00Z"}\n{"role":"architect","state":"completed","summary":"b"}\nbroken\n' });
+  assert.equal(activity(path).last.role, "architect");
+  assert.equal(activity(join(path, "gone")).missing, true);
+});
+
+test("skills on this computer are listed and read, and nothing else is", async () => {
+  const { userHome, call } = await studio();
+  mkdirSync(join(userHome, ".claude", "skills", "my-skill"), { recursive: true });
+  writeFileSync(join(userHome, ".claude", "skills", "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: >\n  Two\n  lines\n---\nHello");
+  const { skills } = (await call("GET", "/api/state")).body;
+  const mine = skills.find((skill) => skill.source === "computer");
+  assert.equal(mine.about, "Two lines");
+  assert.equal(mine.file, undefined);
+  assert.equal(skills.filter((skill) => skill.source === "toscanini").length, 5);
+  assert.equal((await call("POST", "/api/skill-text", { skill: mine })).body.text, "Hello");
+  assert.equal((await call("POST", "/api/skill-text", { skill: { id: "computer:../../etc", source: "computer" } })).status, 400);
+});
+
+test("links to GitHub", async () => {
+  assert.deepEqual(parseLink("https://github.com/a/b.git"), { repo: "a/b", ref: "HEAD", path: "" });
+  assert.deepEqual(parseLink("github.com/a/b/tree/main/skills/x/SKILL.md"), { repo: "a/b", ref: "main", path: "skills/x" });
+  assert.throws(() => parseLink("https://example.com/a/b"));
+  assert.deepEqual(frontMatter("no header"), { name: "", description: "", body: "no header" });
+  const flow = JSON.parse(readFileSync(new URL("../studio/data/default-flow.json", import.meta.url), "utf8"));
+  const files = { "skills/x/SKILL.md": "---\nname: x-ray\ndescription: Looks inside\n---\nBody", "flow.json": JSON.stringify(flow), "agents/qa.md": "From the file", "run.sh": "" };
+  const asked = [];
+  const fetcher = async (url) => {
+    asked.push(url);
+    const text = url.includes("/commits/") ? JSON.stringify({ sha: "c".repeat(40), commit: { tree: { sha: "t" } } }) : url.includes("/git/trees/") ? JSON.stringify({ tree: Object.keys(files).map((path) => ({ type: "blob", path })) }) : files[url.split("c".repeat(40) + "/")[1]];
+    return { ok: true, status: 200, text: async () => text };
+  };
+  const [skill] = await skillsOnGitHub("github.com/a/b", fetcher);
+  assert.deepEqual([skill.title, skill.repo, skill.path, skill.sha], ["X ray", "a/b", "skills/x", "c".repeat(40)]);
+  const shared = await flowOnGitHub("github.com/a/b", fetcher);
+  assert.equal(shared.flow.steps[4].agents[0].instructions, "From the file");
+  assert.deepEqual(shared.scripts, ["run.sh"]);
+  assert.ok(asked.every((url) => /^https:\/\/(api\.github|raw\.githubusercontent)\.com\//.test(url)));
+});
