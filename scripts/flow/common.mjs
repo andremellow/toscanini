@@ -63,8 +63,8 @@ export function locked(folder, work) {
   try { return work(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
-export function git(folder, args) {
-  const result = spawnSync("git", ["-C", folder, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export function git(folder, args, more = {}) {
+  const result = spawnSync("git", ["-C", folder, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...more });
   return result.status === 0 ? result.stdout : null;
 }
 

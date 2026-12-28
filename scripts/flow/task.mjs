@@ -5,7 +5,8 @@
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
-import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
 import { agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
@@ -18,16 +19,17 @@ const runtime = (root, name) => inside(root, `${RUNTIME}/${name}`);
 const relative = (id, name) => `${RUNTIME}/tasks/${id}/${name}`;
 const fileOf = (root, id, name) => inside(root, relative(id, name));
 const now = () => new Date().toISOString();
+const isObject = (value) => value == null || /^[0-9a-f]{40,64}$/.test(value);
 const safe = (value) => String(value).replace(/[^\w.-]/g, "_").slice(0, 120);
 
-/** A task can come with the repository too, so its ids and its commit are checked like the ones of a flow. */
+/** A task can come with the repository too, so its ids and what it names in Git are checked like the ones of a flow. */
 export function readTask(root, id) {
   if (!isId(id)) return null;
   for (const name of ["briefs", "report.md"]) fileOf(root, id, name);
   const task = readJson(fileOf(root, id, "task.json"));
   if (!task) return null;
   const agents = (task.flow?.steps ?? []).flatMap((step) => step.agents);
-  if (task.id !== id || !agents.every((agent) => isId(agent.id)) || !(task.base == null || /^[0-9a-f]{40,64}$/.test(task.base))) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Delete that folder and start the task again.`);
+  if (task.id !== id || !agents.every((agent) => isId(agent.id)) || ![task.base, task.tree, ...(task.history ?? []).map((entry) => entry.tree)].every(isObject)) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Delete that folder and start the task again.`);
   return task;
 }
 export const save = (root, task) => write(fileOf(root, task.id, "task.json"), json(task));
@@ -69,16 +71,82 @@ const OURS = /^(\.toscanini\/|\.claude\/(agents\/toscanini-|settings\.json$)|\.c
 const hashOf = (path) => { try { return statSync(path).isFile() ? digest(readFileSync(path)) : "folder"; } catch { return "gone"; } };
 const listed = (out) => (out ?? "").split("\0").filter(Boolean);
 
-function dirty(root, base) {
+function dirty(root, base, prefix = "") {
   const changed = git(root, ["diff", "--name-only", "--no-renames", "-z", base ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--"]);
   if (changed === null) return null;
-  const files = [...new Set([...listed(changed), ...listed(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => !OURS.test(path)).sort();
+  const files = [...new Set([...listed(changed), ...listed(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => !OURS.test(path.startsWith(prefix) ? path.slice(prefix.length) : path)).sort();
   return Object.fromEntries(files.map((path) => [path, hashOf(join(root, path))]));
 }
 /** The files this task changed, with their content now. Null outside Git, where nobody can tell. */
 function changed(root, task) {
   const all = task.git ? dirty(root, task.base) : null;
   return all && Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
+}
+
+/** What one look at the files may add to the person's repository. With more than this nothing is added. */
+const MOST = { files: 2000, bytes: 50 * 1024 * 1024, file: 5 * 1024 * 1024 };
+// Hooks do not run for the temporary index, nothing of it is left in Git's folder, and line endings are only converted, never refused.
+const QUIET = ["core.hooksPath=/dev/null", "core.splitIndex=false", "core.fsmonitor=false", "core.safecrlf=false"].flatMap((setting) => ["-c", setting]);
+
+/** What is at a path, as Git sees it: below what is now a file or a link there is nothing. */
+function there(top, path) {
+  let full = top, stat;
+  for (const name of path.split("/")) {
+    if (stat && !stat.isDirectory()) return undefined;
+    stat = lstatSync(full = join(full, name), { throwIfNoEntry: false });
+    if (!stat) return undefined;
+  }
+  return stat;
+}
+
+/** The top of the Git repository, and the folder of the project in it: "" or, for example, "apps/shop/". */
+const repository = (root) => (git(root, ["rev-parse", "--show-toplevel", "--show-prefix"]) ?? "").split("\n");
+
+/** The repositories inside this one. Git follows only the commit of some of them, and never the files. */
+const repositories = (top, tree) => [
+  ...listed(git(top, ["ls-files", "--others", "--exclude-standard", "-z"])).filter((path) => path.endsWith("/")),
+  ...listed(git(top, ["ls-tree", "-r", "-z", tree])).filter((line) => line.startsWith("160000 ")).map((line) => line.slice(line.indexOf("\t") + 1)).filter((path) => existsSync(join(top, path, ".git"))),
+];
+
+/** The files as they are now, new ones too, as a tree in Git, to compare with later. It adds loose objects that no branch
+    names, which Git deletes by itself after some weeks. The person's index is not used. Null when it cannot be done. */
+function picture(root, task) {
+  // The project can be a folder of the repository, and a fix can change something outside it.
+  const [top, prefix] = task.git ? repository(root) : [];
+  const files = top ? dirty(top, task.base, prefix) : null;
+  // A repository inside this one that Git does not follow ends in "/".
+  const names = Object.keys(files ?? {}).filter((path) => !path.endsWith("/"));
+  if (!files || names.length > MOST.files) return null;
+  const add = [], big = [], gone = [], note = (what) => `Toscanini kept no copy of this file: ${what}\n`;
+  let bytes = 0, temporary;
+  try {
+    for (const path of names) {
+      const full = join(top, path), stat = there(top, path);
+      if (stat?.isFile() && stat.size > MOST.file) big.push([path, note(`${stat.size} bytes, sha256 ${files[path]}`)]);
+      else if (stat?.isFile() || stat?.isSymbolicLink() || (stat && existsSync(join(full, ".git")))) { add.push(path); bytes += stat.isFile() ? stat.size : 0; }
+      else gone.push(path);
+    }
+    if (bytes > MOST.bytes) return null;
+    temporary = mkdtempSync(join(tmpdir(), "toscanini-"));
+    const run = (args, input = "") => {
+      const out = git(top, [...QUIET, ...args], { input, timeout: 8000, env: { ...process.env, GIT_INDEX_FILE: join(temporary, "index") } });
+      if (out === null) throw new Error(`git ${args[0]} failed`);
+      return out.trim();
+    };
+    // A big file that was committed gets a note before it changes too, or the difference would print all of it.
+    const heavy = (path) => { const stat = there(top, path); return stat?.isFile() && stat.size > MOST.file; };
+    const same = task.base ? listed(run(["ls-tree", "-r", "--name-only", "-z", task.base])).filter((path) => !(path in files) && heavy(path)) : [];
+    const blob = (text) => run(["hash-object", "-w", "--stdin"], text), kept = same.length && blob(note("as it was committed"));
+    const list = (lines) => lines.map((line) => `${line}\0`).join("");
+    run(["read-tree", task.base ?? "--empty"]);
+    run(["update-index", "--add", "--replace", "-z", "--index-info"], list([
+      ...gone.map((path) => `0 ${"0".repeat(task.base?.length ?? 40)}\t${path}`),
+      ...big.map(([path, text]) => `100644 ${blob(text)}\t${path}`),
+      ...same.map((path) => `100644 ${kept}\t${path}`),
+    ]));
+    run(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], list(add));
+    return run(["write-tree", "--missing-ok"]);
+  } catch { return null; } finally { if (temporary) rmSync(temporary, { recursive: true, force: true }); }
 }
 
 // ---- moving through the steps
@@ -133,7 +201,8 @@ function needsFiles(task, step) {
 }
 
 function pass(root, task, step) {
-  task.history.push({ step: step.id, name: step.name, at: now(), results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out });
+  task.history.push({ step: step.id, name: step.name, at: now(), results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out, tree: task.tree });
+  delete task.tree;
   task.findings = task.findings.filter((finding) => finding.step !== step.id);
   task.at += 1;
   task.joined = null;
@@ -150,11 +219,14 @@ function advance(root, task) {
       if (!facts_.files && needsFiles(task, step)) { task.needs = "files"; return; }
       const joined = joining(step, facts_);
       task.joined = joined.map((agent) => agent.id);
-      task.shares = shares(step, facts_);
+      task.folders = shares(step, facts_);
+      task.shares = Object.keys(task.folders).length > 1 ? task.folders : null;
       task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => ({ agent: agent.id, why: whyOut(task.flow, step, agent, facts_) }));
       for (const id of task.joined) delete task.results[id];
     }
     if (pending(task).length) return;
+    // What they looked at, kept before the person is asked, who may change files while deciding.
+    if (!("tree" in task) && (task.joined.length || step.approval)) task.tree = picture(root, task);
     const rejected = task.joined.map((id) => findAgent(task, id)).filter((agent) => task.results[agent.id].verdict === "reject" && !task.results[agent.id].accepted);
     const blocking = rejected.filter((agent) => agent.onReject !== "warn");
     if (!blocking.length) {
@@ -168,7 +240,7 @@ function advance(root, task) {
       continue;
     }
     const targets = blocking.map((agent) => stepNamed(task, agent.onReject));
-    const findings = blocking.map((agent) => ({ agent: agent.id, step: step.id, text: task.results[agent.id].text }));
+    const findings = blocking.map((agent) => ({ agent: agent.id, step: step.id, text: task.results[agent.id].text, folders: task.folders?.[agent.id] }));
     task.rounds[step.id] = (task.rounds[step.id] ?? 0) + 1;
     if (targets.some((at) => at < 0 || at >= task.at) || task.rounds[step.id] >= ROUNDS) {
       wait(task, { step: step.id, findings, tired: task.rounds[step.id] >= ROUNDS });
@@ -184,8 +256,10 @@ function wait(task, question) {
 
 function goBack(task, to, findings) {
   const from = currentStep(task);
-  task.history.push({ step: from.id, name: from.name, at: now(), back: task.flow.steps[to].id, results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out });
-  task.findings = findings;
+  task.history.push({ step: from.id, name: from.name, at: now(), back: task.flow.steps[to].id, results: task.joined.map((id) => ({ agent: id, ...task.results[id] })), out: task.out, tree: task.tree });
+  delete task.tree;
+  // What another step found stays until that step passes.
+  task.findings = [...task.findings.filter((finding) => finding.step !== from.id), ...findings.map((finding) => ({ ...finding, to: task.flow.steps[to].id }))];
   for (const step of task.flow.steps.slice(to)) delete task.approved?.[step.id];
   for (const step of task.flow.steps.slice(to)) for (const agent of step.agents) delete task.results[agent.id];
   task.at = to;
@@ -292,6 +366,8 @@ export function answer(root, task, words, { go }) {
   // Their own message is kept as it came. What the main agent understood from it is only used when no message was seen.
   task.answers.push({ step: step.id, words: task.heard ?? words.trim(), go, heard: Boolean(task.heard), approval: Boolean(approval), at: now() });
   if (approval && go === "on") task.approved = { ...task.approved, [step.id]: true };
+  // Asked by an earlier version, which kept no files. Now it is too late: the person may have changed some.
+  if (!("tree" in task)) task.tree = null;
   task.status = "open";
   task.question = null;
   task.rounds[step.id] = 0;
@@ -327,13 +403,43 @@ export function skip(root, session, reason) {
 
 // ---- words for the coding agent and the person
 
-function brief(root, task, agent) {
+/** For who checks a task that came back: who found what since they last looked, and what changed in the files. */
+function cameBack(root, task, agent, today, told) {
+  const step = currentStep(task), name = (id) => task.flow.steps.find((item) => item.id === id)?.name;
+  const own = task.history.findLastIndex((entry) => entry.results.some((result) => result.agent === agent.id));
+  const others = task.history.findLastIndex((entry) => entry.step === step.id && entry.results.length);
+  const from = [own, others, task.history.findIndex((entry) => entry.back)].find((at) => at >= 0);
+  const since = from === undefined ? [] : task.history.slice(from), back = since.filter((entry) => entry.back);
+  if (!back.length) return "";
+  const found = since.flatMap((entry) => entry.results.filter((result) => result.verdict === "reject").map((result) => ({ ...result, name: entry.name })));
+  const more = found.filter((item) => !told.some((finding) => finding.agent === item.agent && finding.text === item.text));
+  const how = (item) => (item.accepted ? ", accepted by the person" : findAgent(task, item.agent).onReject === "warn" ? ", as a warning" : "");
+  const old = since[0].tree, tree = old && today();
+  const names = tree ? git(root, ["diff-tree", "-r", "--no-renames", "--name-only", "-z", old, tree]) : null, files = listed(names);
+  const [top, prefix] = tree ? repository(root) : [], inner = tree ? repositories(top, tree) : [];
+  return [
+    `## The task came back`,
+    `${own >= 0 ? "You looked at this task before." : others >= 0 ? "This step looked at this task before, without you." : "You look at this task for the first time, but it already came back."} Since then it went back to ${[...new Set(back.map((entry) => name(entry.back)))].join(" and ")}. ${told.length ? "Answer first what is above. " : ""}Check that what was found is solved, and look at what changed with the same care as the first time: a fix can bring a new problem.`,
+    ...more.map((item) => `### From ${findAgent(task, item.agent).name}, in ${item.name}${how(item)}\n\n${item.text}`),
+    found.length ? "" : "No agent rejected it. The person sent it back: read what they decided.",
+    names === null ? "### What changed since then is not known\n\nToscanini could not compare the files. Look again at everything this task changed."
+      : `### What changed since then\n\n${files.length ? `\`git diff --no-renames --no-ext-diff --no-relative ${old.slice(0, 12)} ${tree.slice(0, 12)}\` shows it, with new and deleted files${prefix ? ". The paths are from the top of the Git repository" : ""}:\n\n${files.slice(0, 200).map((file) => `- ${file}`).join("\n")}${files.length > 200 ? `\n\nAnd ${files.length - 200} more.` : ""}` : inner.length ? "No file that Toscanini can compare." : "No file."}${inner.length ? `\n\nChanges inside ${inner.map((path) => `\`${path}\``).join(", ")} may be missing here: each is a repository of its own.` : ""}`,
+  ].filter(Boolean).join("\n\n");
+}
+
+function brief(root, task, agent, today) {
   const step = currentStep(task), type = task.flow.types.find((item) => item.id === task.type)?.name;
   const files = task.git ? Object.keys(changed(root, task)) : [];
   const passed = task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results.map((result) => ({ ...result, step: entry.step, name: entry.name })));
   // Reviewers do not read each other's opinions, so each one looks with its own eyes. What was planned they do need.
   const early = passed.filter((result, at) => task.flow.steps.findIndex((item) => item.id === result.step) < buildAt(task.flow) && passed.findLastIndex((other) => other.agent === result.agent) === at);
-  const fix = task.findings.filter((finding) => agent.edits || finding.agent === agent.id || task.flow.steps.findIndex((item) => item.id === finding.step) > task.at);
+  // After Build, only the step a finding was sent to must answer it. For the others it is something to check, in the part about the task that came back.
+  const upToBuild = task.at <= buildAt(task.flow), later = (finding) => task.flow.steps.findIndex((item) => item.id === finding.step) > task.at;
+  const findings = task.findings.filter((finding) => agent.edits || (upToBuild && finding.agent === agent.id) || (later(finding) && (upToBuild || finding.to === step.id)));
+  // With one agent for each folder, what was found by who checks the folders of others is first for them, though it can also
+  // be about these folders. One found by who checks none of the folders here is for all.
+  const owners = (finding) => Object.keys(task.shares ?? {}).filter((id) => finding.folders?.some((dir) => task.shares[id].includes(dir)));
+  const theirs = findings.filter((finding) => agent.edits && owners(finding).length && !owners(finding).includes(agent.id)), fix = findings.filter((finding) => !theirs.includes(finding));
   const lessons = task.lessons?.[agent.id] ?? [], own = lessons.filter((lesson) => !lesson.everywhere), general = lessons.filter((lesson) => lesson.everywhere);
   const ours = (id) => task.shares[id].map((dir) => `\`${dir}\``).join(", ");
   const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
@@ -347,7 +453,9 @@ function brief(root, task, agent) {
     own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",
     task.answers.length ? `## What the person decided\n\n${task.answers.map((item) => `- ${item.words}`).join("\n")}` : "",
     early.length ? `## Agreed before the code\n\n${early.map((item) => `### ${findAgent(task, item.agent).name}\n\n${item.text}`).join("\n\n")}` : "",
-    fix.length ? `## Must be fixed or answered now\n\n${fix.map((item) => `### From ${findAgent(task, item.agent).name}\n\n${item.text}`).join("\n\n")}` : "",
+    fix.length ? `## Must be fixed or answered now\n\n${agent.edits && task.shares?.[agent.id] ? "Fix the part that is in your folders, and what is in none of the folders of this step.\n\n" : ""}${fix.map((item) => `### From ${findAgent(task, item.agent).name}\n\n${item.text}`).join("\n\n")}` : "",
+    theirs.length ? `## Found by who checks the other folders\n\nWhatever it says about your folders, ${ours(agent.id)}, is yours to fix. The agent named with each one fixes the rest. Read it all for what your part must fit with.\n\n${theirs.map((item) => `### From ${findAgent(task, item.agent).name}, who checks ${item.folders.map((dir) => `\`${dir}\``).join(", ")}, with ${owners(item).map((id) => findAgent(task, id).name).join(" and ")} for the rest\n\n${item.text}`).join("\n\n")}` : "",
+    agent.edits ? "" : cameBack(root, task, agent, today, fix),
     files.length ? `## Files this task changed so far\n\n${task.base ? `Compare with commit ${task.base.slice(0, 12)}: \`git diff ${task.base.slice(0, 12)}\`. New files are not in that diff.\n\n` : ""}${files.slice(0, 200).map((file) => `- ${file}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n") + "\n";
 }
@@ -385,7 +493,9 @@ Look at the project, without changing anything, and name the files or folders yo
 
 The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, tell the person. They add it in Toscanini Studio, in the project's settings, under "Technologies, by folder", and it counts from the next task.` : ""}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
-  for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));
+  let tree;
+  const today = () => (tree === undefined ? (tree = picture(root, task)) : tree);
+  for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent, today));
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];
   return `${where}. Task: ${task.title}
 ${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}

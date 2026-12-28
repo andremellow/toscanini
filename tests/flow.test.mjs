@@ -606,7 +606,7 @@ test("the steps run in order, edits are refused outside their step, and verdicts
   here.put("app.js", "three\n");
   here.says("dev", "Fixed.\nVERDICT: APPROVE");
   here.ok("task", "next", "--session", "s1");
-  assert.ok(!read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`).includes("Leaks"), "a reviewer does not read what the other one said");
+  assert.match(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`), /From hunter, in review\n\nLeaks/, "after the task came back, a reviewer reads what the other one found");
   here.says("rev", "VERDICT: APPROVE"); here.says("hunter", "VERDICT: APPROVE");
   here.put("app.js", "four\n");
   const end = here.ok("task", "next", "--session", "s1");
@@ -785,6 +785,366 @@ test("before the first Build only what was planned counts, and after it a step b
   assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php"]);
   here.says("rev-php", "VERDICT: REJECT");
   assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["plan-php", "plan-swift"]);
+});
+
+/** Starts a task in the hands of these agents, with what is needed to go on and to read a brief. */
+function atWork(flow, before = () => {}, files) {
+  const here = started(flow, files);
+  before(here);
+  here.next = (...more) => here.ok(...(more.length ? more : ["task", "next"]), "--session", "s1");
+  here.id = here.next("task", "start", "Work", "--type", "feature").match(/tasks\/([^/]+)\//)[1];
+  here.brief = (who) => read(here.root, `.toscanini/runtime/tasks/${here.id}/briefs/${who}.md`);
+  here.task = (change) => { const path = `.toscanini/runtime/tasks/${here.id}/task.json`, task = JSON.parse(read(here.root, path)); if (change) { change(task); here.put(path, JSON.stringify(task)); } return task; };
+  /** Each one says yes, or no with these words, and the task goes on. */
+  here.turn = (said) => { for (const [who, words] of Object.entries(said)) here.says(who, words ? `${words}\nVERDICT: REJECT` : "VERDICT: APPROVE"); return here.next(); };
+  here.person = (words, ...how) => { here.hook("UserPromptSubmit", { prompt: words }); return here.next("task", "answer", words, ...how); };
+  /** What the command in the brief shows, run as an agent would. */
+  here.shown = (who) => { const [, args] = here.brief(who).match(/`git (diff --no-renames [^`]+)`/) ?? assert.fail(here.brief(who)); return here.git(...args.split(" ")); };
+  return here;
+}
+const build = (more) => step("build", [agent("dev", { edits: true, ...more })]);
+const checks = (id, ...agents) => step(id, agents.map((who) => agent(who, { onReject: "step:build" })));
+const since = (brief) => [...(brief.split("### What changed since then")[1] ?? "").split("\n## ")[0].matchAll(/^- (.+)$/gm)].map(([, path]) => path);
+
+test("who looks again reads who found what, and sees what the fix changed", () => {
+  const here = atWork(small([build(), checks("review", "rev", "hunter")]), ({ put }) => { put("mine.txt", "mine\n"); put("old.js", "staged\n"); }, { "app.js": "one\n", "gone.js": "bye\n", "from.js": "a\nb\nc\n", "same.js": "s\n" });
+  here.git("add", "old.js");
+  here.put("app.js", "two\n"); here.put("new.js", "new\n"); here.put("early.js", "early\n");
+  here.turn({ dev: "" });
+  assert.doesNotMatch(here.brief("rev"), /came back/);
+  const index = readFileSync(join(here.root, ".git/index")), refs = here.git("for-each-ref"), head = here.git("rev-parse", "HEAD");
+  here.turn({ rev: "", hunter: "Leaks at app.js:1." });
+  assert.match(here.brief("dev"), /Must be fixed or answered now\n\n### From hunter\n\nLeaks/);
+  assert.doesNotMatch(here.brief("dev"), /came back/);
+  here.put("app.js", "three\n"); here.put("new.js", "newer\n"); here.put("mine.txt", "mine, changed\n"); here.put("fix é.js", "fix\n");
+  rmSync(join(here.root, "gone.js")); rmSync(join(here.root, "early.js")); renameSync(join(here.root, "from.js"), join(here.root, "to.js"));
+  here.turn({ dev: "" });
+  for (const who of ["rev", "hunter"]) {
+    assert.match(here.brief(who), /## The task came back[\s\S]*### From hunter, in review\n\nLeaks at app\.js:1/);
+    assert.doesNotMatch(here.brief(who), /Must be fixed/);
+    assert.deepEqual(since(here.brief(who)).sort(), ["app.js", "early.js", "fix é.js", "from.js", "gone.js", "mine.txt", "new.js", "to.js"]);
+  }
+  const shown = here.shown("rev");
+  assert.match(shown, /-two\n\+three/); assert.match(shown, /-new\n\+newer/); assert.match(shown, /-mine\n\+mine, changed/); assert.match(shown, /\+fix/);
+  assert.deepEqual(readFileSync(join(here.root, ".git/index")), index, "the person's index stays as it was");
+  assert.equal(here.git("for-each-ref"), refs); assert.equal(here.git("rev-parse", "HEAD"), head);
+});
+
+test("in a project without a commit, what the fix changed is seen too", () => {
+  const here = place();
+  here.studio((store) => store.createFlow(small([build(), checks("review", "rev")])));
+  here.ok("init", "--flow", "Small", "--yes");
+  rmSync(join(here.root, ".git"), { recursive: true }); here.git("init", "-q");
+  here.ok("task", "start", "X", "--type", "feature");
+  const done = (who, verdict) => { here.ok("task", "done", who, verdict, "Words."); return here.ok("task", "next"); };
+  done("dev", "approve"); done("rev", "reject"); here.put("app.js", "two\n"); here.put("new.js", "x\n");
+  const id = done("dev", "approve").match(/tasks\/([^/]+)\//)[1];
+  assert.deepEqual(since(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`)), ["app.js", "new.js"]);
+});
+
+test("QA and Review rejecting in turn: each reads what was found since its own last look", () => {
+  const here = atWork(small([build(), checks("qa", "tester"), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Breaks." });
+  here.put("app.js", "two\n"); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From tester, in qa\n\nBreaks\./);
+  here.turn({ tester: "" });
+  assert.match(here.brief("rev"), /first time[\s\S]*From tester, in qa\n\nBreaks\.[\s\S]*- app\.js/, "the first look of Review comes after a fix");
+  here.turn({ rev: "Ugly." });
+  here.put("b.js", "b\n"); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From rev, in review\n\nUgly\./);
+  assert.doesNotMatch(here.brief("tester"), /Breaks/);
+  assert.deepEqual(since(here.brief("tester")), ["b.js"]);
+  here.turn({ tester: "Breaks again." });
+  assert.match(here.brief("dev"), /From rev\n\nUgly\.[\s\S]*From tester\n\nBreaks again\./, "what Review found is not approved yet, so it is still there");
+  here.put("c.js", "c\n"); here.turn({ dev: "" }); here.turn({ tester: "" });
+  assert.match(here.brief("rev"), /Ugly\.[\s\S]*Breaks again\./);
+  assert.deepEqual(since(here.brief("rev")), ["b.js", "c.js"]);
+});
+
+test("who joins only now compares with the last look of the step, and a finding stays when who found it is out", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" });
+  here.turn({ css: "Too red." });
+  rmSync(join(here.root, "a.css")); here.put("a.js", "a");
+  assert.deepEqual(called(here.turn({ dev: "" })), ["js"]);
+  assert.match(here.brief("js"), /without you[\s\S]*From css, in review\n\nToo red\./);
+  assert.deepEqual(since(here.brief("js")), ["a.css", "a.js"]);
+});
+
+test("what the person changes while deciding is seen, with --again, --back and after an approval", () => {
+  const flow = small([build(), step("review", [agent("rev")])]);
+  for (const how of [["--again"], ["--back", "build"]]) {
+    const here = atWork(flow);
+    here.turn({ dev: "" }); here.turn({ rev: "Which one?" });
+    here.put("app.js", "by hand\n");
+    here.person("The first", ...how);
+    if (how[1]) here.turn({ dev: "" });
+    assert.match(here.brief("rev"), /From rev, in review\n\nWhich one\?/);
+    assert.deepEqual(since(here.brief("rev")), ["app.js"], how.join(" "));
+  }
+  flow.steps[1].approval = true;
+  const here = atWork(flow);
+  here.turn({ dev: "" }); here.turn({ rev: "" });
+  here.put("app.js", "by hand\n"); here.person("Look again", "--again");
+  assert.match(here.brief("rev"), /came back[\s\S]*The person sent it back/);
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("without a state to compare with, the brief says who found what and that the changes are not known", () => {
+  const unknown = /Leaks\.[\s\S]*What changed since then is not known/;
+  for (const change of [(task) => { for (const entry of task.history) delete entry.tree; }, (task) => { for (const entry of task.history) entry.tree = "1".repeat(40); }]) {
+    const here = atWork(small([build(), checks("review", "rev")]));
+    here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+    here.task(change); here.turn({ dev: "" });
+    assert.match(here.brief("rev"), unknown);
+  }
+  // A task that an earlier version left waiting for the person.
+  const waiting = atWork(small([build(), step("review", [agent("rev")])]));
+  waiting.turn({ dev: "" }); waiting.turn({ rev: "Leaks." });
+  waiting.task((task) => { delete task.tree; for (const entry of task.history) delete entry.tree; });
+  waiting.person("Again", "--again");
+  assert.match(waiting.brief("rev"), unknown);
+  // Outside Git, and with more files than Toscanini keeps.
+  const outside = started(small([build(), checks("review", "rev")]));
+  rmSync(join(outside.root, ".git"), { recursive: true });
+  outside.ok("task", "start", "X", "--type", "feature", "--session", "s1");
+  const next = (who, words) => { outside.says(who, words); return outside.ok("task", "next", "--session", "s1"); };
+  next("dev", "VERDICT: APPROVE"); next("rev", "Leaks.\nVERDICT: REJECT");
+  const id = next("dev", "VERDICT: APPROVE").match(/tasks\/([^/]+)\//)[1];
+  assert.match(read(outside.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`), unknown);
+  const many = atWork(small([build(), checks("review", "rev")]));
+  for (let n = 0; n <= 2000; n += 1) many.put(`many/${n}`, "x");
+  const objects = () => many.git("count-objects");
+  const before = objects();
+  many.turn({ dev: "" }); many.turn({ rev: "Leaks." }); many.turn({ dev: "" });
+  assert.match(many.brief("rev"), unknown);
+  assert.equal(objects(), before, "nothing is written when it is too much");
+});
+
+test("a state of the files comes from the task only as a Git id", () => {
+  for (const change of [(task) => { task.history[0].tree = "--output=x"; }, (task) => { task.tree = "HEAD; x"; }]) {
+    const here = atWork(small([build(), checks("review", "rev")]));
+    here.turn({ dev: "" });
+    here.task(change);
+    assert.match(here.no("task", "next", "--session", "s1"), /task\.json cannot be used/);
+  }
+});
+
+test("a folder in place of a file, a repository inside, a link and a big file do not stop the comparison", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "a": "file\n", "b/c": "file\n" });
+  mkdirSync(join(here.root, "inner")); spawnSync("git", ["init", "-q"], { cwd: join(here.root, "inner") });
+  symlinkSync("nowhere", join(here.root, "link")); here.put("big.bin", "x".repeat(6 * 1024 * 1024));
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  rmSync(join(here.root, "a")); here.put("a/in.js", "in\n");
+  rmSync(join(here.root, "b"), { recursive: true }); here.put("b", "file now\n");
+  rmSync(join(here.root, "link")); symlinkSync("app.js", join(here.root, "link"));
+  here.put("big.bin", "y".repeat(6 * 1024 * 1024));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["a", "a/in.js", "b", "b/c", "big.bin", "link"]);
+  const shown = here.shown("rev");
+  assert.ok(shown.length < 5000); assert.match(shown, /\+Toscanini kept no copy of this file/);
+  assert.match(here.brief("rev"), /inner\/[^\n]*repository of its own/);
+});
+
+test("the person's Git settings do not change the comparison, and it runs none of their hooks", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), ({ git, put, top }) => {
+    put(".gitattributes", "*.up filter=up\n"); put("text.txt", "one\ntwo\n"); put("x.up", "abc\n");
+    git("add", "."); git("commit", "-qm", "more");
+    for (const [name, value] of [["core.autocrlf", "true"], ["core.safecrlf", "true"], ["core.splitIndex", "true"], ["commit.gpgSign", "true"], ["diff.external", "false"], ["diff.noprefix", "true"], ["filter.up.clean", "tr a-z A-Z"], ["core.hooksPath", join(top, "hooks")]]) git("config", name, value);
+    mkdirSync(join(top, "hooks")); writeFileSync(join(top, "hooks/post-index-change"), `#!/bin/sh\necho "$GIT_INDEX_FILE" >> '${join(top, "ran")}'\n`, { mode: 0o755 });
+  });
+  const shared = () => readdirSync(join(here.root, ".git")).filter((name) => name.startsWith("sharedindex"));
+  const before = shared();
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  here.put("text.txt", "one\r\nthree\r\n"); here.put("x.up", "abd\n");
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["text.txt", "x.up"]);
+  const shown = here.shown("rev");
+  assert.match(shown, / one\n-two\n\+three\n/, "only the line that changed, not every line ending");
+  assert.match(shown, /\+ABD/, "a file is kept as Git itself would keep it");
+  assert.deepEqual(shared(), before);
+  assert.ok(!existsSync(join(here.top, "ran")) || !read(here.top, "ran").includes("toscanini-"), "a hook never sees the temporary index");
+});
+
+test("each developer of a step by folder knows which finding is theirs, and one that nobody claims goes to all", () => {
+  const flow = byFolder();
+  flow.steps.push(checks("last", "all"));
+  const here = inFolders(flow);
+  const next = (...more) => here.ok("task", ...more, "--session", "s1");
+  next("start", "Work", "--type", "feature");
+  const id = next("files", "odkey/ios", "odkey/android").match(/tasks\/([^/]+)\/briefs/)[1];
+  const brief = (who) => read(here.root, `.toscanini/runtime/tasks/${id}/briefs/${who}.md`), part = (who, title) => brief(who).split(`## ${title}`)[1]?.split("\n## ")[0] ?? "";
+  const yes = (...all) => { for (const who of all) here.says(who, "VERDICT: APPROVE"); return next("next"); };
+  here.put("odkey/ios/a.swift", "x"); here.put("odkey/android/a.kt", "x");
+  yes("dev-swift", "dev-kotlin");
+  here.says("rev-swift", "Bad swift.\nVERDICT: REJECT"); here.says("rev-kotlin", "Bad kotlin.\nVERDICT: REJECT"); next("next");
+  assert.match(part("dev-swift", "Must be fixed"), /Bad swift/); assert.doesNotMatch(part("dev-swift", "Must be fixed"), /Bad kotlin/);
+  assert.match(part("dev-swift", "Found by who checks the other folders"), /Whatever it says about your folders, `odkey\/ios\/`, is yours to fix[\s\S]*From rev-kotlin, who checks `odkey\/android\/`, with dev-kotlin for the rest\n\nBad kotlin/);
+  assert.match(part("dev-kotlin", "Must be fixed"), /Bad kotlin/); assert.doesNotMatch(part("dev-kotlin", "Must be fixed"), /Bad swift/);
+  // What rev-swift found can be about the other folder, so nobody reads that it is not theirs.
+  assert.match(part("dev-kotlin", "Found by who checks the other folders"), /Whatever it says about your folders, `odkey\/android\/`, is yours to fix[\s\S]*Bad swift/);
+  assert.doesNotMatch(brief("dev-kotlin"), /Not yours/);
+  yes("dev-swift", "dev-kotlin"); yes("rev-swift", "rev-kotlin");
+  here.says("all", "Bad words.\nVERDICT: REJECT"); next("next");
+  for (const who of ["dev-swift", "dev-kotlin"]) assert.match(part(who, "Must be fixed"), /part that is in your folders[\s\S]*Bad words/);
+});
+
+test("a step after Build that a rejection is sent to must answer it, and the steps passed again only check it", () => {
+  const flow = small([build(), checks("qa", "tester"), checks("extra", "more"), step("review", [agent("rev", { onReject: "step:qa" })])]);
+  const here = atWork(flow), must = (who) => here.brief(who).split("## Must be fixed or answered now")[1]?.split("\n## ")[0] ?? "";
+  here.turn({ dev: "" }); here.turn({ tester: "" }); here.turn({ more: "" });
+  assert.deepEqual(called(here.turn({ rev: "No test for empty names." })), ["tester"]);
+  assert.match(must("tester"), /From rev\n\nNo test for empty names\./);
+  assert.equal(here.brief("tester").split("No test for empty names").length, 2, "it is said once");
+  here.turn({ tester: "" });
+  assert.equal(must("more"), ""); assert.match(here.brief("more"), /From rev, in review\n\nNo test for empty names\./);
+  // The one it was sent to rejects too: after the fix it still has to answer.
+  here.turn({ more: "" }); here.turn({ rev: "Still none." }); here.turn({ tester: "Breaks." }); here.turn({ dev: "" });
+  assert.match(must("tester"), /Still none/); assert.doesNotMatch(must("tester"), /Breaks/);
+  // Sent there by the person.
+  flow.steps[3].agents[0].onReject = "ask";
+  const asked = atWork(flow), all = () => { asked.turn({ dev: "" }); asked.turn({ tester: "" }); asked.turn({ more: "" }); };
+  all(); asked.turn({ rev: "Try it with dates." }); asked.person("Let QA do it", "--back", "qa");
+  assert.match(asked.brief("tester"), /Must be fixed or answered now\n\n### From rev\n\nTry it with dates\./);
+});
+
+test("a folder replaced by a link to one with the same names is seen, and so are the later fixes", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "lib/a.js": "a\n", "lib/deep/b.js": "b\n", "other/a.js": "other\n", "other/deep/b.js": "other\n" });
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  rmSync(join(here.root, "lib"), { recursive: true }); symlinkSync("other", join(here.root, "lib"));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["lib", "lib/a.js", "lib/deep/b.js"]);
+  here.turn({ rev: "Leaks." }); here.put("app.js", "two\n"); here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("changes in a repository inside the project are never told as no change", () => {
+  const inner = (here, ...args) => here.git("-C", "inner", ...args);
+  const repository = (here) => { here.put("inner/in.js", "one\n"); inner(here, "init", "-q"); inner(here, "add", "."); inner(here, "commit", "-qm", "in"); };
+  const followed = (here) => { repository(here); here.git("add", "inner"); here.git("commit", "-qm", "inner"); };
+  for (const before of [repository, followed, (here) => { followed(here); here.put("inner/in.js", "mine\n"); }, (here) => { followed(here); here.git("config", "diff.ignoreSubmodules", "all"); }]) {
+    const here = atWork(small([build(), checks("review", "rev")]), before);
+    here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+    here.put("inner/in.js", "two\n"); here.turn({ dev: "" });
+    assert.match(here.brief("rev"), /No file that Toscanini can compare\.[\s\S]*`inner\/?`[^\n]*repository of its own/);
+  }
+});
+
+test("in a project that is a folder of its Git repository, what the fix changed is seen, also outside the project", () => {
+  const here = place({ "shop/app.js": "one\n", "shop/gone.js": "x\n", "shared/s.js": "s\n" }), shop = join(here.root, "shop");
+  here.studio((store) => store.createFlow(small([build(), checks("review", "rev")])));
+  const ok = (...args) => { const out = here.run(args, { cwd: shop }); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
+  // The flow came first, and the repository around it later.
+  rmSync(join(here.root, ".git"), { recursive: true }); ok("init", "--flow", "Small", "--yes"); here.git("init", "-q"); here.git("add", "."); here.git("commit", "-qm", "flow"); here.git("config", "diff.relative", "true");
+  ok("task", "start", "X", "--type", "feature");
+  const done = (who, verdict) => { ok("task", "done", who, verdict, "Words."); return ok("task", "next"); };
+  done("dev", "approve"); done("rev", "reject");
+  here.put("shop/app.js", "two\n"); here.put("shop/new.js", "new\n"); rmSync(join(shop, "gone.js")); here.put("shared/s.js", "t\n");
+  here.put("shop/.toscanini/flow.json", `${read(shop, ".toscanini/flow.json")}\n`);
+  const id = done("dev", "approve").match(/tasks\/([^/]+)\//)[1], brief = read(shop, `.toscanini/runtime/tasks/${id}/briefs/rev.md`);
+  assert.deepEqual(since(brief), ["shared/s.js", "shop/app.js", "shop/gone.js", "shop/new.js"]);
+  assert.match(brief, /from the top of the Git repository/);
+  const shown = spawnSync("git", brief.match(/`git (diff --no-renames [^`]+)`/)[1].split(" "), { cwd: shop, encoding: "utf8" }).stdout;
+  assert.match(shown, /-one\n\+two/); assert.match(shown, /-s\n\+t/);
+});
+
+test("a big file that was committed is not printed whole when the fix changes it", () => {
+  const big = "0123456789\n".repeat(550_000);
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "data/big.txt": big, "data/less.txt": big, "data/gone.txt": big, "data/same.txt": big });
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  here.put("data/big.txt", `${big}more\n`); here.put("data/less.txt", "short\n"); rmSync(join(here.root, "data/gone.txt"));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["data/big.txt", "data/gone.txt", "data/less.txt"]);
+  const shown = here.shown("rev");
+  assert.ok(shown.length < 5000, `${shown.length}`); assert.match(shown, /\+short/);
+  here.turn({ rev: "Leaks." }); here.put("data/big.txt", big); here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["data/big.txt"], "going back to what was committed is a change too");
+});
+
+test("who looks again after a round without it compares with its own last look, not with the last one of its step", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" }); here.turn({ css: "Too red." });
+  rmSync(join(here.root, "a.css")); here.put("a.js", "a"); here.turn({ dev: "" }); here.turn({ js: "Bad js." });
+  here.put("a.css", "b"); here.turn({ dev: "" });
+  assert.match(here.brief("css"), /Too red\.[\s\S]*Bad js\./);
+  assert.deepEqual(since(here.brief("css")), ["a.css", "a.js"]);
+});
+
+test("who joins for the first time does not read what was solved before the last look of its step", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), checks("qa", "tester"), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" }); here.turn({ tester: "Breaks." });
+  here.put("b.css", "b"); here.turn({ dev: "" }); here.turn({ tester: "" }); here.turn({ css: "Too red." });
+  here.put("a.js", "a"); here.turn({ dev: "" }); here.turn({ tester: "" });
+  assert.doesNotMatch(here.brief("js"), /Breaks/);
+  assert.deepEqual(since(here.brief("js")), ["a.js"]);
+});
+
+test("what the person changes at a stop without agents is seen by who looks after it", () => {
+  const here = atWork(small([build(), { ...step("stop", []), approval: true }, checks("review", "rev")]));
+  here.put("app.js", "a\n"); here.turn({ dev: "" });
+  here.put("app.js", "by hand\n"); here.person("Change it", "--back", "build");
+  here.turn({ dev: "" }); here.person("Good", "--go-on");
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("a task that an earlier version left waiting goes on, and the changes since then are not known", () => {
+  const here = atWork(small([build(), step("qa", [agent("tester")]), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Leaks." });
+  here.task((task) => { delete task.tree; for (const entry of task.history) delete entry.tree; });
+  here.put("app.js", "by hand\n"); here.person("Fine", "--go-on");
+  here.turn({ rev: "Ugly." }); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /not known/);
+});
+
+test("when a step rejects again, only what it found last must be fixed", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ rev: "First." }); here.turn({ dev: "" }); here.turn({ rev: "Second." });
+  assert.match(here.brief("dev"), /Second/); assert.doesNotMatch(here.brief("dev"), /First\./);
+});
+
+test("with two Build steps, the comparison starts at the last look and not at the first Build", () => {
+  const here = atWork(small([build(), step("build2", [agent("dev2", { edits: true })]), checks("review", "rev")]));
+  here.put("a.js", "a"); here.turn({ dev: "" }); here.put("b.js", "b"); here.turn({ dev2: "" }); here.turn({ rev: "Bad." });
+  here.put("c.js", "c"); here.turn({ dev: "" }); here.turn({ dev2: "" });
+  assert.deepEqual(since(here.brief("rev")), ["c.js"]);
+});
+
+test("files that Git cannot keep leave the changes not known, and the task goes on", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), ({ git, put }) => {
+    put(".gitattributes", "*.up filter=up\n"); git("add", "."); git("commit", "-qm", "m"); git("config", "filter.up.clean", "false"); git("config", "filter.up.required", "true"); });
+  here.put("x.up", "x"); here.turn({ dev: "" }); here.turn({ rev: "Leaks." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /Leaks\.[\s\S]*not known/);
+});
+
+test("with more than 50 MB of changed files the changes are not known", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  for (let n = 0; n < 11; n += 1) here.put(`m${n}`, String(n).repeat(4.8 * 1024 * 1024 / String(n).length));
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /not known/);
+});
+
+test("who looks again reads which finding was only a warning", () => {
+  const here = atWork(small([build(), step("review", [agent("rev", { onReject: "step:build" }), agent("soft", { onReject: "warn" })])]));
+  here.turn({ dev: "" }); here.turn({ rev: "Bad.", soft: "Hm." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /From soft, in review, as a warning\n\nHm/);
+});
+
+test("who looks again reads which finding the person accepted", () => {
+  const here = atWork(small([build(), step("qa", [agent("tester")]), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Slow." }); here.person("Fine", "--go-on"); here.turn({ rev: "Bad." }); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From tester, in qa, accepted by the person/);
+});
+
+test("in the first round a reviewer does not read what the other one said", () => {
+  const here = atWork(small([build(), checks("review", "rev", "hunter")]));
+  here.turn({ dev: "" }); here.turn({ hunter: "Leaks." });
+  assert.doesNotMatch(here.brief("rev"), /Leaks|came back/);
 });
 
 test("the paths of `task files` are read from the project or from the folder they are typed in", () => {
