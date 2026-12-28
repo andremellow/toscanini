@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { mapAgents } from "./studio/changes.mjs";
 import { cleanFlow, isId } from "./studio/flow.mjs";
-import { history, pastTask } from "./studio/history.mjs";
+import { agentsOver, allTasks, collect, oneTask } from "./studio/history.mjs";
 import { connectWith } from "./studio/link.mjs";
 import { createLimit, createOutbox, createTurns, readBody } from "./studio/limits.mjs";
 import { check, linkKey, localAddresses } from "./studio/network.mjs";
@@ -29,10 +29,10 @@ const NOT_SAVED = "This is too large to save";
 const inside = (error) => !!error.code || !!error.errno || (error.constructor !== Error && !(error instanceof Conflict) && !(error instanceof NotFound));
 
 /** On the web, `gate` answers for whoever is not signed in, each person has their own Studio, and nothing that looks at this computer's folders exists. */
-export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
+export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, every = 15_000, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
   // One person cannot hold the server for the others: so many requests at once, and fewer that ask GitHub.
   const rooms = new Map(), turn = createTurns(8, 60), large = createTurns(3, 12), links = createTurns(1, 4), texts = createTurns(4, 20), effort = createLimit(400_000_000), outbox = createOutbox(25_000_000, 150_000_000);
-  const leave = (room) => { if (room.gone && !room.busy) { room.store.close(); if (room.folder !== home) rmSync(room.folder, { recursive: true, force: true }); } };
+  const leave = (room) => { if (room.gone && !room.busy) { room.stop(); room.store.close(); if (room.folder !== home) rmSync(room.folder, { recursive: true, force: true }); } };
   const forget = (name) => { const room = rooms.get(name); if (room) { rooms.delete(name); room.gone = true; leave(room); } };
   const roomOf = (person) => {
     if (web && !person) throw new Error("Nobody is signed in");
@@ -46,6 +46,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
   function openRoom(person) {
     const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, data("default-flow.json"), { passing: !!web });
     const sync = store.sync(web ? { connect: () => web.connect(person), place: "the web" } : { connect: connectWith(home, { fetcher }) });
+    // A room on the web may have been emptied since the page was opened.
+    const filled = async () => { if (web) await sync.upTo(1); };
     const folders = () => store.projects().items.filter(hasFolder).map(({ path }) => path);
     const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items.filter(hasFolder), userHome));
     // In a flow from someone else, nobody is from this team.
@@ -64,9 +66,11 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
       "GET /api/listen": async () => ({ pass: await sync.pass() }),
       "GET /api/activity": () => Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, activity(project.path)])),
-      "GET /api/history": () => ({ tasks: history(store.projects().items.filter(hasFolder)) }),
-      "GET /api/history/:id": ({ id, query }) => {
-        const projects = store.projects().items.filter(hasFolder), project = projects.find((item) => item.id === query.get("project")), task = project && isId(id) && pastTask(project, id, projects);
+      "GET /api/history": async () => { await filled(); return allTasks(store); },
+      "GET /api/eval": async ({ query }) => { await filled(); if (!web) collect(store); return agentsOver(store, query.get("project") ?? ""); },
+      "GET /api/history/:id": async ({ id, query }) => {
+        await filled();
+        const project = String(query.get("project") ?? ""), task = isId(id) && isId(project) && oneTask(store, project, id);
         if (!task) throw new NotFound("This task is not kept anymore");
         return task;
       },
@@ -96,8 +100,11 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
     };
 
-    if (web) for (const route of ["GET /api/activity", "GET /api/history", "GET /api/history/:id", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
-    return { folder, store, sync, routes };
+    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    // Tasks that run while Studio is open are kept, and go to the account with the rest.
+    const keep = () => { try { if (collect(store)) { sync.touch(); sync.now().catch(() => {}); } } catch { /* the next time */ } };
+    const timer = web ? null : setInterval(keep, every).unref();
+    return { folder, store, sync, routes, stop: () => clearInterval(timer) };
   }
 
   const key = lan ? linkKey(roomOf().store.root) : null;

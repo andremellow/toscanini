@@ -75,8 +75,10 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
   assert.ok(state.skills.every(({ source }) => source === "toscanini"));
   assert.match(answer.headers["strict-transport-security"], /max-age/);
   assert.equal((await call("GET", "/", { cookie })).status, 200);
-  assert.equal(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, "Not found", "there is no such address, and not only no such task");
-  for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc", "/api/history", "/api/history/x?project=y"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
+  assert.equal(JSON.parse((await call("GET", "/api/found", { cookie })).text).error, "Not found", "there is no such address");
+  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [] });
+  assert.match(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, /not kept/);
+  for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
   assert.equal((await call("POST", "/api/projects", { cookie, body: { project: { name: "x", path: "/tmp" } } })).status, 404);
   const [flow] = state.flows;
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { cookie, body: { rev: flow.rev, flow: { ...flow, name: "Mine" } } })).status, 200);
@@ -277,6 +279,26 @@ test("a link connects one computer to one account, once, and the person can see 
   const together = memoryDrive(), many = createHub(together);
   await Promise.all(Array.from({ length: 30 }, (_, at) => many.addComputer(`n${at}`, { account: "user_1", email: "", name: "", at: "" })));
   assert.ok((await many.computers("user_1")).length <= 20);
+});
+
+test("the web shows what ran on a computer, right after it opens, and forgets it with the account", async () => {
+  const drive = memoryDrive(), user = { id: "user_1", email: "me@example.com", email_verified: true }, options = { drive }, { call, session } = await web(user, options);
+  const cookie = await session(), key = "k".repeat(43), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE }, link = `id=${fingerprint(key)}&name=Mac`;
+  await call("POST", "/auth/link", { cookie, headers: { ...form, "content-length": link.length }, raw: link });
+  const store = openStore(mkdtempSync(join(tmpdir(), "toscanini-mac-"))), project = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" }), at = "2026-01-01T10:00:00.000Z";
+  const flow = cleanFlow({ schemaVersion: 1, name: "Flow", types: [], steps: [{ id: "build", name: "Build", agents: [{ id: "dev", name: "Dev", color: "#112233", face: "plain", about: "", skill: null, when: { technologies: null, globs: null, skips: [] }, onReject: "ask", edits: true, instructions: "", rules: [] }] }], bench: [] });
+  store.keepRun({ task: "login", project: project.id, title: "Login", type: "Feature", status: "finished", started: at, finished: at, flow, notes: [], reason: "", visits: [{ step: "build", state: "passed", worked: 5, waited: 0, agents: [{ id: "dev", verdict: "approve", accepted: false, seen: true, text: "Done", took: 5, tokens: 1500 }], out: [], answers: [] }] });
+  store.keepMiss({ run: "login", project: project.id, task: "Login", title: "Two windows", level: "P2", by: "Codex", link: "", at, why: "Nobody tried", agents: [{ id: "dev", name: "Dev", why: "One only" }], learned: [] });
+  await store.sync({ connect: () => ({ account: "user_1", exchange: async (since, changes) => { const body = { since, changes, account: "user_1" }, answer = await call("POST", "/api/sync", { headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) }, raw: JSON.stringify(body) }); assert.equal(answer.status, 200, answer.text); return JSON.parse(answer.text); } }) }).now();
+  store.close();
+  // Each time another server, which starts with an empty room: the first thing asked is the history.
+  for (const [path, see] of [
+    ["/api/history", ({ tasks, misses }) => assert.deepEqual([tasks.map(({ title }) => title), misses.map(({ title }) => title)], [["Login"], ["Two windows"]])],
+    ["/api/eval", ({ tasks, agents }) => assert.deepEqual([tasks, agents[0].name, agents[0].ran, agents[0].missed, agents[0].tokens], [1, "Dev", 1, 1, 1500])],
+    [`/api/history/login?project=${project.id}`, ({ visits, flow }) => assert.deepEqual([visits[0].agents[0].text, visits[0].agents[0].tokens, flow.steps[0].name], ["Done", 1500, "Build"])],
+  ]) { const other = await web(user, options), answer = await other.json("GET", path, { cookie: await other.session() }); assert.equal(answer.status, 200, path); see(answer.body); }
+  await call("POST", "/auth/delete", { cookie: await session(), headers: { ...form, "content-length": 11 }, raw: "sure=delete" });
+  assert.deepEqual(await drive.after("accounts/user_1/things", 0), []);
 });
 
 test("a person deletes their account: all of it goes, everywhere, and nobody else loses anything", async () => {

@@ -192,7 +192,7 @@ export function App() {
       <header className="top">
         <strong className="brand">Toscanini</strong>
         <nav aria-label="Main">
-          {(["projects", "flows", "history", "team", "skills"] as const).filter((page) => page !== "history" || !state.web).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
+          {(["projects", "flows", "history", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
         </nav>
         <SaveState saving={saving} full />
         {state.web && <><a className="link" href="/auth/computers">Account</a><a className="link" href="/auth/logout">Sign out</a></>}
@@ -203,7 +203,7 @@ export function App() {
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" && !state.web ? <History state={state} project={route.id} task={route.task} go={go} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
   );
 }

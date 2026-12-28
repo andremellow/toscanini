@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { digest } from "../scripts/flow/common.mjs";
 import { joining, touched, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
+import { addTokens } from "../scripts/flow/task.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
 import { collectSkills } from "../scripts/flow/skills.mjs";
@@ -3170,6 +3171,37 @@ test("a verdict handed back by a tool is recorded once, whatever the stop after 
     const { results, running } = here.task();
     assert.deepEqual([results.clerk.verdict, results.clerk.text, results.clerk.witnessed, running], ["reject", "Broken.\nVERDICT: REJECT", true, {}]);
   }
+});
+
+test("the tokens of an agent go with its verdict, also when it is handed back before the stop or goes on later", () => {
+  const usage = (id, input, output) => JSON.stringify({ type: "assistant", message: { id, usage: { input_tokens: input, cache_creation_input_tokens: 10, cache_read_input_tokens: 9_000_000, output_tokens: output } } });
+  for (const byTool of [true, false]) {
+    const here = handing(), path = join(here.root, "agent.jsonl"), more = { agent_transcript_path: path }, says = (text) => (byTool ? (here.hands("clerk", text), here.stops("clerk", "Done.", more)) : here.stops("clerk", text, more));
+    here.begins("clerk");
+    // One message takes two lines, and the last line is still being written.
+    const before = JSON.stringify({ ...JSON.parse(usage("m0", 5000, 5000)), timestamp: "2020-01-01T00:00:00.000Z" }); // in another task
+    writeFileSync(path, `${before}\n${usage("m1", 100, 5)}\n${usage("m1", 100, 40)}\nnot json\n${usage("m2", 200, 50)}\n{"mess`);
+    says("Broken.\nVERDICT: REJECT");
+    assert.equal(here.task().results.clerk.tokens, 410);
+    // The same end told again adds nothing.
+    here.stops("clerk", "Done.", more);
+    assert.equal(here.task().results.clerk.tokens, 410);
+  }
+  const without = handing();
+  without.begins("clerk"); without.stops("clerk", "VERDICT: APPROVE", { agent_transcript_path: "/nowhere/x.jsonl" });
+  assert.deepEqual([without.task().results.clerk.verdict, "tokens" in without.task().results.clerk], ["approve", false], "not known is not zero");
+});
+
+test("an agent that goes on in the same transcript counts only what is new", () => {
+  const task = { results: { a: { verdict: "reject" } }, history: [] };
+  addTokens(task, "a", "k1", 400);
+  task.history.push({ results: [{ agent: "a", ...task.results.a }] }); task.results = { a: { verdict: "approve" } };
+  addTokens(task, "a", "k1", 650);
+  assert.deepEqual([task.history[0].results[0].tokens, task.results.a.tokens], [400, 250]);
+  // The task went on to the next step before the agent ended.
+  task.history.push({ results: [{ agent: "a", ...task.results.a }] }); task.results = {};
+  addTokens(task, "a", "k2", 30); addTokens(task, "stranger", "k3", 30);
+  assert.deepEqual([task.history[1].results[0].tokens, task.results], [280, {}]);
 });
 
 test("when the stop comes before the hand-back, the first verdict stays and nothing is asked", () => {

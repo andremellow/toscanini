@@ -6,6 +6,8 @@
 //   project  the flow it follows, only what it changes there, its technologies and types of work
 //   member   someone of the team: name, face, skills, instructions and rules, the same in every flow
 //   lesson   one thing a member learned, for every project or only for one
+//   run      one task that ran in a project, without any code. See runs.mjs
+//   miss     a problem that got through in one of those tasks, and what was learned from it
 //   folder   where a project is on this computer. The one kind that means nothing on another computer
 
 import { createHash, randomBytes } from "node:crypto";
@@ -16,12 +18,14 @@ import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./ch
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
+import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
 export { Conflict };
 export class NotFound extends Error {}
 
 const MOST_AT_ONCE = 5_000_000;
+const OFTEN = 60_000;
 const NO_CHANGES = { agents: {}, added: [] };
 const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -93,6 +97,31 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     let at = Date.now();
     while (taken.has(new Date(at).toISOString())) at += 1;
     return new Date(at).toISOString();
+  }
+
+  /** What ran, or got through, each once: two computers may have brought the same one before they heard of each other. */
+  function recordsOf(kind) {
+    const { same, ahead } = RECORDS[kind], kept = [];
+    for (const { id, updatedAt, rev, body } of records.list(kind)) {
+      const at = kept.findIndex((other) => same(other.body, body));
+      if (at < 0) kept.push({ id, updatedAt, rev, body }); else if (ahead(body, kept[at].body)) kept[at] = { id, updatedAt, rev, body };
+    }
+    return kept;
+  }
+  /** Keeps a record and says whether that changed anything. What is deleted leaves a mark in the account for good, so a new one takes the
+      place of the oldest. Only what two computers brought together over the limit is deleted. */
+  function keepRecord(kind, value) {
+    const { most, date, same, ahead } = RECORDS[kind], before = recordsOf(kind).find(({ body }) => same(body, value));
+    if (before && ahead(before.body, value)) return false;
+    let id = before?.id;
+    if (!id) {
+      const all = records.list(kind).sort((a, b) => date(a.body) - date(b.body));
+      for (const { id: old } of all.splice(0, Math.max(0, all.length - most))) records.remove(kind, old);
+      if (all.length === most && date(all[0].body) >= date(value)) return false;
+      id = all.length === most ? all[0].id : freeId(kind, kind);
+    }
+    records.put(kind, id, value, value.project);
+    return records.get(kind, id).rev !== before?.rev;
   }
 
   function flowRev(id) {
@@ -240,6 +269,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         readProject(id);
         for (const flow of records.list("flow")) if (flow.body.project === id) dropFlow(flow.id);
         for (const lesson of lessons()) if (lesson.project === id) records.remove("lesson", lesson.id);
+        for (const kind of ["run", "miss"]) for (const { id: record } of records.list(kind, id)) records.remove(kind, record);
         for (const kind of ["project", "folder"]) records.remove(kind, id);
       });
     },
@@ -280,6 +310,24 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return writeLesson(id, { ...current, text: value.text, project: value.project });
     }),
     removeLesson: (id) => together(() => { readLesson(id); records.remove("lesson", id); }),
+    runs: () => recordsOf("run").map(({ body }) => body),
+    run: (project, task) => { const found = recordsOf("run").find(({ body }) => body.project === project && body.task === task); return found ? cleanRun(found.body) : null; },
+    /** `stamp` is when the record of the task last changed. */
+    hasRun: (project, task, stamp) => records.note(`run:${project}:${task}`) === String(stamp),
+    /** Returns whether it is new. A task that goes on is kept once a minute at most: each time goes to every computer and open page. */
+    keepRun: (value, stamp) => together(() => {
+      const run = cleanRun(value), before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
+      if (before && before.body.status === run.status && ["open", "waiting"].includes(run.status) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
+      const news = keepRecord("run", run);
+      if (stamp !== undefined) records.setNote(`run:${run.project}:${run.task}`, String(stamp));
+      return news;
+    }),
+    misses: () => recordsOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+    keepMiss: (value) => together(() => {
+      const miss = cleanMiss(value), before = recordsOf("miss").find(({ body }) => RECORDS.miss.same(body, miss));
+      // Whoever tells it now is right, also when the clock of the computer that told it before is ahead.
+      return keepRecord("miss", before && !RECORDS.miss.ahead(miss, before.body) ? { ...miss, at: new Date(Date.parse(before.body.at) + 1).toISOString() } : miss);
+    }),
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
       const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);

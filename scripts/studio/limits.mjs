@@ -75,6 +75,7 @@ const partsIn = {
   flow: ({ flow, agents }) => flow.steps.length + agents.length,
   // What may be left out may also come empty, the same as in cleanProject.
   project: ({ base, changes }) => inSteps(base.steps) + (base.bench?.length ?? 0) + Object.keys(changes?.agents ?? {}).length + (changes?.added?.length ?? 0) + (changes?.layout?.steps?.length ?? 0),
+  run: ({ flow }) => inSteps(flow.steps),
 };
 /** How much a thing takes of its account: its text, and something more for each agent and step in it. */
 export function sizeOf(kind, body) {

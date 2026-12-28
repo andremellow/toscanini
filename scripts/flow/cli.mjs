@@ -11,7 +11,10 @@ import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
 import { connectWith } from "../studio/link.mjs";
 import { mapAgents, whole } from "../studio/changes.mjs";
+import { agentsIn } from "./join.mjs";
+import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
+import { plain, plainLink } from "../studio/runs.mjs";
 import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 
@@ -48,7 +51,10 @@ function show({ changes, conflicts, problems = [] }, { force } = {}) {
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
-const syncNow = (store) => store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
+const syncNow = (store, timeout = 4000) => { const sync = store.sync({ connect: connectWith(toscaniniHome(), { timeout }) }); sync.touch(); return sync.now().then(() => sync.status(), (error) => ({ ...sync.status(), problem: error.message })); };
+/** What ran goes to Studio, and to the account. Nothing here may stop the work: Codex keeps commands away from the home folder, and
+    a server that does not answer has its time. What did not go now goes the next time, or while Studio is open. */
+const keepRuns = () => withStudio(async (store) => { if (collect(store)) await syncNow(store, 1500); }).catch(() => {});
 /** The same project may already be in Studio, from another computer of this account. Then it only needs its folder here. */
 async function fromElsewhere(store, root, values, talk) {
   // What the other computer did a moment ago counts too. Without a connection, what is here has to do.
@@ -222,7 +228,7 @@ export async function taskCommand(args) {
     const open = tasks.openTasks(root);
     return console.log(open.map((task) => `${task.id}  ${task.status}  ${tasks.currentStep(task)?.name ?? ""}  ${task.title}  (${task.session ? `session ${task.session}` : "no session"})`).join("\n") || "No open tasks.");
   }
-  console.log(tasks.inTurn(root, () => {
+  const text = tasks.inTurn(root, () => {
     const open = tasks.openTasks(root);
     const task = (session && tasks.sessionTask(root, session)) || (open.length === 1 && !session ? open[0] : null);
     if (!task && session && tasks.readSession(root, session).skip) throw new Error(`There is no open task in session ${session}. The person asked to work without the flow, so go on without it. ${tasks.openElsewhere(root, session)}Only if the person asks for the flow again: toscanini task start "<title>" --type <type>`);
@@ -242,7 +248,61 @@ export async function taskCommand(args) {
       return tasks.say(root, tasks.answer(root, task, rest.join(" "), { go: go[0] }));
     }
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
-  }));
+  });
+  console.log(text);
+  if (["next", "answer", "cancel"].includes(action)) await keepRuns();
+}
+
+const HISTORY_HELP = `toscanini history [--project NAME]                what ran in this project, the newest first
+toscanini history add <folder> [--project NAME]  keep the records of tasks that ran somewhere else, such as in the cloud
+toscanini history missed <task> --title "<the problem>" --why "<why it got through>"
+    --level P1|P2|P3    how serious it is
+    --by "<who>"        who found it, such as Codex on the PR
+    --link <address>    the address of the comment itself; the same address again replaces what was there
+    --agent "<id>=<why this agent did not see it>"    once for each agent
+    --learned "<what changed because of it>"          once for each lesson that is in use
+    --proposed "<what should change>"                 once for each lesson the person did not accept yet
+
+Studio shows it all in History. No code: only names, results, reasons and times.`;
+export async function historyCommand(args) {
+  const text = { type: "string" }, list = { type: "string", multiple: true, default: [] };
+  const { values, positionals: [action = "list", ...rest] } = parseArgs({ args, allowPositionals: true, strict: true, options: { project: text, title: text, why: text, level: text, by: text, link: text, agent: list, learned: list, proposed: list, help: { type: "boolean", short: "h", default: false } } });
+  if (values.help) return console.log(HISTORY_HELP);
+  if (!["list", "add", "missed"].includes(action)) throw new Error(`Unknown: ${action}\n\n${HISTORY_HELP}`);
+  await withStudio(async (store) => {
+    collect(store);
+    // What ran on another computer counts too, and so does a project from there. Without a connection, what is here has to do.
+    await syncNow(store);
+    const root = projectRoot("."), projects = store.projects().items, wanted = values.project?.toLowerCase();
+    const found = wanted ? projects.filter((item) => item.id === wanted || item.name.toLowerCase() === wanted) : [root && studioProject(store, root)].filter(Boolean);
+    if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${values.project}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted ? `Studio has no project called "${values.project}"` : "This folder is not a project in Studio"}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
+    const [project] = found;
+    const { tasks: all, misses } = allTasks(store), mine = all.filter((task) => task.project === project.id);
+    if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level} ${miss.title}`).join("")}`).join("\n") || "No tasks yet.");
+    if (action === "add") {
+      if (rest.length !== 1) throw new Error("Say one folder: the one of a task, or one with several");
+      const { runs, problems } = recordsIn(rest[0], project.id), kept = runs.filter((run) => store.keepRun(run));
+      for (const problem of problems) console.log(`Left out ${problem}`);
+      if (!runs.length) throw new Error(`${rest[0]} has no records of tasks`);
+      console.log(`${kept.length} of ${runs.length} tasks are new in ${project.name}.`);
+    } else {
+      const task = rest.length === 1 && oneTask(store, project.id, rest[0]);
+      if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history --project "${project.name}"`);
+      const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
+      const missed = values.agent.map((item) => {
+        const at = item.indexOf("="), id = item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "");
+        if (at < 1 || !agents.has(id)) throw new Error(`--agent needs "<id>=<why>", and the agents of this task are: ${[...agents.keys()].join(", ")}`);
+        return { id, name: agents.get(id), why: plain(item.slice(at + 1), 1000) };
+      });
+      if (values.level && !/^P[123]$/.test(values.level)) throw new Error("--level is P1, P2 or P3");
+      if (!values.title?.trim() || !values.why?.trim()) throw new Error("Say what the problem is with --title, and why it got through with --why");
+      const lessons = (list, done) => list.map((item) => ({ text: plain(item, 1000), done }));
+      store.keepMiss({ run: task.id, project: project.id, task: plain(task.title, 300), title: plain(values.title, 300), level: values.level ?? "P2", by: plain(values.by ?? "", 100), link: plainLink(values.link), at: new Date().toISOString(), why: plain(values.why, 2000), agents: missed, learned: [...lessons(values.learned, true), ...lessons(values.proposed, false)] });
+      console.log(`Kept in the history of "${task.title}".`);
+    }
+    const { on, problem } = await syncNow(store);
+    if (on && problem) console.log(`Note: it is on this computer, and not in your account yet: ${problem}.`);
+  });
 }
 
 export async function removeCommand(root, { dryRun, yes: sure }) {

@@ -33,6 +33,14 @@ A task belongs to one conversation, by its session id, and the hooks look for th
 
 Claude Code loads the agents of a project when a conversation starts or is resumed. In a conversation older than `toscanini init` they may be missing, so `toscanini task start` warns when Toscanini did not see the conversation start. If the agents are not found, resume the conversation, or start a new one and take the task there.
 
+## The history, and what got through
+
+Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, and with `toscanini login` it is the same on every computer and on the web. [Studio on the web](web.md) says what goes there.
+
+A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
+
+When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
+
 ## What is enforced, and what is not
 
 With the hooks running:

@@ -18,12 +18,16 @@ export function openRecords(path) {
     DROP INDEX IF EXISTS records_parent;
     CREATE INDEX IF NOT EXISTS records_under ON records (kind, parent, deleted, id);
     CREATE TABLE IF NOT EXISTS marks (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (kind, id));
+    CREATE TABLE IF NOT EXISTS run_marks (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (kind, id));
     CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT NOT NULL)`);
   const one = db.prepare("SELECT * FROM records WHERE kind = ? AND id = ?");
   const all = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 0 ORDER BY id");
   const under = db.prepare("SELECT * FROM records WHERE kind = ? AND parent = ? AND deleted = 0 ORDER BY id");
   const save = db.prepare("INSERT OR REPLACE INTO records (kind, id, parent, rev, updated_at, deleted, body) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  const mark = db.prepare("SELECT seq, mark FROM marks WHERE kind = ? AND id = ?"), marks = db.prepare("SELECT * FROM marks"), saveMark = db.prepare("INSERT OR REPLACE INTO marks (kind, id, seq, mark) VALUES (?, ?, ?, ?)");
+  // An earlier version may use the same file, such as the Mac app. It deletes from the account whatever has a mark and is of a kind it
+  // does not know, so the marks of the newer kinds are apart, where it does not look.
+  const marksIn = (table) => ({ one: db.prepare(`SELECT seq, mark FROM ${table} WHERE kind = ? AND id = ?`), all: db.prepare(`SELECT * FROM ${table}`), save: db.prepare(`INSERT OR REPLACE INTO ${table} (kind, id, seq, mark) VALUES (?, ?, ?, ?)`) });
+  const first = marksIn("marks"), later = marksIn("run_marks"), marksOf = (kind) => (kind === "run" || kind === "miss" ? later : first);
   const note = db.prepare("SELECT value FROM notes WHERE name = ?"), saveNote = db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES (?, ?)");
   const deletedAt = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1 AND updated_at = ?");
   let written = 0, most = Infinity, moment = "";
@@ -53,10 +57,11 @@ export function openRecords(path) {
       const row = one.get(kind, id);
       if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, at, 1, row.body);
     },
-    mark: (kind, id) => mark.get(kind, id) ?? null,
-    marks: () => marks.all(),
-    setMark: (kind, id, seq, value) => { saveMark.run(kind, id, seq, value); },
-    forgetMarks: () => { db.exec("DELETE FROM marks"); },
+    mark: (kind, id) => marksOf(kind).one.get(kind, id) ?? null,
+    marks: () => [...first.all.all(), ...later.all.all()],
+    setMark: (kind, id, seq, value) => { marksOf(kind).save.run(kind, id, seq, value); },
+    forgetMarks: () => { db.exec("DELETE FROM marks; DELETE FROM run_marks"); },
+    forgetRunMarks: () => { db.exec("DELETE FROM run_marks"); },
     note: (name) => note.get(name)?.value ?? null,
     setNote: (name, value) => { saveNote.run(name, value); },
     /** All of it or none of it. IMMEDIATE takes the write lock before the first read, so a version check inside holds.
