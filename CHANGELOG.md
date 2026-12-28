@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.9
 
 - History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
