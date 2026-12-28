@@ -35,7 +35,7 @@ Claude Code loads the agents of a project when a conversation starts or is resum
 
 ## The history, and what got through
 
-Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, and with `toscanini login` it is the same on every computer and on the web. [Studio on the web](web.md) says what goes there.
+Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too. [Studio on the web](web.md) says what goes there.
 
 A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
 

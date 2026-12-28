@@ -14,11 +14,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
-import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
+import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
 export { Conflict };
@@ -99,20 +100,53 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return new Date(at).toISOString();
   }
 
-  /** What ran, or got through, each once: two computers may have brought the same one before they heard of each other. */
+  /** An earlier version has the texts only in the record itself, and may be running still. They go to their own place too, where nothing that
+      arrives reaches them. A task that ran here left a note, or its folder. */
+  function adopt(inside = false) {
+    if (passing) return;
+    const found = Object.keys(RECORDS).flatMap((kind) => records.list(kind).flatMap(({ body }) => {
+      if (body.bare || body.texts) return [];
+      const name = nameIn(kind, body), before = records.words(kind, body.project, name);
+      return before && !RECORDS[kind].ahead(body, before.body) ? [] : [{ kind, name, body, before }];
+    }));
+    const save = () => { for (const { kind, name, body, before } of found) {
+      const task = kind === "run" ? body.task : body.run, path = records.get("folder", body.project)?.body.path;
+      records.setWords(kind, body.project, name, !!before?.own || records.note(`run:${body.project}:${task}`) !== null || (!!path && existsSync(join(path, ".toscanini/runtime/tasks", task))), filtered(kind, body));
+    } };
+    if (found.length) { if (inside) save(); else records.together(save); }
+  }
+  /** What ran, or got through, each once: two computers may have brought the same one before they heard of each other. In a tie the first id
+      counts, so every place shows the same. */
   function recordsOf(kind) {
-    const { same, ahead } = RECORDS[kind], kept = [];
-    for (const { id, updatedAt, rev, body } of records.list(kind)) {
-      const at = kept.findIndex((other) => same(other.body, body));
-      if (at < 0) kept.push({ id, updatedAt, rev, body }); else if (ahead(body, kept[at].body)) kept[at] = { id, updatedAt, rev, body };
+    const { ahead } = RECORDS[kind], kept = new Map();
+    for (const record of records.list(kind)) {
+      const key = `${record.body.project} ${nameIn(kind, record.body)}`, other = kept.get(key);
+      if (!other || ahead(record.body, other.body)) kept.set(key, record);
     }
-    return kept;
+    return [...kept.values()];
+  }
+  /** The same, with the texts that this computer has. */
+  const wholeOf = (kind) => recordsOf(kind).map((record) => ({ ...record, body: withWords(kind, record.body, records.words(kind, record.body.project, nameIn(kind, record.body))?.body) }));
+  function keepWords(kind, value) {
+    if (value.bare) return false;
+    const { most, date, ahead } = RECORDS[kind], name = nameIn(kind, value), before = records.words(kind, value.project, name);
+    if (before && ahead(before.body, value)) return false;
+    if (before?.own && isDeepStrictEqual(before.body, value)) return false;
+    records.setWords(kind, value.project, name, true, value);
+    // Only words whose record is gone make room, the oldest first.
+    const all = records.allWords(kind);
+    if (all.length > 2 * most) {
+      const alive = new Set(records.list(kind).map(({ body }) => `${body.project} ${nameIn(kind, body)}`));
+      for (const old of all.filter((one) => one.name !== name && !alive.has(`${one.project} ${one.name}`)).sort((a, b) => date(a.body) - date(b.body)).slice(0, all.length - 2 * most)) records.dropWords(kind, old.project, old.name);
+    }
+    return true;
   }
   /** Keeps a record and says whether that changed anything. What is deleted leaves a mark in the account for good, so a new one takes the
       place of the oldest. Only what two computers brought together over the limit is deleted. */
   function keepRecord(kind, value) {
-    const { most, date, same, ahead } = RECORDS[kind], before = recordsOf(kind).find(({ body }) => same(body, value));
-    if (before && ahead(before.body, value)) return false;
+    const { most, date, same, ahead } = RECORDS[kind], news = keepWords(kind, value), before = recordsOf(kind).find(({ body }) => same(body, value));
+    // The words that somebody sent from another computer are theirs, and stay until there is something newer to say.
+    if (before && (ahead(before.body, value) || (before.body.texts && !ahead(value, before.body)))) return news;
     let id = before?.id;
     if (!id) {
       const all = records.list(kind).sort((a, b) => date(a.body) - date(b.body));
@@ -120,8 +154,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (all.length === most && date(all[0].body) >= date(value)) return false;
       id = all.length === most ? all[0].id : freeId(kind, kind);
     }
-    records.put(kind, id, value, value.project);
-    return records.get(kind, id).rev !== before?.rev;
+    const { taken } = before?.body ?? {};
+    // Whole, as an earlier version on this computer expects it. What goes to the account is made when it goes.
+    records.put(kind, id, taken ? { ...value, taken } : value, value.project);
+    return news || records.get(kind, id).rev !== before?.rev;
   }
 
   function flowRev(id) {
@@ -310,29 +346,33 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return writeLesson(id, { ...current, text: value.text, project: value.project });
     }),
     removeLesson: (id) => together(() => { readLesson(id); records.remove("lesson", id); }),
-    runs: () => recordsOf("run").map(({ body }) => body),
-    run: (project, task) => { const found = recordsOf("run").find(({ body }) => body.project === project && body.task === task); return found ? cleanRun(found.body) : null; },
+    runs: () => { adopt(); return wholeOf("run").map(({ body }) => body); },
+    run: (project, task) => { adopt(); const found = wholeOf("run").find(({ body }) => body.project === project && refOf(body.task) === refOf(task)); return found ? cleanRun(found.body) : null; },
     /** `stamp` is when the record of the task last changed. */
-    hasRun: (project, task, stamp) => records.note(`run:${project}:${task}`) === String(stamp),
+    hasRun: (project, task, stamp) => records.note(`words:${project}:${task}`) === String(stamp),
     /** Returns whether it is new. A task that goes on is kept once a minute at most: each time goes to every computer and open page. */
     keepRun: (value, stamp) => together(() => {
-      const run = cleanRun(value), before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
-      if (before && before.body.status === run.status && ["open", "waiting"].includes(run.status) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
+      adopt(true);
+      const { texts, from, taken, ...run } = cleanRun(value), before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
+      if (before && records.words("run", run.project, refOf(run.task))?.own && before.body.status === run.status && ["open", "waiting"].includes(run.status) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
       const news = keepRecord("run", run);
-      if (stamp !== undefined) records.setNote(`run:${run.project}:${run.task}`, String(stamp));
+      if (stamp !== undefined) records.setNote(`words:${run.project}:${run.task}`, String(stamp));
       return news;
     }),
-    misses: () => recordsOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+    misses: () => { adopt(); return wholeOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },
     keepMiss: (value) => together(() => {
-      const miss = cleanMiss(value), before = recordsOf("miss").find(({ body }) => RECORDS.miss.same(body, miss));
+      adopt(true);
+      // The same address is the same problem, told again. Without one, the same title is.
+      const { texts, from, taken, ...told } = cleanMiss(value), all = wholeOf("miss").map(({ body }) => body), ours = (other) => other.project === told.project && refOf(other.run) === refOf(told.run);
+      const before = all.find((other) => ours(other) && (keyOf(other) === keyOf(told) || (!other.bare && (told.link || other.link ? told.link === other.link : told.title === other.title)))), miss = { ...told, key: before ? keyOf(before) : told.key ?? freshKey(told) };
       // Whoever tells it now is right, also when the clock of the computer that told it before is ahead.
-      return keepRecord("miss", before && !RECORDS.miss.ahead(miss, before.body) ? { ...miss, at: new Date(Date.parse(before.body.at) + 1).toISOString() } : miss);
+      return keepRecord("miss", before && !RECORDS.miss.ahead(miss, before) ? { ...miss, at: new Date(Date.parse(before.at) + 1).toISOString() } : miss);
     }),
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
       const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);
       const ready = flowBody(withIds(flow), agentsOf(flow).sort(byId));
-      return createSync({ records, freeId, passing, starter: "toscanini-flow", ready, untouched: [markOf(ready), ...EARLIER], ...options });
+      return createSync({ records, freeId, passing, adopt, starter: "toscanini-flow", ready, untouched: [markOf(ready), ...EARLIER], ...options });
     },
     close: () => records.close(),
   };
