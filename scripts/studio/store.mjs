@@ -245,18 +245,15 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     removeMember(id) {
       together(() => {
         const members = [readMember(id)], leave = (agent) => (agent.member === id ? apart(agent, members) : agent), used = (agents) => agents.some((agent) => agent.member === id);
-        const touched = [];
-        for (const flow of this.flows().items) if (used(agentsOf(flow))) touched.push(`flow:${flow.id}`) && writeFlow(flow.id, mapAgents(flow, leave), flow.rev + 1, flow.project);
+        for (const flow of this.flows().items) if (used(agentsOf(flow))) writeFlow(flow.id, mapAgents(flow, leave), flow.rev + 1, flow.project);
         for (const project of this.projects().items) {
           const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
           if (!used([...agentsOf(base), ...now])) continue;
           const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, ...own } = leave(all); return { ...change, ...own }; };
-          touched.push(`project:${project.id}`);
           writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
         }
         for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);
         records.remove("member", id);
-        records.setNote(`left:${id}`, JSON.stringify(touched));
       });
     },
     /** Without a `project`, the lesson counts in every project this teammate works in. */

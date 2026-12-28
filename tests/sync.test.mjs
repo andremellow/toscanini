@@ -395,6 +395,46 @@ test("on the web a teammate with very many lessons can be removed", async () => 
   assert.deepEqual([mac.store.team().items.length, mac.store.lessons().length], [0, 0]);
 });
 
+test("a big removal the account has no room for takes no lesson with it", async () => {
+  const hub = createHub(newDrive(), { mostBytes: 700_000 }), place = (passing) => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing }) }) }) };
+  };
+  const mac = place(false), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana", instructions: "z".repeat(15_000) });
+  // Each flow takes over what she knew, so removing her makes them all bigger.
+  for (let at = 0; at < 8; at += 1) mac.store.createFlow({ ...base, name: `F${at}`, bench: Array.from({ length: 6 }, (_, one) => ({ id: `a${one}`, name: "Ana", member: ana.id })) });
+  for (let at = 0; at < 600; at += 1) mac.store.addLesson({ member: ana.id, text: `L${at}` });
+  await mac.sync.now(); assert.equal(mac.sync.status().problem, "");
+  const web = place(true); await web.sync.now(); web.store.removeMember(ana.id);
+  await assert.rejects(web.sync.now(), /does not fit/);
+  const again = place(true); await again.sync.now(); await mac.sync.now();
+  for (const { store } of [again, mac]) assert.deepEqual([store.team().items.length, store.lessons().length], [1, 600]);
+});
+
+test("a teammate stays deleted when a flow that let them go before could not go up", async () => {
+  const hub = createHub(newDrive(), { mostBytes: 200_000 }), place = () => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) }) };
+  };
+  const mac = place(), pro = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" });
+  const flow = mac.store.createFlow({ ...base, name: "Uses", bench: [{ id: "ana", name: "Ana", member: ana.id }] });
+  await mac.sync.now(); await pro.sync.now();
+  const now = mac.store.flows().items.find(({ id }) => id === flow.id); mac.store.saveFlow(flow.id, { ...now, bench: Array.from({ length: 12 }, (_, at) => ({ id: `b${at}`, name: "Big", instructions: "y".repeat(19_000) })) }, now.rev);
+  await mac.sync.now(); assert.match(mac.sync.status().problem, /does not fit/);
+  mac.store.removeMember(ana.id);
+  for (const { sync } of [mac, pro, pro, mac]) await sync.now();
+  assert.equal(mac.store.team().items.length, 0);
+});
+
+test("a lesson comes back when its teammate and its project were deleted one after the other", async () => {
+  const place = account(), mac = place(), pro = place(), ana = mac.store.createMember({ name: "Ana" }), project = mac.store.useProject({ path: temporary("project") });
+  const [, edited] = ["One", "Two"].map((text) => mac.store.addLesson({ member: ana.id, text, project: project.id }));
+  await mac.sync.now(); await pro.sync.now();
+  mac.store.removeMember(ana.id); await new Promise((done) => setTimeout(done, 5)); mac.store.removeProject(project.id); await mac.sync.now();
+  const there = pro.store.lessons().find(({ id }) => id === edited.id); pro.store.saveLesson(edited.id, { ...there, text: "Two, better" }, there.rev); await pro.sync.now();
+  assert.deepEqual([pro.store.lessons().map(({ text }) => text).sort(), pro.store.projects().items.length], [["One", "Two, better"], 1]);
+});
+
 test("a computer that was disconnected on the web can connect again", async () => {
   const home = temporary("home"), link = (secret) => writeFileSync(join(home, "account.json"), JSON.stringify({ url: "https://studio.example", secret, account: "user_1", email: "me@example.com" }));
   const answer = (status) => async () => ({ ok: status === 200, status, json: async () => ({}) });

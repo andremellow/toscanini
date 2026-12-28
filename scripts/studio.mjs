@@ -176,7 +176,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       if (room) { room.busy -= 1; leave(room); }
     }
   });
-  if (web) server.requestTimeout = 30_000;
+  // Nothing coming or going for a minute: whoever is there is not reading.
+  if (web) Object.assign(server, { requestTimeout: 30_000, timeout: 60_000 });
   server.on("close", () => { for (const name of [...rooms.keys()]) forget(name); });
   return Object.assign(server, { key });
 }
