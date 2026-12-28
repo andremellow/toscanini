@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.

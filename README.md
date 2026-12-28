@@ -200,6 +200,8 @@ It runs only on this computer, at `http://localhost:4400`, without a login. Desi
 
 To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
 
+On a Mac, Studio can also be an app, with notices when a task waits for you. See [`desktop/`](desktop/README.md).
+
 The built page is kept in `studio/dist`, so installing from GitHub needs no build. After changing `studio/src`, run `npm run studio:build` and commit the result.
 
 ## Optional terminal UI
