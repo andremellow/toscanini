@@ -6,6 +6,7 @@
 
 ## 0.10.7
 
+- Ask your coding agent for a skill for an agent: it searches the community list with `toscanini skills search`, compares what each one does, its license and its scripts, and suggests one. You add it in Studio. `toscanini skills show` gives the text of one, and `toscanini skills list`, also at toscanini.dev/skills.txt, gives all.
 - An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
 - Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
 - Studio: the community list has 113 skills, with filters by technology and by subject, and a link to suggest one.
