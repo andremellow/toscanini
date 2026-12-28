@@ -285,9 +285,27 @@ test("a person deletes their account: all of it goes, everywhere, and nobody els
   assert.deepEqual([(await drive.after("accounts/user_1/things", 0)).length, (await drive.where("computers", "account", "user_1")).length], [0, 0]);
   assert.doesNotMatch(JSON.stringify(await drive.read(["accounts/user_1", `computers/${fingerprint(key)}`])), /example|Mac|left/);
 
+  assert.match((await say("/auth/delete", mine, "sure=delete")).text, /is deleted/, "pressed twice");
+
   const back = await enter("user_1"); assert.deepEqual(await team(back), []);
   assert.equal((await call("POST", "/api/members", { cookie: back, body: { member: { name: "Bia" } } })).status, 200);
   assert.deepEqual([await team(back), (await call("GET", "/api/state", { cookie: phone })).status], [["Bia"], 401]);
+
+  // Another server that knew the old visit and still has its room, as when one takes the place of the other.
+  assert.deepEqual(await team((await again.session())), ["Bia"]);
+  await say("/auth/delete", back, "sure=delete"); const third = await enter("user_1");
+  assert.deepEqual([(await again.json("GET", "/api/state", { cookie: third })).body.members, (await again.call("GET", "/api/state", { cookie: back })).status], [[], 401]);
+});
+
+test("a deletion that was still arriving takes nothing of the account that started after it", async () => {
+  const drive = memoryDrive(), { port, call, json, session } = await web(undefined, { drive }), old = await session(), late = connect(port(), "127.0.0.1"), text = "sure=delete";
+  let heard = ""; late.on("data", (part) => { heard += part; });
+  late.write(`POST /auth/delete HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: ${URL_HERE}\r\nCookie: ${old}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\nsure`);
+  await new Promise((done) => setTimeout(done, 50));
+  await call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": text.length }, raw: text });
+  const cookie = await session(); assert.equal((await call("POST", "/api/members", { cookie, body: { member: { name: "New" } } })).status, 200);
+  late.write("=delete"); await new Promise((done) => late.on("close", done)); assert.match(heard, /200 OK/);
+  assert.deepEqual((await json("GET", "/api/state", { cookie })).body.members.map(({ name }) => name), ["New"]);
 });
 
 test("a stranger who keeps trying waits, and does not keep anyone else out", async () => {

@@ -28,14 +28,12 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
   // Which sign-ins and visits ended. A sign-in counts once. A visit that ended is also kept in the shared copy, for the next server.
   const used = new Map(), visits = new Map();
   const remember = (map, name, value, until) => { if (map.size > 20_000) for (const [other, item] of map) if (item.until < now()) map.delete(other); map.set(name, { value, until }); };
-  // Accounts deleted on this server. A visit from before that ended with its account.
-  const closed = new Map(), isClosed = ({ account, born }) => closed.get(account)?.value >= born;
   async function ended(person) {
     const { visit, until } = person;
-    if (isClosed(person)) return true;
+    // A visit from before the account was deleted ended with it.
+    if (hub.wasClosed(person.account, person.born)) return true;
     if (visits.has(visit)) return visits.get(visit).value;
     const over = await hub.visitEnded(visit) || (await hub.closed(person.account)) >= person.born;
-    if (isClosed(person)) return true;
     // Someone may have signed out while this was looking.
     if (!visits.has(visit)) remember(visits, visit, over, until);
     return visits.get(visit).value;
@@ -69,8 +67,8 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     if (tries) setTimeout(clear, 60_000, account, tries - 1).unref();
     return false;
   });
-  async function close({ account }) {
-    remember(closed, account, await hub.close(account), now() + SESSION);
+  async function close({ account, born }) {
+    await hub.close(account, born);
     // The page answers in time, also when there is much to delete.
     return Promise.race([clear(account), new Promise((done) => { setTimeout(done, 8000, false).unref(); })]);
   }
@@ -107,9 +105,10 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
       return { ...show(403, "This account cannot open Studio", verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
     }
     if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
+    const born = Date.now();
     // Someone who deleted their account starts from nothing, so what was left of it goes first.
     try { await hub.clear(answer.user.id); } catch (error) { console.error(`An account is not empty yet: ${error.message}`); return failed(); }
-    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session, born: Date.now(), visit: randomBytes(18).toString("base64url") }, SESSION)]);
+    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session, born, visit: randomBytes(18).toString("base64url") }, SESSION)]);
   }
 
   return async function account(request) {
@@ -134,8 +133,8 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     if (welcome && pathname.startsWith("/api/github/") && !looks(person.account)) return refuse(429, "You opened many links to GitHub. Wait a few minutes and try again.");
     if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
     if (pathname === "/auth/computers" && (reading || welcome)) return welcome ? computers.mine(request, person) : signIn("/auth/computers");
-    if (pathname === "/auth/delete" && (reading || welcome)) {
-      if (!welcome) return signIn("/auth/delete");
+    if (pathname === "/auth/delete" && (reading || welcome || (person && hub.wasClosed(person.account, person.born)))) {
+      if (!welcome && reading) return signIn("/auth/delete");
       const answer = await computers.remove(request, person, () => close(person), leaving(person.session).replaceAll("&", "&amp;"));
       return answer.closed ? { ...answer, headers: { ...answer.headers, "Set-Cookie": [cookie("session", "", 0)] } } : answer;
     }

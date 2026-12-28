@@ -70,6 +70,9 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
     },
     /** The page where a person deletes their account. `close` does it, and says if everything is already gone. */
     async remove(request, person, close, out) {
+      const gone = (all) => html(200, "Your account is deleted", all ? "Nothing of it is left on the web." : "It is closed, and what is left of it is being deleted now.", out, "Sign out of WorkOS too");
+      // The button pressed twice, or in another window.
+      if (hub.wasClosed(person.account, person.born)) return { ...gone(false), closed: true };
       const ask = (note = "") => html(note ? 400 : 200, "Delete your account?", `Everything of ${safe(person.email)} on the web is deleted for good: flows, team, lessons and projects. Nobody can bring it back.</p>
 <p>Your computers are disconnected, and keep what they have. Your sign-in with WorkOS stays, and signing in again starts an empty account.</p>
 <form method="post" action="/auth/delete"><label>Write <strong>delete</strong> to confirm<br><input name="sure" required autocomplete="off" autocapitalize="none" style="font: inherit; padding: .5rem .8rem; margin: .4rem 0 1rem; border: 1px solid #767676; border-radius: .6rem"></label><br>${note && `<strong role="alert">${note}</strong><br><br>`}<button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #b3261e; color: #fff">Delete my account</button></form><p>`, "/", "Keep my account");
@@ -78,9 +81,8 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       const sure = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("sure") ?? "";
       if (sure.trim().toLowerCase() !== "delete") return ask("Write the word delete first.");
       let all;
-      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "Your account was not deleted", "Something went wrong. Try again in a while.", "/auth/delete", "Try again"); }
-      const done = html(200, "Your account is deleted", all ? "Nothing of it is left on the web." : "It is closed, and what is left of it is being deleted now.", out, "Sign out of WorkOS too");
-      return { ...done, account: person.account, closed: true };
+      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "This did not finish", "The server could not tell if your account was deleted. Try again in a while.", "/auth/delete", "Try again"); }
+      return { ...gone(all), account: person.account, closed: true };
     },
     /** What a computer asks, with its secret. */
     async ask(request, path) {
@@ -105,7 +107,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       const over = turn(computer.account);
       if (!over) return wait();
       try {
-        const answer = { ...await hub.exchange(computer.account, asked.since, asked.changes, { born: Date.parse(computer.at) }), wrong: asked.wrong }, [left] = [...answer.wrong, ...answer.full];
+        const answer = { ...await hub.exchange(computer.account, asked.since, asked.changes, { born: hub.bornOf(computer) }), wrong: asked.wrong }, [left] = [...answer.wrong, ...answer.full];
         // The first version does not know these answers, and would send the same again and again.
         if (left && asked.account === undefined) return json(400, { error: `${left.kind} ${left.id} ${left.fault ? `could not be kept: ${left.fault}` : "does not fit in your account"}. Run toscanini upgrade` });
         return { ...json(200, answer), account: computer.account };

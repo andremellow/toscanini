@@ -483,7 +483,7 @@ test("an account that is deleted takes nothing that was on its way, and never wh
   await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`m${at}`)), { born }); await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`n${at}`)), { born });
   await hub.exchange("user_2", 0, [change("ana")], { born });
   for (const [mark, account] of [["a", "user_1"], ["b", "user_2"]]) await hub.addComputer(mark, { account, email: "me@example.com", name: "Mac", at: new Date(born).toISOString() }, born);
-  const closed = await hub.close("user_1");
+  await hub.close("user_1", born); const closed = await hub.closed("user_1");
   for (const whole of [true, false]) await assert.rejects(hub.exchange("user_1", 0, [change("late")], { whole, born }), /was deleted/);
   await assert.rejects(hub.exchange("user_1", 900, [], { born }), /was deleted/);
   assert.match(await hub.addComputer("c", { account: "user_1", email: "me@example.com", name: "", at: new Date().toISOString() }, born), /was deleted/);
@@ -499,7 +499,23 @@ test("an account that is deleted takes nothing that was on its way, and never wh
   const [now] = await drive.read(["accounts/user_1"]);
   await drive.write([["accounts/user_1", { ...counter, seq: now.seq, left: "yes", upTo: 900 }]]); await hub.clearAll();
   assert.deepEqual(await left(), ["m1"]);
+  // Asked again by a visit from before, it deletes nothing of the new one.
+  await hub.close("user_1", born); await hub.clear("user_1"); assert.deepEqual([await left(), await hub.closed("user_1")], [["m1"], closed]);
   await assert.rejects(hub.exchange("user_1", 0, [change("late")], { born }), /was deleted/);
+});
+
+test("deleting an account goes on after Firestore fails, whatever failed, and one that fails stops no other", async () => {
+  const real = memoryDrive(), broken = { write: "", after: "" }, body = JSON.stringify({ name: "Ana" }), born = Date.now() - 1000;
+  const drive = { ...real, async write(writes) { const done = await real.write(writes); if (broken.write && writes[0][0] === broken.write) { broken.write = ""; throw new Error("no answer"); } return done; }, after: async (folder, since) => { if (broken.after && folder.includes(broken.after)) throw new Error("not now"); return real.after(folder, since); } };
+  const hub = createHub(drive), left = async (account) => (await real.after(`accounts/${account}/things`, 0)).length;
+  for (const account of ["a", "b"]) await hub.exchange(account, 0, [{ kind: "member", id: "ana", base: 0, body }], { born });
+  // The closing went in and only its answer was lost.
+  broken.write = "accounts/a"; await hub.close("a", born); await hub.close("b", born);
+  assert.deepEqual([hub.wasClosed("a", born), hub.wasClosed("a", Date.now() + 1000)], [true, false]);
+  broken.after = "accounts/a/"; await hub.clearAll(); assert.deepEqual([await left("a"), await left("b")], [1, 0]);
+  // A computer that was being connected meanwhile, and could not be looked at again.
+  await real.write([["computers/late", { account: "a", email: "", name: "", at: new Date(Date.now() + 1000).toISOString(), born }]]);
+  broken.after = ""; await hub.clearAll(); assert.deepEqual([await left("a"), (await hub.computers("a")).length], [0, 0]);
 });
 
 test("a computer that connects again to a deleted account brings its things back, and the web never does", async () => {
@@ -509,7 +525,7 @@ test("a computer that connects again to a deleted account brings its things back
   };
   const mac = place(false), web = place(true); mac.store.createMember({ name: "Ana" });
   await mac.sync.now(); await web.sync.now();
-  when.born = await hub.close("user_1") + 1; await hub.clear("user_1");
+  await hub.close("user_1", when.born); when.born = await hub.closed("user_1") + 1; await hub.clear("user_1");
   await assert.rejects(web.sync.now(), (error) => error.stale); assert.equal((await drive.after("accounts/user_1/things", 0)).length, 0);
   await mac.sync.now(); const fresh = place(true); await fresh.sync.now();
   assert.deepEqual([mac.sync.status().problem, mac.store.team().items.length, fresh.store.team().items.length], ["", 1, 1]);
