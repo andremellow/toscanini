@@ -303,7 +303,7 @@ function needsFiles(task, step) {
 
 /** What belongs to one time in a step: the files when it started and when it ended, the code that changed between, and the repositories inside where nobody can tell. */
 function leave(task) {
-  for (const key of ["entry", "tree", "changed", "inner", "runs"]) delete task[key];
+  for (const key of ["entry", "tree", "changed", "inner", "runs", "rejoin"]) delete task[key];
 }
 
 // ---- what Toscanini runs by itself
@@ -368,7 +368,7 @@ function runChecks(root, task, when, find) {
 }
 function begin(root, task, run, checks) {
   task.checkRuns = (task.checkRuns ?? 0) + 1;
-  Object.assign(run, { file: `checks-${task.checkRuns}.json`, count: checks.length, tree: picture(root, task) });
+  Object.assign(run, { file: `checks-${task.checkRuns}.json`, count: checks.length, at: now(), tree: picture(root, task) });
   startRun(root, fileOf(root, task.id, run.file), checks);
 }
 /** The run a task waits for. */
@@ -398,23 +398,25 @@ function keepRun(task, step, when, results, none = []) {
   // A yes to a failure ends when the check passes.
   const good = results.filter(({ code }) => code === 0).map((result) => sideOf(when, result));
   if (task.accepted) task.accepted = task.accepted.filter((one) => !good.includes(one));
+  // It works now, so if it fails later it is not for what was wrong before the task.
+  if (task.usual) for (const result of results) if (result.code === 0) task.usual[sameCheck(result)] = { code: 0, output: "" };
 }
 
 /** Before a step: its checks, and, once in a task, how the checks after this step and the next ones end without any change. */
 function startsWell(root, task, step) {
   if (!task.joined.length && step.agents.length) return true;
-  // Sent back to solve something, so it may be broken now.
-  const returned = task.findings.some((finding) => finding.to === step.id && !finding.start);
+  // Sent back to solve something, by an agent, a check or the person, so it may be broken now. Not when it never began because of its own check.
+  const returned = task.history.at(-1)?.back === step.id && !task.findings.some((finding) => finding.start && finding.step === step.id);
   const find = (measure) => () => {
     const own = returned ? { checks: [], none: [] } : checksOf(root, task, step, task.joined, "before"), later = measure ? checksAhead(root, task, step) : [];
     const checks = [...own.checks, ...later.filter((check) => !own.checks.some((other) => sameCheck(other) === sameCheck(check)))];
     return { checks, none: own.none, own: own.checks.map(sameCheck), later: later.map(sameCheck), measure, results: passed(root, task, later.filter((check) => !own.checks.some((other) => sameCheck(other) === sameCheck(check)))) };
   };
   let run = task.runs?.start;
-  // More files were planned. While nothing changed, what is new can still be measured.
+  // More files were planned, and somebody else may be in. While nothing changed, what comes after can still be measured. What comes before runs anyway.
   if (run?.again && !run.file) {
-    const next = run.seen && run.seen === picture(root, task) ? find(run.measure)() : null;
-    run = task.runs.start = next ? { ...next, seen: run.seen, results: { ...next.results, ...run.results }, told: run.told } : { ...run, again: undefined };
+    const same = Boolean(run.seen) && run.seen === picture(root, task), next = find(same && run.measure)(), here = next.checks.map(sameCheck);
+    run = task.runs.start = { ...next, ...(same ? {} : { checks: [...next.checks, ...run.checks.filter((check) => !here.includes(sameCheck(check)))], later: run.later, measure: run.measure }), began: run.began || run.over, seen: run.seen, results: { ...next.results, ...run.results }, told: run.told };
   }
   if (run?.over) return true;
   const results = runChecks(root, task, "start", find(!task.usual && task.joined.some((id) => findAgent(task, id).edits)));
@@ -441,7 +443,7 @@ function endsWell(root, task, step) {
     // Outside Git nobody can tell, so only the ones from before run again.
     const old = last ? [...(task.checked ?? []).filter(({ at }) => at < task.at), { at: task.at, tree: task.runs.end.tree ?? task.runs.end.seen, checks: task.runs.end.checks }].filter(({ at, tree }) => (tree && fresh ? tree !== fresh : at < task.at)) : [];
     const mine = old.some(({ at }) => at === task.at) ? [] : task.runs.end.checks.map(sameCheck);
-    for (const { checks } of old) for (const check of checks) if (!mine.includes(sameCheck(check)) && !accepted(task, "end", check)) all.set(sameCheck(check), check);
+    for (const { checks } of old) for (const check of checks) if (!mine.includes(sameCheck(check)) && !accepted(task, "end", check) && (!check.dir || existsSync(inside(root, check.dir)))) all.set(sameCheck(check), check);
     return known({ checks: [...all.values()], none: [] });
   };
   for (const [when, find] of [["end", own], ["last", again]]) {
@@ -477,6 +479,11 @@ function advance(root, task) {
     if (!("entry" in task) && !("tree" in task) && step.agents.some((agent) => !agent.edits)) {
       task.entry = picture(root, task);
       task.inner = innerCode(root, task.entry);
+    }
+    if (task.rejoin) {
+      delete task.rejoin;
+      task.joined = null;
+      if (task.runs?.start) task.runs.start.again = true;
     }
     if (!task.joined) {
       const facts_ = facts(root, task);
@@ -540,7 +547,9 @@ function wait(task, question) {
 const checksFound = (findings) => { const found = findings.filter(({ agent }) => agent === CHECK); return found.length ? { checked: true, found: found.map(({ text }) => text) } : {}; };
 
 function goBack(task, to, findings) {
-  const from = currentStep(task);
+  const from = currentStep(task), first = task.runs?.start;
+  // The person may solve now what failed before anyone started, so it is measured again.
+  if (first?.measure && !first.over && !first.began) delete task.usual;
   task.history.push({ step: from.id, name: from.name, at: now(), back: task.flow.steps[to].id, ...checksFound(findings), results: task.joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] })), out: task.out, tree: task.tree, changed: task.changed, inner: task.inner });
   leave(task);
   // What another step found stays until that step passes.
@@ -557,7 +566,7 @@ function finish(root, task) {
   const files = task.git ? changed(root, task) : null, notes = [];
   if (files && task.built) {
     const after = [...new Set([...Object.keys(files), ...Object.keys(task.built)])].filter((path) => files[path] !== task.built[path]);
-    if (after.length) notes.push(`Changed after the last step that edits code, so the checks may not have seen it: ${after.slice(0, 8).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
+    if (after.length) notes.push(`Changed after the last step that edits code, so the agents may not have seen it: ${after.slice(0, 8).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
   }
   if (files && Object.keys(files).length) {
     const real = { type: task.type, ...touched(task.areas, Object.keys(files)) };
@@ -568,6 +577,9 @@ function finish(root, task) {
       for (const agent of missed) notes.push(`${agent.name} stayed out of ${step.name}, but the files that changed are ones it is for.`);
     }
   }
+  // What was accepted before a step is not here: the step may have solved it.
+  const taken = [...new Set((task.checks ?? []).filter((check) => check.when !== "start" && accepted(task, check.when, check)).map(nameOf))];
+  if (taken.length) notes.push(`The person accepted that ${taken.join(" and ")} fail${taken.length > 1 ? "" : "s"}.`);
   if (!task.git) notes.push("This project is not in Git, so Toscanini could not see which files changed.");
   task.notes = notes;
   write(fileOf(root, task.id, "report.md"), report(task));
@@ -605,8 +617,7 @@ export function planFiles(root, task, files, cwd = root) {
   task.planned = [...new Set([...(task.planned ?? []), ...files.flatMap((file) => typed(root, file, cwd))])];
   // Somebody left out for the files may join now, if the step has not moved on.
   if (task.joined && task.at <= buildAt(task.flow) && !Object.keys(task.running).length && !task.joined.some((id) => task.results[id])) {
-    task.joined = null;
-    if (task.runs?.start) task.runs.start.again = true;
+    task.rejoin = true;
   }
   return move(root, task);
 }
@@ -658,7 +669,7 @@ export function record(root, task, id, { verdict, text, witnessed }) {
 
 export function answer(root, task, words, { go }) {
   const asked = task.question?.allow;
-  if (task.status === "waiting" && (asked ? go === "again" : go === "without")) throw new Error(asked ? "The person only says if Toscanini may run these commands: --go-on or --without" : "--without is only for commands that Toscanini asked to run");
+  if (task.status === "waiting" && (asked ? ["again", currentStep(task).id].includes(go) : go === "without")) throw new Error(asked ? "The person only says if Toscanini may run these commands: --go-on or --without" : "--without is only for commands that Toscanini asked to run");
   if (task.status !== "waiting") throw new Error("This task is not waiting for the person");
   if (!words?.trim()) throw new Error("Write what the person decided, in their words");
   if (watched(root, task) && !task.heard) throw new Error("The person has not answered yet. Ask them, end your turn, and record this only after they reply.");

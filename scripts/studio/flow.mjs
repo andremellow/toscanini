@@ -209,8 +209,8 @@ export function keepAround(kind, mine, arrived) {
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.
   const inAll = (given, old) => { const agents = (one) => [...one.steps.flatMap((step) => step.agents), ...one.bench], from = agents(old); return old.around && !given.around ? { ...flow(given, old), steps: back(given.steps, old.steps).map((step) => ({ ...step, agents: back(step.agents, from) })), bench: back(given.bench, from) } : given; };
   const base = inAll(arrived.base, mine.base);
-  if (!mine.around || arrived.around) return base === arrived.base ? arrived : { ...arrived, base };
+  if (arrived.around || !(mine.around || mine.base.around)) return base === arrived.base ? arrived : { ...arrived, base };
   const { agents, added, layout } = arrived.changes, old = mine.changes, kept = { ...agents };
   for (const [id, part] of Object.entries(old.agents)) { const sides = Object.fromEntries(["before", "after"].filter((side) => part[side]).map((side) => [side, part[side]])); if (Object.keys(sides).length) kept[id] = { ...kept[id], ...sides }; }
-  return { ...arrived, around: true, base, changes: { ...arrived.changes, agents: kept, added: back(added, old.added), ...(layout ? { layout: { ...layout, steps: back(layout.steps, old.layout?.steps ?? []) } } : {}) } };
+  return { ...arrived, around: true, base, changes: { ...arrived.changes, agents: kept, added: back(added, old.added), ...(layout ? { layout: { ...layout, steps: back(layout.steps, (old.layout ?? mine.base).steps) } } : {}) } };
 }

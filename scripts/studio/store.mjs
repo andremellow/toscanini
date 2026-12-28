@@ -224,8 +224,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (project) readProject(project);
       return writeFlow(freeId("flow", value?.name), value, 1, project);
     }),
-    saveFlow: (id, value, rev) => together(() => {
-      const current = readFlow(id);
+    // With `sides`, who saves knows what comes before and after a step, so what is not there was taken away. The mark `around` says it from then on.
+    saveFlow: (id, given, rev, sides = false) => together(() => {
+      const current = readFlow(id), value = sides && current.around ? { ...given, around: true } : given;
       // The answer of the same save may have been lost on the way.
       if (current.rev !== rev && same(bareFlow(current), cleanFlow(value))) return current;
       checkRev(current.rev, rev);
@@ -258,8 +259,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       canFollow(flow, "");
       return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
     }),
-    saveProject: (id, value, rev) => together(() => {
-      const current = readProject(id);
+    saveProject: (id, given, rev, sides = false) => together(() => {
+      const current = readProject(id), marked = current.around || current.base.around;
+      const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);
       canFollow(readFlow(value.flow), id);

@@ -18,16 +18,32 @@ import { folder } from "./join.mjs";
 const RUNNER = fileURLToPath(new URL("check-runner.mjs", import.meta.url));
 const read = (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const scriptsOf = (path) => { const scripts = readJson(path)?.scripts; return scripts && typeof scripts === "object" ? scripts : {}; };
-const shown = (value) => [value].flat().map(String).join(" && ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, "?");
+const shown = (value) => [value].flat().map(String).join(" && ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`);
+/** What npm and Composer run by themselves when they install. */
+const INSTALLS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "pre-install-cmd", "post-install-cmd", "pre-update-cmd", "post-update-cmd", "pre-autoload-dump", "post-autoload-dump"];
+const SHORT = { t: ["test"], tst: ["test"], ...Object.fromEntries(["ci", "i", "install", "clean-install", "add", "update", "rebuild", "yarn"].map((word) => [word, INSTALLS])), ...Object.fromEntries(["it", "cit", "install-test", "install-ci-test"].map((word) => [word, [...INSTALLS, "test"]])) };
+/** Whether a name has the parts of a pattern in order. Without a regular expression, because the pattern comes with the repository, and one with many stars would take forever. */
+function isLike(name, pattern) {
+  const [first, ...rest] = pattern.split(/\*+/), last = rest.pop();
+  if (!name.startsWith(first) || name.length < first.length + last.length || !name.endsWith(last)) return false;
+  const end = name.length - last.length;
+  let from = first.length;
+  for (const part of rest) { const at = name.indexOf(part, from); if (at < 0 || at + part.length > end) return false; from = at + part.length; }
+  return true;
+}
+/** The scripts a word of a command stands for: its name, a short form of npm, or a pattern such as `test:*`. */
+function namedBy(word, scripts) {
+  const name = word.replace(/^(@|npm:)/, ""), all = Object.keys(scripts);
+  if (/[^*]/.test(name) && name.includes("*")) return all.filter((one) => isLike(one, name));
+  return [name, ...(Object.hasOwn(SHORT, name) ? SHORT[name] : [])].filter((one) => Object.hasOwn(scripts, one));
+}
 
 /** What a command does by the scripts of its folder: the ones it names in package.json or composer.json, what npm runs before and
     after them, and the ones those name. The person reads it before saying yes, and it counts for whether it is still the same. */
 function detailIn(path, command) {
   const files = ["package.json", "composer.json"].map((name) => scriptsOf(join(path, name))), found = new Map();
   const look = (text) => {
-    for (const word of text.split(/[\s;&|()'"`]+/)) for (const scripts of files) {
-      const name = word.replace(/^@/, "");
-      if (!Object.hasOwn(scripts, name)) continue;
+    for (const word of text.split(/[\s;&|()'"`]+/)) for (const scripts of files) for (const name of namedBy(word, scripts)) {
       for (const one of [`pre${name}`, name, `post${name}`]) if (Object.hasOwn(scripts, one) && !found.has(`${files.indexOf(scripts)} ${one}`)) { const does = shown(scripts[one]); found.set(`${files.indexOf(scripts)} ${one}`, [one, does]); look(does); }
     }
   };

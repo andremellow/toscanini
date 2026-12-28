@@ -761,6 +761,34 @@ test("the shared copy puts back what an earlier version leaves out, always from 
   assert.equal(there.store.flows().items.find(({ id }) => id === mine).steps[0].after, undefined);
 });
 
+test("what is taken away in the page stays away, although the page does not know the mark", async () => {
+  const hub = createHub(newDrive()), store = openStore(temporary("home")); closing.push(() => store.close());
+  const sync = store.sync({ connect: () => ({ account: "a", exchange: (since, changes) => hub.exchange("a", since, changes) }) });
+  const flow = store.flows().items[0], page = before0110(flow), withIt = structuredClone(page); withIt.steps[2].after = { check: "mine" };
+  const first = store.saveFlow(flow.id, page, flow.rev), second = store.saveFlow(flow.id, withIt, first.rev, true); await sync.now();
+  store.saveFlow(flow.id, page, second.rev, true); await sync.now(); await sync.now();
+  assert.equal(store.flows().items[0].steps.some((step) => step.after), false);
+  const now = store.flows().items[0], base = { ...now, steps: withIt.steps };
+  store.saveFlow(flow.id, base, now.rev, true);
+  const project = store.createProject({ name: "Shop", path: temporary("shop"), areas: [], types: null, flow: flow.id }); await sync.now();
+  const layout = { steps: page.steps.map((step) => ({ ...step, agents: step.agents.map(({ id }) => id) })), bench: [], seen: [] };
+  store.saveProject(project.id, { ...project, changes: { ...project.changes, layout } }, project.rev, true); await sync.now(); await sync.now();
+  assert.equal(store.projects().items[0].changes.layout.steps.some((step) => step.after), false);
+  // Undo of "Update this project" takes back a flow from before the mark.
+  const saved = store.projects().items[0];
+  store.saveProject(project.id, { ...saved, base: before0110(saved.base), changes: project.changes }, saved.rev, true); await sync.now(); await sync.now();
+  assert.equal(store.projects().items[0].base.steps.some((step) => step.after), false);
+});
+
+test("an earlier version that moves the steps of a project does not take away what comes after them", async () => {
+  const hub = createHub(newDrive()), steps = (more) => ["build", "qa"].map((id) => ({ id, name: id, kind: "custom", mode: "together", agents: [], ...(more && id === "build" ? { after: { tests: true } } : {}) }));
+  const value = { name: "Shop", areas: [], types: null, flow: "one", base: { schemaVersion: 1, name: "F", about: "", origin: "", icon: "path", color: "#000000", types: [], steps: steps(true), bench: [], around: true }, changes: { agents: {}, added: [] } };
+  const send = (seq, one) => hub.exchange("a", seq, [{ kind: "project", id: "shop", base: seq, body: JSON.stringify(one) }]);
+  const { done: [{ seq }] } = await send(0, value), old = before0110(value); old.changes.layout = { steps: steps().reverse(), bench: [] };
+  const back = JSON.parse((await send(seq, old)).things[0].body);
+  assert.deepEqual(back.changes.layout.steps.map(({ id, after }) => [id, after]), [["qa", undefined], ["build", { tests: true }]]);
+});
+
 test("a flow the person already has gets nothing before or after by itself, on a new computer or on the web", async () => {
   const hub = createHub(newDrive()), old = openStore(temporary("old"), before0110(JSON.parse(readFileSync(new URL("../studio/data/default-flow.json", import.meta.url), "utf8")))); closing.push(() => old.close());
   const connect = () => ({ account: "a", exchange: (since, changes) => hub.exchange("a", since, changes) }), sync = old.sync({ connect });

@@ -31,11 +31,14 @@ test("what is shown and allowed has the scripts a command names, and is about on
     process.env.TOSCANINI_HOME = join(dir, "one");
     here.put("a/package.json", pack({ lint: "npm run deep && x", deep: "real\u202ework", other: "no" })); here.put("b/package.json", pack({ lint: "npm run deep && x", deep: "real\u202ework" }));
     const of = (at) => asNow(here.root, [{ dir: at, command: "npm run lint" }]), [check] = of("a");
-    assert.equal(check.detail, "lint: npm run deep && x; deep: real?work");
+    assert.equal(check.detail, "lint: npm run deep && x; deep: real\\u{202e}work");
     allow(here.root, [check]);
     assert.deepEqual(notAllowed(here.root, of("a")), []);
     assert.equal(notAllowed(here.root, of("b")).length, 1, "another folder");
-    assert.equal(notAllowed(join(here.root, "b"), of("a").map((one) => ({ ...one, dir: "" }))).length, 1, "another project of the same repository");
+    const inside = (at) => asNow(join(here.root, at), [{ dir: "", command: "npm run lint" }]);
+    allow(join(here.root, "a"), inside("a"));
+    assert.deepEqual(notAllowed(join(here.root, "a"), inside("a")), []);
+    assert.equal(notAllowed(join(here.root, "b"), inside("b")).length, 1, "another project of the same repository");
     here.put("a/package.json", pack({ lint: "npm run deep && x", deep: "other work" }));
     assert.equal(notAllowed(here.root, of("a")).length, 1);
     here.put("a/package.json", pack({ lint: "npm run deep && x", deep: "real\u202ework" }));
@@ -43,6 +46,17 @@ test("what is shown and allowed has the scripts a command names, and is about on
     assert.equal(notAllowed(here.root, of("a")).length, 1, "another computer");
     assert.equal(here.git("status", "--porcelain").includes("checks.json"), false);
   } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
+});
+
+test("a script reached by a pattern, a short form or an installation is shown too", () => {
+  const here = started(), does = (command, scripts) => { here.put("package.json", pack(scripts)); return asNow(here.root, [{ dir: "", command }])[0].detail; };
+  assert.equal(does("npm t", { test: "run-s 'test:*'", "test:unit": "one", "test:a.b": "two", testing: "no" }), "test: run-s 'test:*'; test:unit: one; test:a.b: two");
+  assert.equal(does("npm ci && npm run x", { postinstall: "three", x: "concurrently npm:y-*", "y-1": "four" }), "postinstall: three; x: concurrently npm:y-*; y-1: four");
+  assert.equal(does("yarn && npm it", { postinstall: "three", test: "five" }), "postinstall: three; test: five");
+  assert.equal(does("run-s a*c*e *:x", { abcde: "1", ace: "2", aec: "3", ae: "4", "b:x": "5", "x": "no" }), "abcde: 1; ace: 2; b:x: 5");
+  assert.equal(does(`run ${"a*".repeat(40)}b`, { ["a".repeat(60)]: "no" }), undefined, "many stars end at once");
+  assert.notEqual(does("npm test", { test: "ok?evil" }), does("npm test", { test: "ok\nevil" }), "what cannot be seen is not taken for something else");
+  assert.equal(does("ls *", { test: "no" }), undefined);
 });
 
 test("a yes to a command is not taken for a session nobody heard, when the conversation is another one", () => {
@@ -89,6 +103,111 @@ test("a step sent back to be fixed starts, also with the same check before it", 
   assert.equal(here.now(), "review");
 });
 
+const DIRTY = "git diff --quiet HEAD -- app.js";
+test("a step the person or the check of another step sends back starts without its own check", () => {
+  const asks = small({ before: { check: DIRTY }, approval: true }), here = started(asks);
+  here.begin(); here.answers("yes", "--go-on");
+  here.put("app.js", "red\n"); here.work("dev"); here.answers("make it blue", "--again");
+  assert.equal(here.now(), "build");
+  here.work("dev"); here.answers("ok", "--go-on");
+  assert.equal(here.now(), "review");
+
+  const open = started(asks); open.begin();
+  open.hook("UserPromptSubmit", { prompt: "later" });
+  assert.match(open.no("task", "answer", "later", "--back", "build", "--session", "s1"), /--go-on or --without/, "the command was not allowed yet");
+
+  const two = small({ before: { tests: true } }); two.steps[1].before = { tests: true };
+  const other = started(two);
+  other.begin(); other.answers("yes", "--go-on");
+  other.put("app.js", "BAD\n"); other.work("dev");
+  assert.equal(other.task().question.step, "review");
+  other.answers("fix it", "--back", "build");
+  assert.equal(other.now(), "build");
+});
+
+test("trying again after a check before the step runs it again, and what was repaired no longer counts as an old failure", () => {
+  const here = started(small({ before: { tests: true }, after: { tests: true } }), { ...FILES, "app.js": "BAD\n" });
+  here.begin(); here.answers("yes", "--go-on");
+  here.answers("again", "--again");
+  assert.equal(here.task().question?.check, "start", "nothing was repaired");
+  here.ok("task", "files", "app.js", "--session", "s1");
+  here.put("app.js", "good\n"); here.answers("I repaired it", "--again");
+  assert.equal(here.now(), "build");
+  here.put("app.js", "BAD again\n");
+  assert.match(here.work("dev"), /toscanini-dev/);
+  assert.equal(here.now(), "build");
+});
+
+test("what is repaired before the first step ends is measured again, also when only the next steps check it", () => {
+  const flow = small({ before: { check: "test -f ready" }, after: { tests: true } }), here = started(flow, { ...FILES, "app.js": "BAD\n" });
+  here.begin(); here.answers("yes", "--go-on");
+  assert.equal(here.task().question.check, "start");
+  here.put("ready", ""); here.put("app.js", "good\n"); here.answers("now", "--again");
+  here.put("app.js", "BAD again\n"); here.work("dev");
+  assert.equal(here.now(), "build");
+});
+
+test("the check of an agent that comes in later runs before it starts, also after something changed", () => {
+  const files = { "api/composer.json": "{}", "api/a.php": "", "web/tsconfig.json": "{}", "web/a.tsx": "", "package.json": "{}" };
+  const flow = flowOf(step("build", [agent("back", { edits: true, when: { globs: ["api/**"] } }), agent("front", { edits: true, when: { globs: ["web/**"] }, before: { check: "test -f web-ready" } })]));
+  const here = started(flow, files);
+  here.begin(); here.ok("task", "files", "api/a.php", "--session", "s1");
+  here.put("api/a.php", "two\n");
+  assert.match(here.ok("task", "files", "web/a.tsx", "--session", "s1"), /web-ready/);
+  here.answers("yes", "--go-on");
+  assert.equal(here.task().question?.check, "start");
+});
+
+test("what the task broke does not become an old failure when an agent comes in later", () => {
+  const flow = flowOf(step("build", [agent("back", { edits: true, when: { globs: ["api/**"] } }), agent("front", { edits: true, when: { globs: ["web/**"] }, before: { check: "test -f web-ready" } })], { after: { check: "node suite.cjs" } }), step("review", [agent("rev")]));
+  const here = started(flow, { ...FILES, "api/composer.json": "{}", "api/a.php": "", "web/tsconfig.json": "{}", "web/a.tsx": "" });
+  here.begin(); here.ok("task", "files", "api/a.php", "--session", "s1"); here.answers("yes", "--go-on");
+  here.put("app.js", "BAD\n");
+  here.ok("task", "files", "web/a.tsx", "--session", "s1"); here.answers("yes", "--go-on");
+  here.put("web-ready", ""); here.answers("ready", "--again");
+  here.work("back", "front");
+  assert.equal(here.now(), "build");
+});
+
+test("tests that the task repaired and broke again send it back", () => {
+  const here = started(small(), { ...FILES, "app.js": "BAD\n" });
+  here.begin(); here.answers("yes", "--go-on");
+  here.put("app.js", "good\n"); here.work("dev");
+  assert.equal(here.now(), "review");
+  here.says("rev", "No.\nVERDICT: REJECT"); here.next();
+  here.put("app.js", "BAD again\n"); here.work("dev");
+  assert.equal(here.now(), "build");
+});
+
+test("a failure accepted before the step and solved in it is not told as accepted", () => {
+  const here = started(small({ before: { tests: true }, after: { tests: true } }), { ...FILES, "app.js": "BAD\n" });
+  here.begin(); here.answers("yes", "--go-on"); here.answers("that is the bug", "--go-on");
+  here.put("app.js", "good\n"); here.work("dev"); here.work("rev"); here.work("tester");
+  assert.equal(here.task().status, "finished");
+  assert.doesNotMatch(here.report(), /The person accepted/);
+});
+
+test("the last step does not check a folder the task took away", () => {
+  const here = started(small(), { "api/composer.json": "{}", "api/a.php": "", "web/tsconfig.json": "{}", "web/a.tsx": "", "web/package.json": pack({ test: "echo hi" }), "package.json": "{}" });
+  here.begin(); here.ok("task", "files", "web/a.tsx", "--session", "s1"); here.answers("yes", "--go-on");
+  here.put("web/a.tsx", "2\n"); here.work("dev"); here.work("rev");
+  rmSync(join(here.root, "web"), { recursive: true }); here.work("tester");
+  assert.equal(here.task().status, "finished");
+});
+
+test("a failure goes to the closest step where someone really edited", () => {
+  const flow = flowOf(step("build", [agent("dev", { edits: true })]), step("polish", [agent("painter", { edits: true, when: { globs: ["web/**"] } }), agent("rev")], { after: { tests: true } }));
+  const here = started(flow);
+  here.begin(); here.ok("task", "files", "app.js", "--session", "s1"); here.answers("yes", "--go-on");
+  here.put("app.js", "BAD\n"); here.work("dev"); here.work("rev");
+  assert.equal(here.now(), "build");
+
+  const [build, polish] = flow.steps, { after: _, ...quiet } = polish, later = started(flowOf(build, quiet, step("qa", [agent("tester")], { after: { tests: true } })));
+  later.begin(); later.ok("task", "files", "app.js", "--session", "s1"); later.answers("yes", "--go-on");
+  later.put("app.js", "BAD\n"); later.work("dev"); later.work("rev"); later.work("tester");
+  assert.equal(later.now(), "build", "not to the step where the one who edits stayed out");
+});
+
 test("a question before a step does not hide what changed in it", () => {
   const flow = small({}); flow.steps[1].before = { check: "node suite.cjs" };
   const here = started(flow);
@@ -132,6 +251,35 @@ test("what the person accepted stays accepted, until it passes", () => {
   assert.equal(here.now(), "review");
   here.work("rev"); here.put("notes.md", "seen\n"); here.work("tester");
   assert.equal(here.task().status, "finished");
+  assert.match(here.report(), /The person accepted that `npm test` fails/);
+
+  const again = started();
+  again.begin(); again.answers("yes", "--go-on");
+  for (let n = 1; n <= 3; n += 1) { again.put("app.js", `BAD ${n}\n`); again.work("dev"); }
+  again.answers("fine like this", "--go-on");
+  const no = () => { again.says("rev", "It is wrong.\nVERDICT: REJECT"); again.next(); };
+  no(); again.put("app.js", "good\n"); again.work("dev");
+  no(); again.put("app.js", "BAD after\n"); again.work("dev");
+  assert.equal(again.now(), "build", "it passed meanwhile, so the yes is over");
+});
+
+test("a run whose computer went away starts again once, and leaves nothing behind", async () => {
+  const here = started(small({ after: { check: "node -e \"require('fs').appendFileSync(process.env.RAN,process.pid+' ');setTimeout(()=>{},process.env.SHORT?1:60000)\"" } }));
+  here.begin(); here.hook("UserPromptSubmit", { prompt: "yes" });
+  const pids = () => read(here.top, "ran").trim().split(" ").filter(Boolean).map(Number), lives = (pid) => /^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+  const stop = (count) => {
+    if (pids().length !== count) return false;
+    const dir = join(here.root, ".toscanini/runtime/tasks", here.task().id);
+    process.kill(JSON.parse(read(dir, `checks-${count}.json`)).pid, "SIGKILL");
+    return true;
+  };
+  const going = here.beside(["task", "answer", "yes", "--go-on", "--session", "s1"], () => stop(1));
+  for (let n = 0; n < 700 && !stop(2); n += 1) await new Promise((done) => setTimeout(done, 50));
+  await going;
+  assert.equal(here.task().checks[0].stopped, true, "not a third time");
+  assert.equal(here.now(), "build", "how it ended before the task is not known, and that stops nothing");
+  assert.equal(pids().length, 2);
+  assert.deepEqual(pids().map(lives), [false, false], "no command is left");
 });
 
 test("what changed while a check ran, or while the person looked at the last step, is checked too", async () => {

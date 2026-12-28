@@ -128,7 +128,7 @@ export async function initCommand(args) {
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
     const saved = !pick ? project ?? adopt(store, root, config)
-      : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev)
+      : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev, true)
       : store.useProject({ path: root, flow: pick, areas: config.areas });
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();

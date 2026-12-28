@@ -27,7 +27,7 @@ export function adopt(store, root, config) {
   // The text already has all that people of the team brought, and they may not exist in this Studio.
   const alone = (agent) => ({ ...agent, member: "" });
   const id = equal?.id ?? store.createFlow({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(alone) })), bench: flow.bench.map(alone) }, project.id).id;
-  return store.saveProject(project.id, { ...project, flow: id, types }, project.rev);
+  return store.saveProject(project.id, { ...project, flow: id, types }, project.rev, true);
 }
 
 /** Runs work with Studio's data, and always closes it. */
