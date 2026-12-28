@@ -8,15 +8,15 @@
 //   .toscanini/runtime/checks.json                   what passed or failed with the same files, not to run it twice
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, git, inside, json, locked, mainCheckout, readJson, toscaniniHome, write } from "./common.mjs";
 import { folder } from "./join.mjs";
+import { testsFor } from "./learn.mjs";
 
 const RUNNER = fileURLToPath(new URL("check-runner.mjs", import.meta.url));
-const read = (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const scriptsOf = (path) => { const scripts = readJson(path)?.scripts; return scripts && typeof scripts === "object" ? scripts : {}; };
 const shown = (value) => [value].flat().map(String).join(" && ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`);
 /** What npm and Composer run by themselves when they install. */
@@ -55,47 +55,23 @@ const withDetail = (path, check) => { const detail = detailIn(path, check.comman
 /** The checks as the files are now. A script can change after its check was found. */
 export const asNow = (root, checks) => checks.map((check) => withDetail(check.dir ? inside(root, check.dir) : root, check));
 
-/** The commands that run the tests of a folder, as its own files say. */
-export function testsIn(path) {
-  const has = (name) => existsSync(join(path, name)), found = [], add = (command) => found.push(withDetail(path, { command }));
-  const names = (() => { try { return readdirSync(path); } catch { return []; } })();
-  const composer = scriptsOf(join(path, "composer.json")).test, node = scriptsOf(join(path, "package.json")).test;
-  if (composer) add("composer test");
-  else if (has("artisan")) add("php artisan test");
-  else if (has("phpunit.xml") || has("phpunit.xml.dist")) add("vendor/bin/phpunit");
-  if (typeof node === "string" && !/no test specified/.test(node)) add(has("pnpm-lock.yaml") ? "pnpm test" : has("yarn.lock") ? "yarn test" : has("bun.lock") || has("bun.lockb") ? "bun run test" : "npm test");
-  if (has("Cargo.toml")) add("cargo test");
-  if (has("go.mod")) add("go test ./...");
-  if (has("Package.swift")) add("swift test");
-  if (has("manage.py")) add("python3 manage.py test");
-  else if (has("pytest.ini") || /\bpytest\b/.test(read(join(path, "pyproject.toml")))) add("python3 -m pytest");
-  if (has("Gemfile")) { if (has("spec")) add("bundle exec rspec"); else if (has("bin/rails")) add("bin/rails test"); }
-  if (has("gradlew")) add("./gradlew test");
-  if (has("mvnw")) add("./mvnw test"); else if (has("pom.xml")) add("mvn test");
-  if (has("pubspec.yaml")) add("flutter test");
-  if (has("mix.exs")) add("mix test");
-  if (names.some((name) => /\.(slnx?|csproj)$/.test(name))) add("dotnet test");
-  return found;
-}
-
-/** The tests of a folder of the project, or of the closest one around it that has some. */
-function testsFor(root, dir) {
-  for (let at = folder(dir).slice(0, -1); ; at = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "") {
-    const found = testsIn(at ? inside(root, at) : root);
-    if (found.length) return found.map((test) => ({ ...test, dir: at }));
-    if (!at) return [];
-  }
-}
-
 /** Two places that ask for the same command in the same folder run it once. */
 export const sameCheck = ({ dir, command }) => `${dir} ${command}`;
-/** What to run for some places: `places` has, for each, what the flow says there and the folders it is about. */
-export function checksFor(root, places) {
+/** What to run for some places: `places` has, for each, what the flow says there and the folders or files it is about. `tests` is what the agent
+    said of each folder of the project. `none` says where nothing runs, and `unknown` in it has the paths nobody spoke of. */
+export function checksFor(root, places, tests) {
   const all = new Map(), none = [];
   for (const { around, from, dirs } of places) {
     const add = (check) => { if (!all.has(sameCheck(check))) all.set(sameCheck(check), { ...check, from }); };
-    if (around?.tests) for (const dir of dirs.tests) { const found = testsFor(root, dir); found.forEach(add); if (!found.length) none.push({ dir: folder(dir).slice(0, -1), from }); }
-    // A folder that is not there, because the task took it away, has nothing to check.
+    if (around?.tests) {
+      const found = testsFor(tests ?? [], dirs.tests);
+      for (const { dir, command } of found.tests) {
+        const at = folder(dir).slice(0, -1);
+        // A folder that is not there, because the task took it away, has nothing to check.
+        if (!command) none.push({ dir: at, from }); else if (!at || existsSync(inside(root, at))) add({ command, dir: at });
+      }
+      if (found.unknown.length) none.push({ dir: "", from, unknown: found.unknown });
+    }
     if (around?.check) for (const dir of dirs.check) { const at = folder(dir).slice(0, -1); if (!at || existsSync(inside(root, at))) add({ command: around.check, dir: at }); }
   }
   return { checks: asNow(root, [...all.values()]), none };

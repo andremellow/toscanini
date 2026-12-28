@@ -6,7 +6,8 @@ import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { apply, checkRuntime, compare, flowDigest, leftovers, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+import { learned, parseAnswers } from "./learn.mjs";
+import { apply, checkRuntime, compare, flowDigest, leftovers, plan, projectConfig, putFlow, readFlow, readLock } from "./project.mjs";
 import { technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
@@ -16,18 +17,18 @@ export const studioProject = (store, root) => store.projectAt(root) ?? store.pro
 export function studioConfig(store, project) {
   const found = store.projectFlow(project.id);
   const flow = found.flow ?? found;
-  return projectConfig({ flow, areas: found.areas ?? project.areas, types: found.types && found.flow ? found.types : project.types ?? null });
+  return projectConfig({ flow, areas: found.areas ?? project.areas, types: found.types && found.flow ? found.types : project.types ?? null, tests: project.tests });
 }
 
 /** Puts a project that came with its flow, from another computer, in this Studio. It follows an equal flow, or gets one of its own. */
 export function adopt(store, root, config) {
-  const { flow, areas, types } = projectConfig(config);
+  const { flow, areas, types, tests } = projectConfig(config);
   const equal = store.flows().items.find((item) => !item.project && flowDigest(projectConfig({ flow: item, areas, types })) === flowDigest({ flow, areas, types }));
   const project = store.useProject({ path: root, areas, flow: equal?.id });
   // The text already has all that people of the team brought, and they may not exist in this Studio.
   const alone = (agent) => ({ ...agent, member: "" });
   const id = equal?.id ?? store.createFlow({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(alone) })), bench: flow.bench.map(alone) }, project.id).id;
-  return store.saveProject(project.id, { ...project, flow: id, types }, project.rev, true);
+  return store.saveProject(project.id, { ...project, flow: id, types, ...(tests ? { tests } : {}) }, project.rev, true);
 }
 
 /** Runs work with Studio's data, and always closes it. */
@@ -53,6 +54,29 @@ const checkedLately = (root) => Date.now() - (readJson(lessonsFile(root))?.at ??
 export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
 
 const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
+
+/** Keeps what the coding agent said about the project, in Studio and in the repository. Gives what it knew and stays, in words. */
+export async function learn(root, texts) {
+  const answers = parseAnswers(root, texts);
+  let kept;
+  const put = (config) => { const { areas, tests, kept: said } = learned(config, answers); kept = said; return { ...config, areas, tests }; };
+  try {
+    await withStudio(async (store) => {
+      const project = studioProject(store, root), studio = project && studioConfig(store, project), state = compare(root, studio);
+      if (state === "both") throw Object.assign(new Error("The flow is different in Studio and in this repository, so nothing was kept. The person chooses one first: toscanini update --from studio, or toscanini update --from project"), { final: true });
+      if (!["same", "studio"].includes(state)) return bring(root, put(readFlow(root)), store, studio);
+      const { areas, tests } = put(project), saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), config = studioConfig(store, saved);
+      await bring(root, config, store, config);
+      await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
+    });
+  } catch (error) {
+    if (error.final) throw error;
+    // Codex keeps commands away from the home folder. The repository has it then, and Studio takes nothing from there by itself.
+    putFlow(root, put(readFlow(root)));
+    kept.push(`it is only in this repository, because Toscanini could not open Studio (${error.message})`);
+  }
+  return kept;
+}
 
 /** Before a task: take the flow from Studio if it changed there. A problem here never stops the work. */
 export async function freshen(root) {

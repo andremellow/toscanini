@@ -15,7 +15,8 @@ import { agentsIn } from "./join.mjs";
 import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink } from "../studio/runs.mjs";
-import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { question, testLines } from "./learn.mjs";
+import { adopt, bring, freshen, learn, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
 
@@ -108,7 +109,7 @@ export async function initCommand(args) {
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
+      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null, tests: project?.tests });
       return { project, flow, config };
     };
     const { project, flow, config } = look();
@@ -137,6 +138,8 @@ export async function initCommand(args) {
     const out = ignored(root, next.changes.map((change) => change.path));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
     console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);
+    // A person in a terminal has nothing to do: the first task asks their coding agent.
+    if (!config.tests) console.log(talk ? "\nYour coding agent will say how the tests of this project run, in the first task." : `\nFor the coding agent, now: Toscanini does not know yet how the tests of this project run.\n\n${question(config)}`);
   });
 }
 
@@ -171,9 +174,18 @@ export async function updateCommand(root, { dryRun, from, force }) {
   });
 }
 
+/** What the coding agent says about the project, or the question for it when there is no answer yet. */
+export async function learnCommand(root, texts, own = "toscanini learn") {
+  if (!texts.length) return console.log(question(readFlow(root), own));
+  const kept = await learn(root, texts), { tests } = readFlow(root);
+  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests)}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
+}
+
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow
 toscanini task next                             what to do now
 toscanini task files <path>...                  files the task expects to change
+toscanini task learn "<folder> | <technologies> | <test command>"...
+                                                how the tests of the project run
 toscanini task ask "<question>"                 ask the person something and wait
 toscanini task answer "<words>" --again | --back <step> | --go-on | --without
 toscanini task done <agent> approve|reject "<message>"
@@ -232,6 +244,7 @@ export async function taskCommand(args) {
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     return console.log(warning + note + await goOn(root, task));
   }
+  if (action === "learn") return learnCommand(root, rest, "toscanini task learn");
   if (action === "skip") {
     const own = strange(root, values.session);
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task skip "<their reason>" --session ${own}`);

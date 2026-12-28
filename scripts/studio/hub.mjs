@@ -17,7 +17,7 @@ const MOST_COMPUTERS = 20;
 const PASS = 65 * 60_000;
 /** A version that does not know what comes before and after a step saves without it. Here is the last one that had it, so here it goes back. */
 function keptWhole(kind, saved, body) {
-  if (!body || !saved?.includes('"around":true')) return body;
+  if (!body || !/"around":true|"tests":\[/.test(saved ?? "")) return body;
   try { const given = JSON.parse(body), kept = keepAround(kind, JSON.parse(saved), given); return kept === given ? body : JSON.stringify(kept); } catch { return body; }
 }
 const alive = (thing) => !!thing && thing.body !== null;

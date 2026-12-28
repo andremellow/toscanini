@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checksFor, testsIn } from "../scripts/flow/checks.mjs";
+import { checksFor } from "../scripts/flow/checks.mjs";
 import { cleanAround, cleanFlow, cleanProject, keepAround } from "../scripts/studio/flow.mjs";
 import { FILES, read, small, started } from "./checks-place.mjs";
 
@@ -113,10 +113,10 @@ test("a program that is not there and a folder with no tests block nothing, and 
   missing.begin(); missing.answers("yes", "--go-on");
   missing.put("app.js", "x\n"); missing.says("dev"); missing.next(); missing.says("rev"); missing.next(); missing.says("tester"); missing.next();
   assert.match(missing.report(), /could not run, because a program it needs was not found/);
-  const none = started(small(), { "app.js": "one\n" });
+  const none = started(small(), { "app.js": "one\n" }, ["/ | - | -"]);
   assert.match(none.begin(), /toscanini-dev/);
   none.put("app.js", "x\n"); none.says("dev"); none.next(); none.says("rev"); none.next(); none.says("tester"); none.next();
-  assert.match(none.report(), /no tests found, so nothing ran/);
+  assert.match(none.report(), /no tests in this project, as somebody said, so nothing ran/);
   const plain = started(small({}));
   plain.begin(); plain.put("app.js", "x\n"); plain.says("dev"); plain.next(); plain.says("rev"); plain.next(); plain.says("tester"); plain.next();
   assert.match(plain.report(), /This flow has no check before or after its steps/);
@@ -132,15 +132,17 @@ test("the instructions before and after are in the agent's file, the step's firs
   assert.match(read(here.root, ".toscanini/flow.md"), /After this step: every agent in it reads an instruction, and Toscanini runs the project's tests\./);
 });
 
-test("finds the tests of a folder, or of the closest one around it", () => {
-  const top = mkdtempSync(join(tmpdir(), "toscanini-tests-")), put = (path, text = "") => { mkdirSync(join(top, path, ".."), { recursive: true }); writeFileSync(join(top, path), text); };
-  put("package.json", '{ "scripts": { "test": "vitest run" } }'); put("pnpm-lock.yaml"); put("web/src/a.js");
-  put("api/artisan"); put("app/Package.swift"); put("new/package.json", '{ "scripts": { "test": "echo \\"Error: no test specified\\" && exit 1" } }');
-  assert.deepEqual(testsIn(top), [{ command: "pnpm test", detail: "vitest run" }]);
-  assert.deepEqual(testsIn(join(top, "new")), []);
-  const { checks, none } = checksFor(top, [{ around: { tests: true }, from: "Build", dirs: { tests: ["web/", "api/", "app/"], check: [""] } }, { around: { tests: true, check: "npm run lint" }, from: "Dev", dirs: { tests: ["api/"], check: ["gone/", "web/"] } }]);
-  assert.deepEqual(checks.map(({ dir, command }) => [dir, command]), [["", "pnpm test"], ["api", "php artisan test"], ["app", "swift test"], ["web", "npm run lint"]]);
-  assert.deepEqual(none, []);
+test("runs the tests of a folder as somebody said, or of the closest one around it, in any language", () => {
+  const top = mkdtempSync(join(tmpdir(), "toscanini-tests-")); for (const dir of ["web", "api"]) mkdirSync(join(top, dir));
+  const tests = [{ dir: "/", command: "zork check" }, { dir: "api/", command: "blub test | cat" }, { dir: "docs", command: "" }, { dir: "gone", command: "x" }];
+  const run = (paths, known = tests) => checksFor(top, [{ around: { tests: true }, from: "Build", dirs: { tests: paths, check: [""] } }], known);
+  const of = (...paths) => run(paths).checks.map(({ dir, command }) => [dir, command]);
+  assert.deepEqual(of("web/src/a.zk", "api/x"), [["", "zork check"], ["api", "blub test | cat"]]);
+  assert.deepEqual(of("api"), [["api", "blub test | cat"]]); assert.deepEqual(of("apis/a"), [["", "zork check"]]);
+  assert.deepEqual(of("gone/a"), []); assert.deepEqual(run(["docs/a.md"]).none, [{ dir: "docs", from: "Build" }]);
+  assert.deepEqual(of("."), [["", "zork check"], ["api", "blub test | cat"]], "the whole project");
+  assert.deepEqual(run(["web/a", "api/b"], tests.slice(1)).none, [{ dir: "", from: "Build", unknown: ["web/a"] }]);
+  assert.deepEqual(checksFor(top, [{ around: { tests: true, check: "lint" }, from: "Dev", dirs: { tests: ["api"], check: ["gone/", "web/"] } }], tests).checks.map(({ dir, command }) => [dir, command]), [["api", "blub test | cat"], ["web", "lint"]]);
   rmSync(top, { recursive: true });
 });
 

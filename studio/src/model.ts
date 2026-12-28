@@ -46,7 +46,8 @@ export type Area = { dir: string; technology: string };
 export type Layout = { steps: (Omit<Step, "agents"> & { agents: string[] })[]; bench: string[]; seen: string[] };
 export type Changes = { agents: Record<string, Partial<Agent>>; added: Agent[]; layout?: Layout };
 /** `types` lists the types of work the project uses, or null for all of them. */
-export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; types: string[] | null; flow: string; base: Flow; changes: Changes; around?: boolean };
+export type FolderTests = { dir: string; command: string };
+export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; /** How the tests of each folder run, as the coding agent said or the person wrote. An empty command says there are none. Nobody said it yet when this is not here. */ tests?: FolderTests[]; types: string[] | null; flow: string; base: Flow; changes: Changes; around?: boolean };
 
 export const TECHNOLOGIES: Record<string, string> = {
   laravel: "Laravel", php: "PHP", react: "React", nextjs: "Next.js", vue: "Vue", svelte: "Svelte", node: "Node", swift: "Swift", kotlin: "Kotlin",

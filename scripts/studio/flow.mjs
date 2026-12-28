@@ -68,11 +68,21 @@ export function cleanWhen(value) {
 //   text    an instruction, for who works there
 //   tests   Toscanini runs the project's own tests
 //   check   Toscanini runs this command
+export function cleanCommand(value) {
+  const command = optional(value, "command", LIMIT.command).trim();
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(command)) throw new Error("A command is one line, without hidden characters");
+  return command;
+}
+/** The command that runs the tests of each folder of a project, as somebody said. An empty one says that there are no tests. */
+export function cleanTests(value) {
+  const tests = list(value, "test commands", 200).map((test) => ({ dir: text(String(test?.dir ?? ""), "folder", 1000), command: cleanCommand(test.command) }));
+  if (tests.some(({ dir }) => dir.split(/[\\/]/).includes(".."))) throw new Error("A folder of the tests is outside the project");
+  return tests;
+}
 export function cleanAround(value) {
-  const around = {}, given = value ?? {}, words = optional(given.text, "instruction", LIMIT.instructions), check = optional(given.check, "command", LIMIT.command).trim();
+  const around = {}, given = value ?? {}, words = optional(given.text, "instruction", LIMIT.instructions), check = cleanCommand(given.check);
   if (words.trim()) around.text = words;
   if (given.tests === true) around.tests = true;
-  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(check)) throw new Error("A command is one line, without hidden characters");
   if (check) around.check = check;
   return around;
 }
@@ -194,7 +204,7 @@ export function cleanProject(value) {
   const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
   const cleaned = { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) };
   const own = [...Object.values(cleaned.agents), ...cleaned.added, ...(cleaned.layout?.steps ?? [])].some(hasSides);
-  return { name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
+  return { name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
 }
 
 /** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
@@ -204,6 +214,8 @@ export function keepAround(kind, mine, arrived) {
   const back = (list, from) => list.map((one) => { const old = from.find((other) => other.id === one.id); return old ? { ...one, ...bothSides(old) } : one; });
   const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
   if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
+  // Who knows about tests always sends them, also when none is left.
+  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests };
   // In another flow, a step or an agent with the same id is not the same one.
   if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.

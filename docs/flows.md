@@ -30,7 +30,7 @@ With the same copies, Toscanini sees when product code changed during a step whe
 A step and an agent can each have something before and something after. Click the name of a step in Studio, or open "Before & after" in an agent. On each side there can be:
 
 - an instruction, in Markdown. The agent reads it: the one of the step first, then its own. "Before" comes ahead of its instructions, and "after" is the last thing it reads before it says how it ended. An instruction is a request, and an agent can miss it.
-- the project's tests. Toscanini finds the command in the project's own files, such as `package.json`, `composer.json`, `Cargo.toml` or `Package.swift`, and runs it in the folders the task touches. A folder without tests uses those of the closest folder around it.
+- the project's tests. Your coding agent says the command of each folder, and Toscanini keeps it and runs it in the folders the task touches. A folder that nobody spoke of uses the closest one around it. "How the tests run", below, has the details.
 - a command of yours, in one line. The one of a step runs at the top of the project, and the one of an agent in the folders that are its own, when there is one agent for each folder.
 
 Toscanini runs the last two itself and reads how they ended, so no agent can say that tests pass when they do not. The flow that comes with Toscanini runs the project's tests after Build. A flow you already have does not change by itself: turn it on in its Build step.
@@ -39,7 +39,19 @@ Toscanini runs the last two itself and reads how they ended, so no agent can say
 - When a check after a step fails, the task goes back to that step if someone in it edited code, or else to the closest one before it where someone did, with what the check said. It then comes through every step after that one again. The third time in the same step it asks the person. It also asks when a command does not end in 30 minutes, or when nobody edited code. What the person accepts as it is stays accepted until it passes.
 - In the last step, what comes after the steps that edit code runs again if any file changed since, also while the person looked at it. With the same files, what passed does not run twice. Files that Git ignores do not count as a change.
 - All the checks that come after a step also run once before anyone changes the code, in the folders the task plans to touch. What already failed then does not stop the task, until it passes once: who reviews gets both results to compare, and the report says so. In a folder nobody planned that is not known, so a failure goes back, with a note that it may be older.
-- When a program is missing, or no tests are found, nothing stops and the report says that nothing ran.
+- When a program is missing, or nobody said how the tests run, nothing stops and the report says that nothing ran.
+
+### How the tests run
+
+Toscanini has no list of languages or of files to look for, so any project works the same way. It asks your coding agent, once:
+
+```text
+toscanini learn "/ | gleam | gleam test" "web | react, typescript | npm test" "docs | - | -"
+```
+
+Each text has the folder, its technologies, by any name, and the command of its tests, or `-` for what it does not have. `toscanini init` ends with the question, and in a project that never answered it comes in the next task. A task that touches a folder left out of the answer asks once more. The question never holds a task: without an answer it goes on, and the report says that nothing ran.
+
+At the end of each task the agent gets the list again, to correct it when the task changed how the tests run. To do it at any time, ask your agent to run `toscanini learn`, which without a text shows the question. The answer is in `.toscanini/flow.json`, for everybody in the repository, and in Studio, in the settings of the project, where you can change it. What you corrected there stays: an agent can add folders and technologies and change a command, but it cannot change the technology of a folder that has one, nor take a command away.
 
 A command can come with a repository, or with a flow from someone else. So Toscanini asks the person before it runs one for the first time on a computer, and again when the command, its folder or a script it names in the `package.json` or `composer.json` of that folder changes, with the scripts those name. A name with a pattern, such as `test:*`, and short forms, such as `npm t` and `npm ci`, count too. What another tool finds by itself does not. The yes is recorded with `toscanini task answer "<their words>" --go-on` and kept in `~/.toscanini/checks.json`, never in the project. With `--without` the task goes on, the command does not run, and the report says so. A yes covers the command and those scripts, not what the other files of the project do when it runs, so give it only in a project you trust. Without the hooks, for example in Codex before the person trusts them, Toscanini does not hear the person, and it records the yes that the main agent brings.
 

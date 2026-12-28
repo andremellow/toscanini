@@ -231,7 +231,7 @@ test("what failed before the task stops nothing in the later steps either", () =
 test("runs in the folders of the task, asks for them first, and measures one that is planned later", () => {
   const web = (file) => pack({ test: `node -e "process.exit(require('fs').readFileSync('${file}','utf8').includes('BAD')?1:0)"` });
   const files = { "api/package.json": web("app.js"), "api/app.js": "one\n", "web/package.json": web("app.js"), "web/app.js": "BAD old\n", "web/tsconfig.json": "{}", "api/composer.json": "{}" };
-  const here = started(small(), files);
+  const here = started(small(), files, ["api | - | npm test", "web | - | npm test"]);
   assert.match(here.begin(), /name the files/i);
   const first = here.ok("task", "files", "api/app.js", "--session", "s1");
   assert.match(first, /npm test/); assert.doesNotMatch(first, /`web\/`/);
