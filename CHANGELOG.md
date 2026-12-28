@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
+- What one step found stays in the brief until that step passes, also when another step rejects after it.
+- In a "Pick one" Build with an agent for each folder, each developer reads which findings are first for the others, and still fixes whatever they say about its own folders. A finding from an agent that checks none of their folders goes to all.
+
 ## 0.10.8
 
 - Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.

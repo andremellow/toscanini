@@ -25,14 +25,14 @@ export function joining(step, given) {
   return step.agents.filter((agent) => picked.includes(agent));
 }
 
-/** Which folders are for each agent, when a "pick one" step picks more than one. */
+/** Which folders are for each agent that a "pick one" step picks. */
 export function shares(step, task) {
   const own = {};
   for (const part of parts(step, task)) {
     const agent = part.dir !== undefined && best(step, part);
     if (agent) (own[agent.id] ??= []).push(part.dir || "/");
   }
-  return Object.keys(own).length > 1 ? own : null;
+  return own;
 }
 
 export function whyOut(flow, step, agent, given) {
