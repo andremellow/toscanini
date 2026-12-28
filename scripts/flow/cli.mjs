@@ -177,10 +177,18 @@ toscanini task skip "<reason>"                  work without the flow, when the 
 
 Add --session <id> when your coding agent shows one. Never invent one: without it, Toscanini uses the one of the conversation.`;
 
+/** The ids this conversation can have, where the coding agent gives one. */
+const ownIds = () => [process.env.CLAUDE_CODE_SESSION_ID, process.env.CODEX_THREAD_ID].filter(Boolean);
 /** A session that is not this conversation, and that the hooks do not know. Where the conversation has no known id, as in a script, nobody can tell. */
 function strange(root, given) {
-  const own = [process.env.CLAUDE_CODE_SESSION_ID, process.env.CODEX_THREAD_ID].filter(Boolean);
+  const own = ownIds();
   return given && own.length && !own.includes(given) && !tasks.readSession(root, given).seen ? own[0] : null;
+}
+
+/** Claude Code loads the agents of a project when a conversation starts or is resumed. This one may be older than the flow. */
+function unstarted(root, session) {
+  const known = tasks.readSession(root, session);
+  return Boolean(session) && !process.env.CODEX_THREAD_ID && session === process.env.CLAUDE_CODE_SESSION_ID && (!known.seen || Boolean(known.unstarted));
 }
 
 export async function taskCommand(args) {
@@ -192,12 +200,19 @@ export async function taskCommand(args) {
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
-    const note = await freshen(root), own = strange(root, values.session);
+    const note = await freshen(root), own = strange(root, values.session), early = unstarted(root, session);
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
-    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n` : "";
+    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
+      : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     return console.log(warning + note + tasks.inTurn(root, () => tasks.say(root, task)));
   }
-  if (action === "skip") { tasks.inTurn(root, () => tasks.skip(root, session, rest.join(" "))); return console.log("This conversation now works without the flow, until a new task starts."); }
+  if (action === "skip") {
+    const own = strange(root, values.session);
+    if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task skip "<their reason>" --session ${own}`);
+    tasks.inTurn(root, () => tasks.skip(root, session, rest.join(" ")));
+    const who = ownIds().length && !ownIds().includes(session) ? `Session ${session}, not this conversation,` : "This conversation";
+    return console.log(`${who} now works without the flow, until a new task starts in it or it takes one with 'toscanini task take <id>'.`);
+  }
   if (action === "take") {
     const own = strange(root, values.session);
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task take ${rest[0] ?? "<id>"} --session ${own}`);
@@ -209,7 +224,8 @@ export async function taskCommand(args) {
   }
   console.log(tasks.inTurn(root, () => {
     const open = tasks.openTasks(root);
-    const task = (session && tasks.sessionTask(root, session)) || (open.length === 1 && (!session || !open[0].session) ? open[0] : null);
+    const task = (session && tasks.sessionTask(root, session)) || (open.length === 1 && !session ? open[0] : null);
+    if (!task && session && tasks.readSession(root, session).skip) throw new Error(`There is no open task in session ${session}. The person asked to work without the flow, so go on without it. ${tasks.openElsewhere(root, session)}Only if the person asks for the flow again: toscanini task start "<title>" --type <type>`);
     if (!task) throw new Error(open.length > 1 && !session ? "More than one task is open here. Say which with --session" : `There is no open task${session ? ` in session ${session}` : ""}. ${session ? tasks.openElsewhere(root, session) : ""}Start one: toscanini task start "<title>" --type <type>`);
     // This one was over before the command, so the work of the conversation may be in another.
     const over = ["finished", "cancelled"].includes(task.status), elsewhere = over && session ? tasks.openElsewhere(root, session) : "", more = elsewhere && `\n\n${elsewhere.trim()}`;
