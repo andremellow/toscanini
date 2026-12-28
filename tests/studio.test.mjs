@@ -42,7 +42,9 @@ test("a flow is saved with its agents, and an old version cannot overwrite a new
   flow.steps[0].agents[0].instructions = "Só pergunte uma vez.";
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).body.rev, 2);
   assert.equal((await call("GET", "/api/state")).body.flows[0].steps[0].agents[0].instructions, "Só pergunte uma vez.");
-  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 409);
+  // The answer of a save may be lost. Sending the same again is fine, and something else on an old version is not.
+  assert.deepEqual([await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })].map(({ status, body }) => [status, body.rev]), [[200, 2]]);
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow: { ...flow, name: "Old window" } })).status, 409);
   const [gone] = flow.steps.shift().agents;
   await call("PUT", `/api/flows/${flow.id}`, { rev: 2, flow });
   const records = openRecords(join(home, "toscanini.db"));

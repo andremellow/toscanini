@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MAX = 1024 * 1024;
+const ALL = 4 * MAX; // everything one link may bring
 
 export function frontMatter(markdown) {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -66,7 +67,7 @@ async function textOf(response, most) {
   }
   return Buffer.concat(chunks).toString("utf8");
 }
-async function get(url, fetcher, most = 20 * MAX) {
+async function get(url, fetcher, most = 8 * MAX) {
   let response;
   try {
     response = await fetcher(url, { headers: { "User-Agent": "toscanini-studio", Accept: "application/vnd.github+json, text/plain" }, signal: AbortSignal.timeout(15_000) });
@@ -76,6 +77,18 @@ async function get(url, fetcher, most = 20 * MAX) {
   if (!response.ok) throw new Error(`GitHub answered with an error (${response.status})`);
   return textOf(response, most);
 }
+/** A few at a time, so a big repository does not come into memory all at once. */
+async function each(items, work, together = 6) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(together, items.length) }, async () => { while (next < items.length) { const at = next++; results[at] = await work(items[at]); } }));
+  return results;
+}
+/** Files of one link, which together have a limit. */
+const files = (fetcher) => {
+  let size = 0;
+  return async (...where) => { const text = await raw(...where, fetcher); if ((size += text.length) > ALL) throw new Error("This is too large to open here"); return text; };
+};
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
 const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher, MAX);
 
@@ -88,14 +101,15 @@ async function tree(link, fetcher) {
 }
 
 export async function skillsOnGitHub(link, fetcher = fetch) {
-  const { repo, sha, files } = await tree(link, fetcher);
-  const found = files.filter((path) => /(^|\/)SKILL\.md$/.test(path)).slice(0, 60);
+  const { repo, sha, files: names } = await tree(link, fetcher);
+  const found = names.filter((path) => /(^|\/)SKILL\.md$/.test(path)).slice(0, 60);
   if (!found.length) throw new Error("No skill in there. A skill is a folder with a SKILL.md file.");
-  return Promise.all(found.map(async (file) => {
+  const open = files(fetcher);
+  return each(found, async (file) => {
     const path = file.replace(/\/?SKILL\.md$/, "");
-    const { name, description } = frontMatter(await raw(repo, sha, file, fetcher));
+    const { name, description } = frontMatter(await open(repo, sha, file));
     return { id: `github:${repo}/${path}@${sha.slice(0, 12)}`, title: titled(name || path.split("/").at(-1) || repo.split("/")[1]), about: description, source: "github", repo, path, sha };
-  }));
+  });
 }
 
 export async function skillText(skill, local, fetcher = fetch) {
@@ -109,18 +123,20 @@ export async function skillText(skill, local, fetcher = fetch) {
 }
 
 export async function flowOnGitHub(link, fetcher = fetch) {
-  const { repo, path, sha, files } = await tree(link, fetcher);
+  const { repo, path, sha, files: names } = await tree(link, fetcher), open = files(fetcher);
   const at = (name) => (path ? `${path}/${name}` : name);
-  if (!files.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
-  const flow = JSON.parse(await raw(repo, sha, at("flow.json"), fetcher));
+  if (!names.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
+  const flow = JSON.parse(await open(repo, sha, at("flow.json")));
   if ([...(flow.steps ?? []).flatMap((step) => step.agents ?? []), ...(flow.bench ?? [])].length > 200) throw new Error("This flow has too many agents");
   const fill = async (agent) => {
     const file = at(`agents/${agent.id}.md`);
-    return { ...agent, instructions: files.includes(file) ? (await raw(repo, sha, file, fetcher)).trim() : agent.instructions ?? "" };
+    return { ...agent, instructions: names.includes(file) ? (await open(repo, sha, file)).trim() : agent.instructions ?? "" };
   };
-  const steps = await Promise.all((flow.steps ?? []).map(async (step) => ({ ...step, agents: await Promise.all((step.agents ?? []).map(fill)) })));
+  const agents = new Map(), bench = flow.bench ?? [], groups = [...(flow.steps ?? []).map((step) => step.agents ?? []), bench];
+  await each(groups.flat(), async (agent) => { agents.set(agent, await fill(agent)); });
+  const full = (group) => (group ?? []).map((agent) => agents.get(agent));
   return {
-    flow: { ...flow, steps, bench: await Promise.all((flow.bench ?? []).map(fill)), origin: `github.com/${repo}${path ? `/${path}` : ""}@${sha.slice(0, 12)}` },
-    scripts: files.filter((file) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|php|pl|ps1|bat|cmd|exe)$/i.test(file)),
+    flow: { ...flow, steps: (flow.steps ?? []).map((step) => ({ ...step, agents: full(step.agents) })), bench: full(bench), origin: `github.com/${repo}${path ? `/${path}` : ""}@${sha.slice(0, 12)}` },
+    scripts: names.filter((file) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|php|pl|ps1|bat|cmd|exe)$/i.test(file)),
   };
 }

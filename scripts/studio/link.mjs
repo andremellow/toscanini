@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fingerprint, wordsOf } from "./computers.mjs";
 
 const homeOf = (home) => resolve(home || process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"));
@@ -25,7 +26,11 @@ export function readLink(home) { try { const link = JSON.parse(readFileSync(file
 /** For sync.mjs. Read every time, so signing in or out counts while Studio is open. */
 export const connectWith = (home, options) => () => {
   const link = readLink(home);
-  return link && { account: `${link.url} ${link.account}`, email: link.email, address: link.url, pass: async () => (await ask(link, "GET", "/api/listen", undefined, options)).pass, exchange: (since, changes) => ask(link, "POST", "/api/sync", { since, changes }, options) };
+  return link && { account: `${link.url} ${link.account}`, email: link.email, address: link.url, pass: async () => (await ask(link, "GET", "/api/listen", undefined, options)).pass, async exchange(since, changes) {
+    const answer = await ask(link, "POST", "/api/sync", { since, changes }, options);
+    if (answer.account !== undefined && answer.account !== link.account) throw new Error("the server answered for another account. Run toscanini logout and toscanini login");
+    return answer;
+  } };
 };
 
 export async function login(home, { url = usual(), show = () => {}, wait = 2000, tries = 300, ...options } = {}) {
@@ -36,7 +41,7 @@ export async function login(home, { url = usual(), show = () => {}, wait = 2000,
   for (let turn = 0; turn < tries; turn += 1) {
     await new Promise((done) => setTimeout(done, wait));
     let person;
-    try { person = await ask(link, "GET", "/auth/computer", undefined, options); } catch (error) { if (error.status === 401 || !error.status || error.status >= 500) continue; throw error; }
+    try { person = await ask(link, "GET", "/auth/computer", undefined, options); } catch (error) { if ([401, 429].includes(error.status) || !error.status || error.status >= 500) continue; throw error; }
     mkdirSync(homeOf(home), { recursive: true });
     writeFileSync(fileIn(home), `${JSON.stringify({ ...link, ...person }, null, 2)}\n`, { mode: 0o600 });
     return person;
@@ -57,12 +62,30 @@ function openBrowser(url) {
   child.on("error", () => {});
   child.unref();
 }
+/** Asks in the terminal. Without one, the answer is no. */
+async function agreed(question) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const talk = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^y(es)?$/i.test((await talk.question(`${question} [y/N] `)).trim()); } finally { talk.close(); }
+}
+/** The first time both sides come together. What was with another account only goes when the person says so. */
+export async function bringTogether(store, home, email, { ask: question = agreed, ...options } = {}) {
+  const sync = store.sync({ connect: connectWith(home, options) });
+  if (sync.other()) {
+    if (!await question(`This Studio was synced with another account before. Put all its flows, team, lessons and projects in ${email} too?`)) { await logout(home, options); return false; }
+    sync.accept();
+  }
+  await sync.now();
+  return sync.status();
+}
 export async function loginCommand(withStudio) {
   const known = readLink();
   if (known) { console.log(`This computer is already connected as ${known.email}. To use another account, run toscanini logout first.`); return; }
   const { email } = await login(undefined, { show: (url, words) => { console.log(`Open this page, here or on your phone, and say yes if it shows ${words}:\n\n  ${url}\n`); openBrowser(url); } });
   console.log(`Connected as ${email}. Bringing both sides together…`);
-  await withStudio((store) => store.sync({ connect: connectWith() }).now());
+  const result = await withStudio((store) => bringTogether(store, undefined, email));
+  if (!result) { console.log("Nothing was sent, and this computer is not connected. To keep them apart, use another folder: TOSCANINI_HOME=~/.toscanini-other toscanini login"); return; }
+  if (result.problem) console.log(`Note: ${result.problem}.`);
   console.log("Done. Your flows, team, lessons and projects are now the same here and on the web, while Studio is open.");
 }
 export async function logoutCommand() {

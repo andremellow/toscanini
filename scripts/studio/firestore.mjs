@@ -62,5 +62,10 @@ export function firestoreDrive({ project, email, key, apiKey = "", emulator = ""
       const rows = await ask(`/${parent}:runQuery`, { structuredQuery: { from: [{ collectionId }], where: { fieldFilter: { field: { fieldPath: "seq" }, op: "GREATER_THAN", value: { integerValue: String(since) } } }, orderBy: [{ field: { fieldPath: "seq" } }] } });
       return rows.flatMap((row) => (row.document ? [decode(row.document)] : []));
     },
+    /** The documents of a folder at the top where a text is this one, each with its `id`. */
+    async where(folder, field, value) {
+      const rows = await ask(":runQuery", { structuredQuery: { from: [{ collectionId: folder }], where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } } } });
+      return rows.flatMap((row) => (row.document ? [{ ...decode(row.document), id: row.document.name.split("/").at(-1) }] : []));
+    },
   };
 }

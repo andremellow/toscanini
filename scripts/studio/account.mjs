@@ -3,20 +3,12 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createComputers } from "./computers.mjs";
+import { createLimit, createTurns } from "./limits.mjs";
 
 const WORKOS = "https://api.workos.com/user_management";
-const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60;
-/** So many per minute for each name, saved up to one minute. A heavier request counts as more. */
-export function createLimit(perMinute) {
-  const left = new Map();
-  return (name, cost = 1) => {
-    const time = Date.now(), before = left.get(name) ?? { amount: perMinute, time };
-    const amount = Math.min(perMinute, before.amount + ((time - before.time) / 60_000) * perMinute);
-    if (left.size > 10_000) for (const [other, { time: then }] of left) if (time - then > 60_000) left.delete(other);
-    left.set(name, { amount: amount < cost ? amount : amount - cost, time });
-    return amount >= cost;
-  };
-}
+const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60, HOUR = 60 * 60_000;
+/** Where a request comes from. Laravel Cloud is behind Cloudflare, which writes the first one itself and takes out what a visitor made up. */
+const addressOf = (request) => String(request.headers["cf-connecting-ip"] ?? request.headers["x-forwarded-for"]?.split(",").at(-1) ?? request.socket?.remoteAddress ?? "").trim().slice(0, 64);
 const now = () => Math.floor(Date.now() / 1000);
 
 const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
@@ -30,7 +22,16 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
   if ((secret ?? "").length < 32) throw new Error("The secret needs at least 32 characters");
   if (!secure && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) throw new Error("Studio on the web needs an https address");
   const mayEnter = (email) => !allowed.size || allowed.has(email), within = createLimit(perMinute);
-  const computers = createComputers({ hub, origin, mayEnter, within, strangers: createLimit(120), page });
+  // Each address has its own share, so a stranger who keeps trying does not keep others out.
+  const tries = createLimit(120), signIns = createLimit(30), looks = createLimit(12, HOUR);
+  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)), turn: createTurns(2, 12), page });
+  // Which sign-ins and visits ended. A sign-in counts once. A visit that ended is also kept in the shared copy, for the next server.
+  const used = new Map(), visits = new Map();
+  const remember = (map, name, value, until) => { if (map.size > 20_000) for (const [other, item] of map) if (item.until < now()) map.delete(other); map.set(name, { value, until }); };
+  async function ended({ visit, until }) {
+    if (!visits.has(visit)) remember(visits, visit, await hub.visitEnded(visit), until);
+    return visits.get(visit).value;
+  }
 
   const sign = (use, text) => createHmac("sha256", secret).update(`${use}:${text}`).digest("base64url");
   // `__Host-` makes the browser refuse the cookie from any other address or without https.
@@ -64,7 +65,8 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
 
   async function arrive(request, query) {
     const started = open(request, "sign_in"), code = query.get("code");
-    if (!started || !code || query.get("state") !== started.state) return failed();
+    if (!started || !code || query.get("state") !== started.state || used.has(started.state)) return failed();
+    remember(used, started.state, true, started.until);
     let answer;
     try {
       const response = await fetcher(`${WORKOS}/authenticate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: clientId, grant_type: "authorization_code", code, code_verifier: verifierOf(started.state) }), signal: AbortSignal.timeout(15_000) });
@@ -79,7 +81,7 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
       return { ...show(403, "This account cannot open Studio", verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
     }
     if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
-    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session }, SESSION)]);
+    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session, visit: randomBytes(18).toString("base64url") }, SESSION)]);
   }
 
   return async function account(request) {
@@ -88,14 +90,19 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     if ((request.headers.host ?? "").toLowerCase() !== host) return refuse(403, "Open Studio at its own address");
     if (request.headers.origin && request.headers.origin !== origin) return refuse(403, "Requests from other sites are refused");
     if (reading && pathname === "/auth/login") return signIn();
-    if (reading && pathname === "/auth/callback") return arrive(request, searchParams);
+    if (reading && pathname === "/auth/callback") return signIns(addressOf(request)) ? arrive(request, searchParams) : show(429, "Too many tries", "Wait a minute and try again.", "/auth/login", "Try again");
     if (request.headers.authorization) return computers.ask(request, pathname);
-    const person = open(request, "session"), welcome = person && mayEnter(person.email);
-    if (reading && pathname === "/auth/logout") return go(leaving(person?.session), [cookie("session", "", 0)]);
-    // Asking GitHub is what costs the most here.
-    if (welcome && !within(person.account, /^\/api\/(github\/|skill-text)/.test(pathname) ? 15 : 1)) return refuse(429, "Too many requests. Wait a minute and try again.");
     // The list counts on every request, so an old visit does not outlive it.
+    const person = open(request, "session"), welcome = person?.visit && mayEnter(person.email) && !(await ended(person));
+    if (reading && pathname === "/auth/logout") {
+      if (welcome) { remember(visits, person.visit, true, person.until); await hub.endVisit(person.visit, person.until); }
+      return go(leaving(person?.session), [cookie("session", "", 0)]);
+    }
+    if (welcome && !within(person.account, pathname === "/api/skill-text" ? 5 : 1)) return refuse(429, "Too many requests. Wait a minute and try again.");
+    // GitHub gives this server so many answers an hour, for everyone together.
+    if (welcome && pathname.startsWith("/api/github/") && !looks(person.account)) return refuse(429, "You opened many links to GitHub. Wait a few minutes and try again.");
     if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
+    if (pathname === "/auth/computers" && (reading || welcome)) return welcome ? computers.mine(request, person) : signIn("/auth/computers");
     if (welcome) return { person };
     return reading && !/^\/(api|assets)\//.test(pathname) ? go("/auth/login") : refuse(401, "Your visit has ended. Reload the page to sign in again.");
   };

@@ -6,18 +6,20 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 
 ## The same on a computer
 
-`toscanini login` opens a page on the web. Compare the code, say yes, and that computer is connected. Everything already in its Studio goes up, and from then on both sides are the same:
+`toscanini login` opens a page on the web. Compare the code, say yes, and that computer is connected. The link works once, for one account. `/auth/computers` shows the connected computers and disconnects them. Everything already in its Studio goes up, and from then on both sides are the same:
 
 - A change on the web reaches the computer at once while Studio is open there, and at the start of the next task when it is not. Nobody keeps asking: Firestore tells the open page that there is news, and only then it is fetched, once.
 - A change on the computer goes up when it is saved. Without internet everything keeps working, and goes up later.
-- When the same thing was changed in both places, both stay: the one from here becomes a copy with its own name. For a project, the shared one counts and the other stays in the database. An edit wins over a deletion.
-- The folder of a project, its code and what its tasks did never leave the computer.
+- When the same thing was changed in both places, both stay: the one from here becomes a copy with its own name. For a project, the shared one is in use and Studio asks which one stays. On the web, the page asks before it saves. An edit wins over a deletion, and what it needs comes back with it.
+- Where a project is on the computer, its code and what its tasks did never leave it. The names of the folders inside a project that have a technology, like `api`, do.
+- What was synced with one account goes to another one only after a yes in the terminal.
+- On a second computer, `toscanini init` in a terminal asks if the folder is one of the projects that came from the first.
 
 `toscanini logout` disconnects the computer and leaves everything there.
 
 ## Accounts
 
-Each person only sees and changes what is theirs. An account holds up to 5,000 things and 20 MB, and answers up to 300 requests a minute. Without a paid Firebase plan everyone shares its free daily amount, and when it ends nobody can save on the web until the next day. Computers go on working.
+Each person only sees and changes what is theirs. Signing out ends the visit everywhere, also for a copied cookie. An account holds up to 2,000 things and 10 MB, one thing up to 900 KB, and up to 20 computers. What does not fit is refused by name and does not hold the rest. An account may do 300 requests a minute, eight at the same time, and 15,000 reads and 5,000 writes of documents a day. Without a paid Firebase plan everyone shares its free daily amount, and when it ends nobody can save on the web until the next day. Computers go on working.
 
 ## The server
 
@@ -43,4 +45,4 @@ On Laravel Cloud, the build command is `npm ci --audit false`, the start command
 ## Firebase
 
 1. In Authentication, press Get started. No sign-in method has to be turned on: people sign in with WorkOS, and the server gives the page a short pass for Firebase.
-2. In Firestore, paste `firestore.rules` in Rules and publish. A page can only follow one number, the one that grows with each change in its own account. Everything else goes through the server.
+2. In Firestore, paste `firestore.rules` in Rules and publish. A page can only follow one small document of its own account: a number that grows with each change, and how much the account holds. Everything else goes through the server.

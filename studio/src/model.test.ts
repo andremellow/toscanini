@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
-import { addType, agentsOf, applyChanges, asMember, clashes, countChanges, diff, findAgent, follow, intoNewStep, isBehind, joining, joinSteps, matches, newAgent, moveStep, news, NO_CHANGES, notes, nudge, patchAgent, patchStep, place, reason, rejectProblem, removeAgent, removeStep, removeType, repeated, renameType, setWhen, skillsFor, stepsBefore, switchType, typesOf, usualReject, worksIn, type Flow, type Member, type Project } from "./model";
+import { createTouched, merge, addType, agentsOf, applyChanges, asMember, clashes, countChanges, diff, findAgent, follow, intoNewStep, isBehind, joining, joinSteps, matches, newAgent, moveStep, news, NO_CHANGES, notes, nudge, patchAgent, patchStep, place, reason, rejectProblem, removeAgent, removeStep, removeType, repeated, renameType, setWhen, skillsFor, stepsBefore, switchType, typesOf, usualReject, worksIn, type Flow, type Member, type Project } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -206,5 +206,17 @@ describe("the team", () => {
     expect([kept.name, kept.member, kept.instructions]).toEqual(["Local", "", "Mine"]);
     const untouched = follow(project(flow, flow), joined);
     expect(findAgent(applyChanges(untouched.base, untouched.changes), "developer")!.member).toBe("ana");
+  });
+});
+
+describe("what arrives while the person works", () => {
+  const item = (id: string, name: string) => ({ id, name });
+  it("never takes back what was edited, made or deleted since it was asked", () => {
+    const touched = createTouched();
+    touched.touch("old");
+    const start = touched.now();
+    for (const id of ["edited", "made", "deleted"]) touched.touch(id);
+    const next = merge([item("edited", "before"), item("deleted", "still there"), item("old", "from elsewhere"), item("new", "new")], [item("edited", "typed now"), item("old", "mine"), item("made", "made now"), item("gone", "deleted elsewhere")], (id) => touched.since(id, start));
+    expect(next).toEqual([item("edited", "typed now"), item("old", "from elsewhere"), item("new", "new"), item("made", "made now")]);
   });
 });

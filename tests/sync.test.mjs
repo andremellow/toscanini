@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createStudio } from "../scripts/studio.mjs";
 import { firestoreDrive, readCredentials } from "../scripts/studio/firestore.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { login, logout, readLink } from "../scripts/studio/link.mjs";
+import { bringTogether, connectWith, login, logout, readLink } from "../scripts/studio/link.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
@@ -173,7 +173,7 @@ test("a computer is connected by the person, on the web, and both Studios show t
   const now = await state(here);
   assert.deepEqual([now.flows[0].name, now.sync.on, now.sync.email, now.sync.problem], ["Changed on the web", true, "me@example.com", ""]);
   await call(here, "POST", "/api/members", { body: { member: { name: "Bia" } } });
-  await new Promise((done) => setTimeout(done, 300));
+  await news();
   assert.deepEqual((await state(url, cookie)).members.map(({ name }) => name), ["Bia"]);
 
   const secret = `Bearer ${readLink(home).secret}`;
@@ -183,6 +183,147 @@ test("a computer is connected by the person, on the web, and both Studios show t
   assert.equal(await logout(home), true);
   assert.equal((await call(url, "GET", "/auth/computer", { authorization: secret })).status, 401);
   assert.equal((await state(here)).sync.on, false);
+});
+
+test("a deletion gives way to an edit elsewhere, with all that the edit needs", async () => {
+  const place = account(), mac = place(), web = place({ passing: true }), folder = temporary("project");
+  const ana = mac.store.createMember({ name: "Ana", instructions: "Small steps" }), bia = mac.store.createMember({ name: "Bia" });
+  const lesson = mac.store.addLesson({ member: ana.id, text: "First" }), project = mac.store.useProject({ path: folder });
+  const flow = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Used" });
+  await mac.sync.now(); await web.sync.now();
+  // Each side deletes something the other one is changing or starts to use.
+  mac.store.removeMember(ana.id); web.store.saveLesson(lesson.id, { text: "Second", project: "" }, web.store.lessons()[0].rev);
+  web.store.removeProject(project.id); const mine = mac.store.readProject(project.id); mac.store.saveProject(project.id, { ...mine, types: ["feature"] }, mine.rev);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now(); await mac.sync.now();
+  for (const { store } of [mac, web]) assert.deepEqual([store.team().items.map(({ name }) => name).sort(), store.lessons().map(({ text }) => text), store.projects().items.map(({ types }) => types)], [["Ana", "Bia"], ["Second"], [["feature"]]]);
+  assert.equal(mac.store.team().items.find(({ id }) => id === ana.id).instructions, "Small steps");
+  assert.equal(mac.store.projectAt(folder)?.id, project.id, "it goes back to its folder");
+  web.store.removeFlow(flow.id); const now = mac.store.readProject(project.id); mac.store.saveProject(project.id, { ...now, flow: flow.id }, now.rev);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { names } of [mac, web]) assert.ok(names().includes("Used"));
+  // Without an edit on the other side, what is deleted stays deleted.
+  web.store.removeMember(bia.id); await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { store } of [mac, web]) assert.deepEqual(store.team().items.map(({ name }) => name), ["Ana"]);
+});
+
+test("when each side deletes the last flow of the other, Studio still has one, the same on both", async () => {
+  const place = account(), mac = place(), web = place({ passing: true }), own = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  await mac.sync.now(); await web.sync.now();
+  mac.store.removeFlow(own.id); web.store.removeFlow(FIRST);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now(); await mac.sync.now();
+  assert.deepEqual([mac.store.flows().items.map(({ id }) => id), web.store.flows().items.map(({ id }) => id)], [[FIRST], [FIRST]]);
+});
+
+test("the flow every Studio starts with: an edited one wins over an untouched one, a deleted one stays deleted, and it does not vanish on the web", async () => {
+  const place = account(), untouched = place(), edited = place();
+  rename(edited.store, FIRST, "Edited before the login");
+  await untouched.sync.now(); await edited.sync.now(); await untouched.sync.now();
+  for (const { names } of [untouched, edited]) assert.deepEqual(names(), ["Edited before the login"]);
+
+  const other = account(), mac = other(); mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  await mac.sync.now(); mac.store.removeFlow(FIRST); await mac.sync.now();
+  const late = other(); await late.sync.now(); await mac.sync.now();
+  for (const { names } of [late, mac]) assert.deepEqual(names(), ["Mine"]);
+
+  const only = account(), web = only({ passing: true }); await web.sync.now();
+  const both = [...web.names(), "Second"].sort();
+  web.store.createFlow({ ...web.store.flows().items[0], name: "Second" }); await web.sync.now();
+  const again = only({ passing: true }); await again.sync.now();
+  assert.deepEqual([web.names(), again.names()], [both, both]);
+});
+
+test("another account on the same computer gets nothing until the person says yes", async () => {
+  const drive = newDrive(), hub = createHub(drive), home = temporary("home"), store = openStore(home), inB = async () => (await hub.exchange("B", 0, [])).things.length;
+  closing.push(() => store.close());
+  let who = "A", asked = 0;
+  const fetcher = async (url, { method, body }) => ({ ok: true, json: async () => (method === "POST" ? hub.exchange(who, ...Object.values(JSON.parse(body))) : {}) });
+  const connected = () => writeFileSync(join(home, "account.json"), JSON.stringify({ url: "https://studio.example", secret: "s", account: who, email: `${who}@example.com` }));
+  store.createMember({ name: "Secret" }); connected();
+  assert.equal((await bringTogether(store, home, "A", { fetcher, ask: async () => { asked += 1; } })).problem, "");
+  who = "B"; connected();
+  const sync = store.sync({ connect: connectWith(home, { fetcher }) });
+  await assert.rejects(sync.now(), /another account/);
+  assert.deepEqual([sync.status().retry, asked, await inB()], [false, 0, 0]);
+  assert.equal(await bringTogether(store, home, "B", { fetcher, ask: async () => false }), false);
+  assert.deepEqual([readLink(home), await inB()], [null, 0]);
+  connected();
+  assert.equal((await bringTogether(store, home, "B", { fetcher, ask: async () => true })).problem, "");
+  assert.equal(await inB(), 2);
+  // An answer for someone else never comes in.
+  who = "A"; await assert.rejects(sync.now(), /for another account/);
+});
+
+test("an answer lost on the way makes no copy, also when it was edited since", async () => {
+  const hub = createHub(newDrive()), store = openStore(temporary("home"));
+  closing.push(() => store.close());
+  let lose = false;
+  const sync = store.sync({ connect: () => ({ account: "user_1", exchange: async (...asked) => { const answer = await hub.exchange("user_1", ...asked); if (lose) { lose = false; throw new Error("lost"); } return answer; } }) });
+  await sync.now();
+  rename(store, FIRST, "One"); lose = true; await assert.rejects(sync.now());
+  assert.equal(sync.status().retry, true);
+  rename(store, FIRST, "Two"); await sync.now();
+  assert.deepEqual([store.flows().items.map(({ name }) => name), JSON.parse((await hub.exchange("user_1", 0, [])).things[0].body).flow.name], [["Two"], "Two"]);
+});
+
+test("something broken, too big or too many does not hold the rest, and says its name", async () => {
+  const drive = newDrive(), hub = createHub(drive), place = account(drive), mac = place();
+  await hub.exchange("user_1", 0, [["bad-1", "{}"], ["bad-2", "null"]].map(([id, body]) => ({ kind: "lesson", id, base: 0, body })));
+  const agent = mac.store.flows().items[0].steps[0].agents[0];
+  mac.store.createFlow({ ...mac.store.flows().items[0], name: "Big one", bench: Array.from({ length: 5 }, (_, at) => ({ ...agent, id: `big-${at}`, instructions: "x".repeat(190_000) })) });
+  for (let at = 0; at < 250; at += 1) mac.store.createMember({ name: `M${at}` });
+  await mac.sync.now();
+  assert.deepEqual([mac.sync.status().problem, mac.sync.status().retry, mac.store.lessons().length], ['"Big one" is too big to keep in your account', false, 0]);
+  const other = place(); await other.sync.now();
+  assert.deepEqual([other.store.team().items.length, other.names().includes("Big one")], [250, false]);
+  await mac.sync.now(); await other.sync.now();
+  assert.equal(other.store.team().items.length, 250);
+});
+
+test("a project changed in both places waits for a choice, and on the web the save is refused", async () => {
+  const place = account(), mac = place(), pro = place(), web = place({ passing: true }), project = mac.store.useProject({ path: temporary("project") });
+  const name = ({ store }, value) => { const now = store.readProject(project.id); store.saveProject(project.id, { ...now, name: value }, now.rev); }, shown = ({ store }) => store.readProject(project.id).name;
+  for (const { sync } of [mac, pro, web]) await sync.now();
+  name(pro, "Theirs"); name(mac, "Mine"); name(web, "Web");
+  await pro.sync.now(); await mac.sync.now();
+  assert.deepEqual([shown(mac), mac.store.kept()], ["Theirs", [{ id: project.id, project: project.id, name: "Theirs" }]]);
+  await assert.rejects(web.sync.now(), /somewhere else/);
+  mac.store.settleKept(project.id, true); await mac.sync.now(); await pro.sync.now();
+  assert.deepEqual([shown(mac), shown(pro), mac.store.kept()], ["Mine", "Mine", []]);
+});
+
+test("a shared copy that started over gets everything from the computer again", async () => {
+  let hub = createHub(newDrive()); const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  closing.push(() => store.close());
+  store.createMember({ name: "Ana" }); await sync.now();
+  hub = createHub(newDrive()); await sync.now();
+  assert.deepEqual([(await hub.exchange("user_1", 0, [])).things.length, store.team().items.length], [2, 1]);
+});
+
+test("a page knows there is news also when the server let go of its room meanwhile", async () => {
+  const place = account(), web = place({ passing: true }), mac = place();
+  await mac.sync.now(); await web.sync.now();
+  const seen = web.sync.status().changed;
+  const same = place({ passing: true }); await same.sync.now();
+  assert.equal(same.sync.status().changed, seen);
+  rename(mac.store, FIRST, "New"); await mac.sync.now();
+  const again = place({ passing: true }); await again.sync.now();
+  assert.notEqual(again.sync.status().changed, seen);
+});
+
+test("two places never lose something written between the numbers", async () => {
+  const drive = memoryDrive(), write = drive.write, hub = createHub(drive), put = (id) => hub.exchange("user_1", 0, [{ kind: "member", id, base: 0, body: "1" }]);
+  let open, first = true; const gate = new Promise((done) => (open = done));
+  drive.write = async (writes) => { if (first) { first = false; await gate; } return write(writes); };
+  const slow = put("a"); const { things } = await put("b"); open(); await slow;
+  assert.deepEqual((await hub.exchange("user_1", things.at(-1).seq, [])).things.map(({ id }) => id), ["a"]);
+});
+
+test("login waits when the server is busy, and only talks over https without following anyone", async () => {
+  await assert.rejects(login(temporary("home"), { url: "http://studio.example" }), /https/);
+  const answers = [429, 401, 200], asked = [], home = temporary("home");
+  const fetcher = async (url, options) => { asked.push(options.redirect); const status = answers.shift(); return { ok: status === 200, status, json: async () => (status === 200 ? { account: "user_1", email: "me@example.com" } : { error: "wait" }) }; };
+  assert.equal((await login(home, { url: "https://studio.example", wait: 0, fetcher })).email, "me@example.com");
+  assert.deepEqual(asked, ["error", "error", "error"]);
 });
 
 test("the Firebase key signs in to Google and is never repeated in a message", async () => {

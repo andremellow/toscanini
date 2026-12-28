@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -52,6 +52,15 @@ export async function initCommand(args) {
     const old = classic(root) ? retireClassic(root) : null;
     let project = studioProject(store, root);
     const here = existsSync(join(root, ".toscanini", "flow.json"));
+    // The same project may already be in Studio, from another computer of this account. It only needs its folder here.
+    const same = project ? [] : store.unplaced(), name = basename(root);
+    if (same.length && talk) {
+      // What is most likely comes first, because Enter picks it.
+      const options = [...same.filter((item) => item.name === name), null, ...same.filter((item) => item.name !== name)];
+      const found = options[await choose("Is this one of your projects from another computer?", options.map((item) => item?.name ?? "No, it is a new one"))];
+      if (found && values["dry-run"]) console.log(`It would be connected to "${found.name}".`);
+      else if (found) project = store.placeProject(found.id, root);
+    } else if (same.some((item) => item.name === name)) console.log(`Note: Studio has a project called "${name}" from another computer. This one goes in as a new one. To connect them, run toscanini init in a terminal, without --yes.`);
     let config;
     if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
       config = readFlow(root);

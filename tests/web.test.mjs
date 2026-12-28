@@ -5,8 +5,10 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
+import { createLimit } from "../scripts/studio/limits.mjs";
 import { addresses, createWeb } from "../scripts/web.mjs";
 
 const URL_HERE = "https://studio.example", HOST = "studio.example", secret = "s".repeat(32);
@@ -27,13 +29,13 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
   const server = createWeb({ url: URL_HERE, clientId: "client_1", emails: ["me@example.com", ""], secret, fetcher, ...options });
   servers.push(server);
   await new Promise((done) => server.listen(0, done));
-  const call = (method, path, { cookie, headers = {}, body } = {}) => new Promise((done, fail) => {
+  const call = (method, path, { cookie, headers = {}, body, raw } = {}) => new Promise((done, fail) => {
     const sent = request({ port: server.address().port, host: "127.0.0.1", method, path, headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) } : {}), ...headers } }, (response) => {
       let text = "";
       response.on("data", (chunk) => (text += chunk)).on("end", () => done({ status: response.statusCode, headers: response.headers, cookies: response.headers["set-cookie"] ?? [], text }));
     });
     sent.on("error", fail);
-    sent.end(body && JSON.stringify(body));
+    sent.end(raw ?? (body && JSON.stringify(body)));
   });
   const start = async () => {
     const answer = await call("GET", "/auth/login"), to = new URL(answer.headers.location);
@@ -153,15 +155,25 @@ test("when the server starts again an open window goes on, but never over someth
   assert.equal((await save(last, two.body.rev, "Three")).status, 200);
 });
 
-test("each account has a size and a pace, and a refusal leaves the rest working", async () => {
+test("each account has a size, a pace and a daily amount, and a refusal leaves the rest working", async () => {
   const hub = createHub(memoryDrive(), { mostThings: 2, mostBytes: 100 }), put = (id, body, base = 0) => hub.exchange("user_1", 0, [{ kind: "member", id, base, body }]);
+  const full = async (trip) => (await trip).full.map(({ id }) => id);
   await put("a", "1".repeat(50)); await put("b", "2".repeat(50));
-  await assert.rejects(put("c", "3"), /full/); await assert.rejects(put("a", "1".repeat(60), 1), /full/);
-  await put("a", null, 1); await put("b", "2".repeat(100), 2);
+  assert.deepEqual([await full(put("c", "3")), await full(put("a", "1".repeat(60), 1))], [["c"], ["a"]]);
+  // What was deleted gives its place back, and what does not fit does not hold what comes with it.
+  await put("a", null, 1); await put("b", "2".repeat(80), 2);
+  const mixed = await hub.exchange("user_1", 0, [["c", "3".repeat(30)], ["d", "4"]].map(([id, body]) => ({ kind: "member", id, base: 0, body })));
+  assert.deepEqual([mixed.full.map(({ id }) => id), mixed.done.map(({ id }) => id)], [["c"], ["d"]]);
+  assert.deepEqual(await full(put("e", "5")), ["e"]);
+
+  const busy = createHub(memoryDrive(), { writes: 4 }), day = (account, id) => busy.exchange(account, 0, [{ kind: "member", id, base: 0, body: "1" }]);
+  await day("user_1", "a"); await day("user_1", "b");
+  await assert.rejects(day("user_1", "c"), /too much today/);
+  assert.equal((await day("user_2", "a")).done.length, 1);
 
   const drive = memoryDrive(), { json: call, session } = await web(undefined, { drive, perMinute: 40 }), cookie = await session();
   const write = drive.write;
-  drive.write = async () => { throw new Error("Your account is full. Remove something first"); };
+  drive.write = async () => { throw new Error("Firestore did not answer"); };
   assert.equal((await call("POST", "/api/members", { cookie, body: { member: { name: "Ana" } } })).status, 400);
   drive.write = write;
   const { status, body } = await call("GET", "/api/state", { cookie });
@@ -169,4 +181,108 @@ test("each account has a size and a pace, and a refusal leaves the rest working"
   const answers = [];
   for (let at = 0; at < 45; at += 1) answers.push((await call("GET", "/api/news?seq=0", { cookie })).status);
   assert.deepEqual([answers[0], answers.at(-1)], [200, 429]);
+});
+
+test("what an account cannot keep is refused by name, and nobody is told it was saved", async () => {
+  const { json: call, session } = await web(undefined, { drive: memoryDrive() }), cookie = await session();
+  const { body: { flows: [flow] } } = await call("GET", "/api/state", { cookie }), agent = flow.steps[0].agents[0];
+  const big = { ...flow, name: "Big one", bench: Array.from({ length: 5 }, (_, at) => ({ ...agent, id: `big-${at}`, instructions: "x".repeat(190_000) })) };
+  const { status, body } = await call("POST", "/api/flows", { cookie, body: { flow: big } });
+  assert.equal(status, 400);
+  assert.match(body.error, /"Big one" is too big/);
+  assert.equal((await call("GET", "/api/state", { cookie })).body.flows.length, 1);
+  assert.equal((await call("POST", "/api/flows", { cookie, body: { flow: { ...big, about: "x".repeat(2_000_000) } } })).status, 400);
+});
+
+test("a teammate with many skills in many places does not stop the server", async () => {
+  const { json: call, session } = await web(undefined, { drive: memoryDrive() }), cookie = await session();
+  const skill = () => ({ id: "x".repeat(500), title: "x".repeat(200), source: "github", repo: "x".repeat(500), path: "x".repeat(500), sha: "x".repeat(500) }), skills = (count) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`tech-${at}`, skill()]));
+  assert.match((await call("POST", "/api/members", { cookie, body: { member: { name: "Ana", skills: skills(41) } } })).body.error, /at most 40/);
+  const ana = (await call("POST", "/api/members", { cookie, body: { member: { name: "Ana", skills: skills(40) } } })).body, [flow] = (await call("GET", "/api/state", { cookie })).body.flows;
+  const bench = Array.from({ length: 150 }, (_, at) => ({ id: `ana-${at}`, name: "Ana", member: ana.id }));
+  for (const name of ["One", "Two", "Three"]) assert.equal((await call("POST", "/api/flows", { cookie, body: { flow: { ...flow, name, bench } } })).status, 200);
+  const { status, body } = await call("GET", "/api/state", { cookie }), text = JSON.stringify(body);
+  assert.equal(status, 200);
+  assert.ok(text.length < 1_000_000, `${text.length} characters`);
+});
+
+test("signing out ends the visit for good, also on a server that started again", async () => {
+  const drive = memoryDrive(), { call, session } = await web(undefined, { drive }), cookie = await session(), other = await session();
+  assert.equal((await call("GET", "/api/state", { cookie })).status, 200);
+  await call("GET", "/auth/logout", { cookie });
+  const again = await web(undefined, { drive });
+  for (const server of [call, again.call]) assert.deepEqual([(await server("GET", "/api/state", { cookie })).status, (await server("GET", "/api/state", { cookie: other })).status], [401, 200]);
+});
+
+test("a cookie counts only with our mark, for its own use, and only while the email may enter", async () => {
+  const { call, start, signIn } = await web(undefined, { emails: [] }), { cookie, state } = await start();
+  const made = Buffer.from(JSON.stringify({ account: "user_1", email: "me@example.com", visit: "x", until: Date.now() })).toString("base64url");
+  for (const wrong of [`__Host-toscanini_session=${made}.bad`, cookie.replace("sign_in", "session")]) assert.equal((await call("GET", "/api/state", { cookie: wrong })).status, 401);
+  assert.equal((await call("GET", "/auth/callback?code=good", { cookie })).status, 400, "without a state");
+  // A sign-in counts once.
+  assert.deepEqual([(await call("GET", `/auth/callback?code=good&state=${state}`, { cookie })).status, (await call("GET", `/auth/callback?code=good&state=${state}`, { cookie })).status], [302, 400]);
+  const given = (await signIn()).cookies.at(-1);
+  assert.match(given, /^__Host-toscanini_session=.*; Path=\/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure$/);
+  const closed = await web(undefined, { emails: ["other@example.com"] });
+  assert.equal((await closed.call("GET", "/api/state", { cookie: given.split(";")[0] })).status, 401);
+  assert.equal((await call("POST", "/api/members", { cookie: given.split(";")[0], headers: { host: "other.example" }, body: {} })).status, 403);
+});
+
+test("a link connects one computer to one account, once, and the person can see and end it", async () => {
+  const drive = memoryDrive(), user = {}, { call, session } = await web(user, { drive, emails: [] }), people = [];
+  for (const id of ["user_1", "user_2"]) { Object.assign(user, { id, email: `${id}@example.com`, email_verified: true }); people.push(await session()); }
+  const [mine, other] = people, secret = "k".repeat(43), id = fingerprint(secret), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE };
+  const say = (path, cookie, headers = form) => new Promise((done) => { const text = `id=${id}&name=Mac`; call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text }).then(done); });
+  assert.equal((await call("GET", `/auth/link?id=${id}&name=Mac`, { cookie: mine })).status, 200);
+  const here = async () => { const answer = await call("GET", "/auth/computer", { headers: { authorization: `Bearer ${secret}` } }); return answer.status === 200 ? JSON.parse(answer.text).account : answer.status; };
+  assert.equal(await here(), 401, "opening the page connects nothing");
+  assert.equal((await say("/auth/link", mine)).status, 200);
+  assert.equal((await say("/auth/link", mine)).status, 200);
+  assert.equal((await say("/auth/link", other)).status, 409);
+  assert.equal(await here(), "user_1");
+  assert.match((await call("GET", "/auth/computers", { cookie: mine })).text, /Mac/);
+  assert.doesNotMatch((await call("GET", "/auth/computers", { cookie: other })).text, /Mac/);
+  await say("/auth/computers", other); assert.equal(await here(), "user_1", "of someone else");
+  assert.equal((await say("/auth/computers", mine, { ...form, origin: "https://other.example" })).status, 403);
+  assert.equal((await say("/auth/computers", mine)).status, 303);
+  assert.equal(await here(), 401);
+  for (let at = 0; at < 20; at += 1) assert.equal(await createHub(drive).addComputer(`m${at}`, { account: "user_1", email: "", name: "", at: "" }), "");
+  assert.match((await say("/auth/link", mine)).text, /too many computers/);
+});
+
+test("a stranger who keeps trying waits, and does not keep anyone else out", async () => {
+  const { call } = await web(undefined, { drive: memoryDrive() }), ask = async (from) => (await call("GET", "/auth/computer", { headers: { authorization: `Bearer ${"z".repeat(43)}`, "cf-connecting-ip": from } })).status;
+  let last; for (let at = 0; at < 125; at += 1) last = await ask("1.1.1.1");
+  assert.deepEqual([last, await ask("2.2.2.2")], [429, 401]);
+});
+
+test("a list of changes with something broken, repeated or empty does not hold the account", async () => {
+  const drive = memoryDrive(), { json: call } = await web(undefined, { drive }), secret = "k".repeat(43), headers = { authorization: `Bearer ${secret}` };
+  await createHub(drive).addComputer(fingerprint(secret), { account: "user_1", email: "me@example.com", name: "", at: "" });
+  const change = (kind, id, body) => ({ kind, id, base: 0, body }), send = (...changes) => call("POST", "/api/sync", { headers, body: { since: 0, changes } });
+  const good = change("member", "ana", JSON.stringify({ name: "Ana" })), deep = `{"name":"x","base":${"[".repeat(50_000)}${"]".repeat(50_000)}}`;
+  const broken = [["member", "{}"], ["member", "null"], ["flow", "{}"], ["flow", '{"flow":{"name":"x","steps":[null],"bench":[]},"agents":[]}'], ["lesson", '{"member":"ana","lesson":null}'], ["project", "{}"], ["project", deep], ["member", "not json"]].map(([kind, body], at) => change(kind, `bad-${at}`, body));
+  const { status, body } = await send(...broken, good);
+  assert.deepEqual([status, body.wrong.length, body.done.map(({ id }) => id), body.things.map(({ id }) => id)], [200, broken.length, ["ana"], ["ana"]]);
+  assert.equal((await send(good, good)).status, 400);
+});
+
+test("no more than a few requests of one person run at the same time, and a failure inside says nothing about the server", async () => {
+  const drive = memoryDrive(), { json: call, session } = await web(undefined, { drive }), cookie = await session(), read = drive.after;
+  let open; const gate = new Promise((done) => (open = done));
+  drive.after = async (...given) => { await gate; return read(...given); };
+  const many = Array.from({ length: 12 }, () => call("GET", "/api/state", { cookie }));
+  await new Promise((done) => setTimeout(done, 100)); open();
+  const answers = (await Promise.all(many)).map(({ status }) => status).sort();
+  assert.deepEqual([answers.filter((status) => status === 200).length, answers.filter((status) => status === 429).length], [8, 4]);
+  drive.after = async () => { throw Object.assign(new Error("ENOENT: /srv/secret"), { code: "ENOENT" }); };
+  assert.doesNotMatch((await call("GET", "/api/state", { cookie })).body.error, /srv/);
+});
+
+test("what costs more than what is left goes through once, and leaves a debt", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  const may = createLimit(10, 1000);
+  assert.deepEqual([may("a", 25), may("a"), may("b")], [true, false, true]);
+  context.mock.timers.tick(1400); assert.equal(may("a"), false);
+  context.mock.timers.tick(200); assert.equal(may("a"), true);
 });

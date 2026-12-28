@@ -1,18 +1,23 @@
 import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
-/** What keeps this place equal to the account. `changed` grows when something arrives from elsewhere. */
-export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string };
+/** What keeps this place equal to the account. `changed` is another number when something arrived from elsewhere. `retry`: trying again may solve the problem. */
+export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean };
+/** A project changed here and somewhere else at the same time. The shared one is in use, and the one from here waits for a choice. */
+export type Kept = { id: string; project: string; name: string };
 /** What lets this page hear Firestore. The key is public; the token is short and only for this account. */
 export type Pass = { project: string; apiKey: string; path: string; token: string; emulator?: string; signInEmulator?: string };
 export type State = {
-  version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
+  version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; kept: Kept[]; problems: { name: string; message: string }[];
   skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
 };
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
 export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null }>;
 export type Incoming = { flow: Flow; scripts: string[] };
+
+/** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */
+export class Refused extends Error { constructor(message: string, readonly status: number) { super(message); } }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -24,7 +29,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const result = await response.json().catch(() => ({ error: "Studio gave an answer this page does not understand" }));
   // The address of the page goes to the login when nobody is signed in.
   if (response.status === 401 && path === "/api/state") location.reload();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw new Refused(result.error, response.status);
   return result as T;
 }
 
@@ -39,6 +44,7 @@ export const api = {
   createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),
   saveFlow: (id: string, rev: number, flow: Flow) => call<SavedFlow>("PUT", `/api/flows/${id}`, { rev, flow }),
   removeFlow: (id: string) => call("DELETE", `/api/flows/${id}`, {}),
+  settleKept: (id: string, use: boolean) => call(use ? "PUT" : "DELETE", `/api/kept/${id}`, {}),
   createProject: (project: { name: string; path: string; areas: Area[] }) => call<Project>("POST", "/api/projects", { project }),
   saveProject: (project: Project) => call<Project>("PUT", `/api/projects/${project.id}`, { rev: project.rev, project }),
   removeProject: (id: string) => call("DELETE", `/api/projects/${id}`, {}),

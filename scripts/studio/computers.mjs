@@ -3,7 +3,8 @@
 
 import { createHash } from "node:crypto";
 import { isId } from "./flow.mjs";
-import { isKind } from "./sync.mjs";
+import { readBody } from "./limits.mjs";
+import { faultIn, isKind } from "./sync.mjs";
 
 export const fingerprint = (secret) => createHash("sha256").update(secret).digest("base64url");
 /** What the person compares between the terminal and the page. */
@@ -11,23 +12,24 @@ export const wordsOf = (mark) => createHash("sha256").update(mark).digest("hex")
 const isMark = (value) => /^[\w-]{43}$/.test(value ?? "");
 const safe = (text) => String(text).slice(0, 80).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 
-async function read(request, limit) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) { size += chunk.length; if (size > limit) throw new Error("Too much at once"); chunks.push(chunk); }
-  return Buffer.concat(chunks).toString("utf8");
-}
 function cleanChanges(value) {
   const { since, changes } = JSON.parse(value);
   if (!Number.isInteger(since) || since < 0 || !Array.isArray(changes) || changes.length > 200) throw new Error("This is not a list of changes");
-  return { since, changes: changes.map(({ kind, id, base, body }) => {
+  const seen = new Set(), wrong = [];
+  const good = changes.filter((change) => {
+    const { kind, id, base, body } = change ?? {};
     if (!isKind(kind) || !isId(id) || !Number.isInteger(base) || !(body === null || typeof body === "string")) throw new Error("This is not a list of changes");
-    if (body !== null) JSON.parse(body);
-    return { kind, id, base, body };
-  }) };
+    // Twice the same one would be counted twice, and only one of them kept.
+    if (seen.has(`${kind}:${id}`)) throw new Error("This list has the same thing twice");
+    seen.add(`${kind}:${id}`);
+    const fault = body === null ? "" : faultIn(kind, body);
+    if (fault) wrong.push({ kind, id, fault });
+    return !fault;
+  });
+  return { since, wrong, changes: good.map(({ kind, id, base, body }) => ({ kind, id, base, body })) };
 }
 
-export function createComputers({ hub, origin, mayEnter, within, strangers, page }) {
+export function createComputers({ hub, origin, mayEnter, within, strangers, turn, page }) {
   const known = new Set();
   const json = (status, value) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(value) });
   const html = (status, ...words) => ({
@@ -48,28 +50,45 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, page
       }
       // A browser always says where a form comes from.
       if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
-      const form = new URLSearchParams(await read(request, 2000)), mark = form.get("id");
+      const form = new URLSearchParams(await readBody(request, 2000, "Too much at once")), mark = form.get("id");
       if (!isMark(mark)) return json(400, { error: "This link is not complete" });
-      await hub.addComputer(mark, { account: person.account, email: person.email, name: (form.get("name") ?? "").slice(0, 80), at: new Date().toISOString() });
+      const problem = await hub.addComputer(mark, { account: person.account, email: person.email, name: (form.get("name") ?? "").slice(0, 80), at: new Date().toISOString() });
+      if (problem) return html(409, "This computer was not connected", problem, "/auth/computers", "See your computers");
       return html(200, "Connected", "Go back to the terminal. Your flows, team and lessons are on their way.", "/", "Open Studio");
+    },
+    /** The page with the computers of this person, where each one can be disconnected. */
+    async mine(request, person) {
+      if (request.method !== "GET") {
+        if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
+        const mark = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("id");
+        if (isMark(mark) && (await hub.computer(mark))?.account === person.account) await hub.removeComputer(mark);
+        return { status: 303, headers: { Location: "/auth/computers" } };
+      }
+      const items = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at));
+      const rows = items.map(({ id, name, at }) => `<form method="post" action="/auth/computers" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .8rem 0"><span><strong>${safe(name || "A computer")}</strong><br><small>Connected on ${safe(at.slice(0, 10))}</small></span><input type="hidden" name="id" value="${id}"><button aria-label="Disconnect ${safe(name || "a computer")}" style="font: inherit; padding: .4rem 1rem; border: 1px solid #1a1a1a; border-radius: 2rem; background: none">Disconnect</button></form>`).join("");
+      return html(200, "Your computers", `${items.length ? "They keep their Studio equal to this account. A disconnected one keeps what it already has." : "None yet. Run <code>toscanini login</code> on a computer to connect it."}</p>${rows}<p>`, "/", "Open Studio");
     },
     /** What a computer asks, with its secret. */
     async ask(request, path) {
       const [, secret] = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? "") ?? [], mark = secret && fingerprint(secret);
       const wait = () => json(429, { error: "Too many requests. Wait a minute and try again" });
       // Looking costs something, so whoever keeps coming with a secret nobody knows has to wait.
-      if (mark && !known.has(mark) && !strangers("")) return wait();
+      if (mark && !known.has(mark) && !strangers(request)) return wait();
       const computer = mark && await hub.computer(mark);
-      if (computer) known.add(mark);
+      if (computer) { if (known.size > 20_000) known.clear(); known.add(mark); }
       if (computer && !within(computer.account)) return wait();
       if (!computer || !mayEnter(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
       if (path === "/auth/computer" && request.method === "GET") return json(200, { account: computer.account, email: computer.email });
       if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); known.delete(mark); return json(200, {}); }
       if (path === "/api/listen" && request.method === "GET") return json(200, { pass: hub.pass(computer.account) });
       if (path !== "/api/sync" || request.method !== "POST") return json(404, { error: "Not found" });
-      let asked;
-      try { asked = cleanChanges(await read(request, 5 * 1024 * 1024)); } catch (error) { return json(400, { error: error.message }); }
-      return json(200, await hub.exchange(computer.account, asked.since, asked.changes));
+      const done = turn(computer.account);
+      if (!done) return wait();
+      try {
+        let asked;
+        try { asked = cleanChanges(await readBody(request, 5 * 1024 * 1024, "Too much at once")); } catch (error) { return json(400, { error: error.message }); }
+        return json(200, { ...await hub.exchange(computer.account, asked.since, asked.changes), wrong: asked.wrong });
+      } finally { done(); }
     },
   };
 }

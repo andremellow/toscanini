@@ -32,7 +32,7 @@ export async function withStudio(work) {
   const store = studioStore();
   try { return await work(store); } finally { store.close?.(); }
 }
-export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items, ...options });
+export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items.filter(({ path }) => path), ...options });
 
 // What the people of the team have learned stays on this computer: it goes into the brief of a task, never into the repository.
 const lessonsFile = (root) => join(root, ".toscanini", "runtime", "lessons.json");
