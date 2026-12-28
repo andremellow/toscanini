@@ -10,6 +10,7 @@ import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { createLimit, createOutbox, createTurns, placeOf } from "../scripts/studio/limits.mjs";
+import { createSite } from "../scripts/studio/site.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { faultIn } from "../scripts/studio/sync.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
@@ -120,6 +121,21 @@ test("the site is open to everyone at its own address, and Studio cannot be reac
   for (const path of ["/api/state", "/auth/login", "/up", "/.env", "/../package.json", "/%2e%2e/package.json", "//studio.example/api/state"]) { const answer = await call("GET", path, { headers, cookie }); assert.deepEqual([answer.status, answer.text, answer.cookies], [404, "lost", []], path); }
   assert.equal((await call("POST", "/api/flows", { headers, cookie, body: {} })).status, 405);
   assert.equal((await call("GET", "/")).headers.location, "/auth/login");
+});
+
+test("a page of the site opens with or without slashes at the end, and an address of any length is answered soon", () => {
+  const folder = mkdtempSync(join(tmpdir(), "toscanini-site-"));
+  mkdirSync(join(folder, "skills"));
+  for (const [name, text] of [["index.html", "home"], ["guide.html", "guide"], ["skills/index.html", "skills"], ["404.html", "lost"]]) writeFileSync(join(folder, name), text);
+  const site = createSite({ url: "https://site.example", folder }), open = (path) => { const { status, body } = site({ method: "GET", url: path, headers: { host: "site.example" } }); return [status, String(body)]; };
+  for (const [path, text] of [["/", "home"], ["/?a=/", "home"], ["/guide", "guide"], ["/guide/", "guide"], ["/guide///", "guide"], ["/guide.html/", "guide"], ["/skills", "skills"], ["/skills/", "skills"], ["/skills//?a", "skills"]]) assert.deepEqual(open(path), [200, text], path);
+  for (const path of ["/none/", "/skills//index.html", "/guide/x"]) assert.deepEqual(open(path), [404, "lost"], path);
+  // Work that grows with the square of the length takes far more than this at this size.
+  for (const [path, status] of [[`/a${"/".repeat(200_000)}x`, 404], [`/guide${"/".repeat(200_000)}`, 200]]) {
+    const start = performance.now();
+    assert.equal(open(path)[0], status);
+    assert.ok(performance.now() - start < 2000);
+  }
 });
 
 test("the addresses come from web.json, and the environment can replace them", () => {

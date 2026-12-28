@@ -67,3 +67,19 @@ export function placeOf(address) {
   const groups = after === undefined ? before : [...before, ...Array(Math.max(0, 8 - before.length - after.length)).fill("0"), ...after];
   return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":");
 }
+
+// Reading an agent or a step takes time however little is written in it, so each one counts as this many bytes more.
+const PART = 500;
+const inSteps = (steps) => steps.reduce((sum, { agents }) => sum + 1 + agents.length, 0);
+const partsIn = {
+  flow: ({ flow, agents }) => flow.steps.length + agents.length,
+  // What may be left out may also come empty, the same as in cleanProject.
+  project: ({ base, changes }) => inSteps(base.steps) + (base.bench?.length ?? 0) + Object.keys(changes?.agents ?? {}).length + (changes?.added?.length ?? 0) + (changes?.layout?.steps?.length ?? 0),
+};
+/** How much a thing takes of its account: its text, and something more for each agent and step in it. */
+export function sizeOf(kind, body) {
+  const text = Buffer.byteLength(body ?? "");
+  if (!text || !Object.hasOwn(partsIn, kind)) return text;
+  // What is not whole never gets in, and counts as its text.
+  try { return text + PART * partsIn[kind](JSON.parse(body)); } catch { return text; }
+}
