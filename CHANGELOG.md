@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
+
 ## 0.10.7
 
 - An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
