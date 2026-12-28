@@ -112,10 +112,11 @@ test("the site is open to everyone at its own address, and Studio cannot be reac
   const folder = mkdtempSync(join(tmpdir(), "toscanini-site-")), site = { url: "https://site.example", folder };
   assert.throws(() => createWeb({ url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret, site }), /index\.html/);
   mkdirSync(join(folder, "skills"));
-  for (const [name, text] of [["index.html", "home"], ["guide.html", "guide"], ["skills/index.html", "skills"], ["404.html", "lost"], ["style.css", "a{}"], [".env", "no"]]) writeFileSync(join(folder, name), text);
+  for (const [name, text] of [["index.html", "home"], ["guide.html", "guide"], ["skills/index.html", "skills"], ["404.html", "lost"], ["style.css", "a{}"], ["ident.mp3", "la"], [".env", "no"]]) writeFileSync(join(folder, name), text);
   assert.throws(() => createWeb({ url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret, site: { url: URL_HERE, folder } }), /different addresses/);
   const { call, session } = await web(undefined, { site }), cookie = await session(), headers = { host: "site.example" };
   for (const [path, text] of [["/", "home"], ["/?from=x", "home"], ["/guide", "guide"], ["/skills/", "skills"], ["/style.css", "a{}"]]) { const answer = await call("GET", path, { headers }); assert.deepEqual([answer.status, answer.text], [200, text], path); }
+  assert.equal((await call("GET", "/ident.mp3", { headers })).headers["content-type"], "audio/mpeg");
   for (const path of ["/api/state", "/auth/login", "/up", "/.env", "/../package.json", "/%2e%2e/package.json", "//studio.example/api/state"]) { const answer = await call("GET", path, { headers, cookie }); assert.deepEqual([answer.status, answer.text, answer.cookies], [404, "lost", []], path); }
   assert.equal((await call("POST", "/api/flows", { headers, cookie, body: {} })).status, 405);
   assert.equal((await call("GET", "/")).headers.location, "/auth/login");
