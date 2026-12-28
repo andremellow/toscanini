@@ -761,6 +761,13 @@ test("an upgrade keeps the words before anything arrives, claims nothing that ra
   mac.sync.texts(true); await mac.sync.now(); assert.match(await stored(drive), /Open here \[email\]/); assert.doesNotMatch(await stored(drive), /ana@/);
 });
 
+test("a folder added before the upgrade counts as from here once it is added again, and until then its texts stay", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub), from = computer(createHub(memoryDrive()), { texts: false }); from.run("Added", "No"); collect(from.store);
+  const added = { ...from.store.runs()[0], project: mac.project.id }; mac.store.keepRun(added); await asBefore(mac, (kind, body) => body);
+  await mac.sync.now(); assert.deepEqual(titles(mac), ["Added"]); assert.doesNotMatch(await stored(drive), /Added/);
+  mac.store.keepRun(added); await mac.sync.now(); assert.match(await stored(drive), /Added/);
+});
+
 test("a computer that lost its history, or shares a copied folder, gets its own texts back and does not send the same again", async () => {
   const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub); mac.run("One", "No"); collect(mac.store); await mac.sync.now();
   const copy = temporary("copy"); mac.store.close(); spawnSync("cp", ["-r", `${mac.home}/.`, copy]);

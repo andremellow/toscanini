@@ -101,7 +101,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   }
 
   /** An earlier version has the texts only in the record itself, and may be running still. They go to their own place too, where nothing that
-      arrives reaches them. A task that ran here left a note, or its folder. */
+      arrives reaches them. A task that ran here left a note, or its folder. Without either it may be from another computer, which gave no yes
+      here, so its texts stay until somebody adds that folder again. */
   function adopt(inside = false) {
     if (passing) return;
     const found = Object.keys(RECORDS).flatMap((kind) => records.list(kind).flatMap(({ body }) => {
