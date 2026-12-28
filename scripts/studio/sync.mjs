@@ -165,11 +165,12 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
   }
   /** An edit wins over a deletion, so what it needs comes back too, from what this place still remembers. */
   function mend() {
-    const times = new Set();
+    // Nothing leaves while this runs, so each thing is read once, and looked up once however many need it.
+    const times = new Set(), done = new Set(), seen = new Set(), first = (set, kind, id) => !set.has(`${kind}:${id}`) && !!set.add(`${kind}:${id}`);
     for (let again = true; again;) {
       again = false;
-      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
-        if (!id || records.get(other, id) || !records.last(other, id)) continue;
+      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) if (first(done, kind, record.id)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
+        if (!id || !first(seen, other, id) || records.get(other, id) || !records.last(other, id)) continue;
         times.add(revive(other, id));
         again = true;
       }
