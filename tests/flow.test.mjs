@@ -2110,3 +2110,275 @@ test("agents that change code run one after the other, and the others at the sam
   here.says("one", "VERDICT: APPROVE"); here.says("two", "VERDICT: APPROVE");
   assert.match(here.ok("task", "next", "--session", "s1"), /Start these agents now, at the same time/);
 });
+
+const REAL = "11111111-aaaa-bbbb-cccc-222222222222";
+/** A conversation the hooks know by its real id, which the commands also find in the environment. */
+function conversation(flow) {
+  const here = started(flow);
+  here.env.CLAUDE_CODE_SESSION_ID = REAL;
+  here.as = (session, event, more) => here.hook(event, { session_id: session, ...more });
+  here.editAs = (session, path, who) => here.as(session, "PreToolUse", { tool_name: "Edit", tool_input: { file_path: join(here.root, path) }, ...(who ? { agent_type: `toscanini-${who}` } : {}) })?.hookSpecificOutput.permissionDecisionReason ?? "";
+  here.saysAs = (session, who, text) => here.as(session, "SubagentStop", { agent_type: `toscanini-${who}`, agent_id: who, last_assistant_message: text });
+  here.begin = (title, ...more) => { const said = here.ok("task", "start", title, "--type", "feature", ...more); return { said, id: said.match(/tasks\/([^/]+)\/briefs/)[1] }; };
+  here.as(REAL, "SessionStart", { source: "startup" });
+  return here;
+}
+
+test("a task started with a session that is not this conversation warns, with the way out", () => {
+  const here = conversation();
+  const { said, id } = here.begin("Invented", "--session", "my-session");
+  assert.match(said, new RegExp(`^Warning: .*my-session.*${REAL}[\\s\\S]*toscanini task take ${id} --session ${REAL}`));
+  assert.doesNotMatch(here.begin("Mine").said, /Warning/, "without --session");
+  here.ok("task", "cancel", "no");
+  assert.doesNotMatch(here.begin("Mine too", "--session", REAL).said, /Warning/);
+  here.as("s2", "SessionStart", { source: "startup" });
+  assert.doesNotMatch(here.begin("For another conversation", "--session", "s2").said, /Warning/, "the hooks have seen it");
+  here.env.CLAUDE_CODE_SESSION_ID = "";
+  assert.doesNotMatch(here.begin("From a script", "--session", "script").said, /Warning/, "no conversation to compare with");
+});
+
+test("a task open under a wrong session is named by the refusals and goes on after take", () => {
+  const here = conversation(), { id } = here.begin("Invented", "--session", "my-session");
+  here.ok("task", "done", "clerk", "approve", "Plan A", "--session", "my-session"); here.ok("task", "next", "--session", "my-session");
+  for (const refusal of [here.editAs(REAL, "app.js", "dev"), here.no("task", "next")]) {
+    assert.match(refusal, /no open task/);
+    assert.match(refusal, new RegExp(`"Invented" \\(${id}, session my-session`));
+    assert.match(refusal, new RegExp(`only if[\\s\\S]*this conversation's own work[\\s\\S]*toscanini task take <id> --session ${REAL}[\\s\\S]*Otherwise[\\s\\S]*toscanini task start`, "i"));
+  }
+  const said = here.ok("task", "take", id);
+  assert.match(said, /session my-session/); assert.match(said, new RegExp(`toscanini task next --session ${REAL}`));
+  assert.equal(here.editAs(REAL, "app.js", "dev"), "");
+  assert.match(here.ok("task", "next"), /Step 2 of 3: build/, "nothing that was done is lost");
+  assert.match(here.ok("task", "status"), new RegExp(`clerk approved[\\s\\S]*Session ${REAL} took this task from session my-session, in the step build`));
+  assert.match(here.no("task", "next", "--session", "my-session"), /no open task/, "the old session does not act on it anymore");
+  here.saysAs("my-session", "dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next"), /Step 2 of 3: build/);
+  here.saysAs(REAL, "dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next"), /Step 3 of 3: review/);
+});
+
+test("two conversations stay apart, and take refuses what it cannot do", () => {
+  const here = conversation();
+  here.as("s2", "SessionStart", { source: "startup" });
+  const mine = here.begin("Mine").id, other = here.begin("Other", "--session", "s2").id;
+  assert.match(here.no("task", "take", other), /"Mine" is still open/);
+  assert.match(here.ok("task", "next", "--session", "s2"), /Task: Other/);
+  assert.match(here.ok("task", "take", mine), /already/);
+  assert.doesNotMatch(here.ok("task", "status"), /took this task/);
+  assert.match(here.ok("task", "list"), /Other.*session s2/);
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /"Other" \([^)]*another conversation[^)]*\)/);
+  assert.match(here.no("task", "take", mine), /is over/);
+  assert.match(here.no("task", "take", "nothing"), /no task/);
+  assert.match(here.no("task", "take"), /Say which task/);
+  here.env.CLAUDE_CODE_SESSION_ID = "";
+  assert.match(here.no("task", "take", other), /--session/);
+  assert.match(here.ok("task", "next", "--session", "s2"), /Task: Other/, "refusals change nothing");
+});
+
+test("a task that waits for the person can be taken, and still waits", () => {
+  const here = conversation(), { id } = here.begin("Asks", "--session", "wrong");
+  here.ok("task", "done", "clerk", "reject", "Which one?", "--session", "wrong"); here.ok("task", "next", "--session", "wrong");
+  here.ok("task", "take", id);
+  assert.match(here.no("task", "answer", "This", "--again"), /has not answered yet/);
+  here.as(REAL, "UserPromptSubmit", { prompt: "This" });
+  assert.match(here.ok("task", "answer", "This", "--again"), /Step 1 of 3: spec/);
+});
+
+const DURING = (name) => new RegExp(`Product code changed during ${name}, where no agent changes code: `);
+
+test("product code changed in a step where nobody changes code is told once, and stays in the report", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "lib/a.js": "a\n" });
+  here.put("app.js", "shell\n"); here.put("notes.md", "n\n"); here.put("tests/app.test.js", "t\n");
+  let said = here.turn({ clerk: "" });
+  assert.match(said, /Product code changed during spec, where no agent changes code: app\.js\. /);
+  assert.match(said, /Step 2 of 3: build/, "it does not block");
+  assert.doesNotMatch(here.next(), DURING("spec"), "told once");
+  here.put("lib/a.js", "b\n");
+  assert.doesNotMatch(here.turn({ dev: "" }), /Product code changed/, "Build is where code changes");
+  here.put("lib/a.js", "c\n"); here.put("new.js", "n\n");
+  said = here.turn({ rev: "Leaks." });
+  assert.match(said, /during review, where no agent changes code: lib\/a\.js, new\.js\. /, "also when it goes back");
+  assert.match(said, /Step 2 of 3: build/);
+  here.turn({ dev: "" });
+  const end = here.turn({ rev: "" });
+  assert.match(end, /finished/);
+  const report = read(here.root, `.toscanini/runtime/tasks/${here.id}/report.md`);
+  assert.equal(report.match(/Product code changed during/g).length, 2);
+  assert.match(report, DURING("spec")); assert.match(report, DURING("review"));
+  assert.equal(end.match(/Product code changed during/g).length, 2, "the end says it in the report only");
+});
+
+test("what the person changes while the task waits is not told as changed in the next step", () => {
+  const flow = small([step("spec", [agent("clerk")]), step("look", [agent("eye")]), build()]);
+  flow.steps[0].approval = true;
+  for (const how of ["--go-on", "--again"]) {
+    const here = atWork(flow);
+    here.turn({ clerk: "" });
+    here.put("app.js", "by hand\n");
+    here.person("Yes", how);
+    const said = here.turn({ [how === "--again" ? "clerk" : "eye"]: "" });
+    assert.doesNotMatch(said + here.next("task", "status"), /Product code changed/, how);
+  }
+  const here = atWork(flow);
+  here.put("app.js", "shell\n");
+  assert.match(here.turn({ clerk: "" }), DURING("spec"), "what changed before the question is told with it");
+  here.person("Yes", "--go-on");
+  assert.match(here.next("task", "status"), DURING("spec"));
+});
+
+test("a change while the files of a task are being chosen counts, and so does one in a project inside its repository", () => {
+  const here = place({ "shop/app.js": "one\n", "shop/AGENTS.md": "x\n", "other/b.js": "b\n" });
+  const shop = join(here.root, "shop");
+  here.studio((store) => store.createFlow(small([step("spec", [agent("clerk", { when: { globs: ["**/*.js"] } })]), build()])));
+  here.ok("init", "--flow", "Small", "--yes");
+  renameSync(join(here.root, ".toscanini"), join(shop, ".toscanini"));
+  here.git("add", "."); here.git("commit", "-qm", "toscanini");
+  const run = (...args) => { const out = here.run(["task", ...args, "--session", "s1"], { cwd: shop }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  assert.match(run("start", "X", "--type", "feature"), /task files/);
+  here.put("shop/app.js", "two\n"); here.put("other/b.js", "c\n");
+  run("files", "app.js");
+  run("done", "clerk", "approve", "ok");
+  assert.match(run("next"), /during spec, where no agent changes code: app\.js\. /);
+});
+
+test("when the files cannot be compared, the report says it is not known and `next` says nothing", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build()]));
+  here.task((task) => { task.entry = "1".repeat(40); });
+  here.put("app.js", "shell\n");
+  assert.doesNotMatch(here.turn({ clerk: "" }), /not known|Product code/);
+  assert.match(here.next("task", "status"), /not known whether product code changed during spec/);
+  here.task((task) => { task.entry = "--output=x"; });
+  assert.match(here.no("task", "next", "--session", "s1"), /task\.json cannot be used/);
+});
+
+test("a task of an earlier version, in the middle of a step, goes on", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]));
+  here.turn({ clerk: "" }); here.turn({ dev: "" });
+  here.task((task) => { delete task.entry; delete task.notices; for (const entry of task.history) delete entry.changed; });
+  assert.match(here.turn({ rev: "" }), /finished/);
+  assert.doesNotMatch(here.next("task", "status"), /Product code|not known/);
+});
+
+/** What a task that came with the repository can look like when Toscanini cannot use it. */
+const UNUSABLE = [
+  ["it names another task", () => ({ id: "other", status: "open", title: "Brought" })],
+  ["it has no flow", (id) => ({ id, status: "open", title: "Brought" })],
+  ["its steps are no list", (id) => ({ id, status: "open", title: "Brought", flow: { steps: {} }, at: 0 })],
+  ["it is in no step", (id) => ({ id, status: "waiting", title: "Brought", flow: { steps: [] }, at: 3 })],
+  ["it is not a task", () => 5],
+];
+const bring = (here, id, task) => here.put(`.toscanini/runtime/tasks/${id}/task.json`, JSON.stringify(task));
+
+test("a task that cannot be read never lets an edit through, and is no obstacle for the others", () => {
+  for (const [why, make] of UNUSABLE) {
+    const here = conversation();
+    bring(here, "brought", make("brought"));
+    assert.match(here.editAs(REAL, "app.js"), /there is no open task/, `${why}, with no task yet`);
+    const { id } = here.begin("Other", "--session", "wrong");
+    assert.match(here.editAs(REAL, "app.js"), new RegExp(`"Other" \\(${id}`), `${why}, and the ones that can be read are named`);
+    here.begin("Mine"); here.ok("task", "cancel", "stop");
+    assert.match(here.editAs(REAL, "app.js"), /the last one is finished/, `${why}, after a finished task`);
+    assert.match(here.ok("task", "list"), /Other/, why);
+    assert.match(here.no("task", "take", "brought"), /task\.json cannot be used/, why);
+  }
+});
+
+test("when the task of the conversation cannot be read the edit is refused with the reason, and nothing else blocks", () => {
+  for (const [why, make] of UNUSABLE) {
+    const here = conversation(), { id } = here.begin("Mine");
+    bring(here, id, make(id));
+    assert.match(here.editAs(REAL, "app.js", "dev"), /task\.json cannot be used[\s\S]*Delete that folder[\s\S]*toscanini task skip/, why);
+    assert.equal(here.editAs(REAL, "notes.md"), "", "documents go on");
+    for (const event of ["Stop", "SubagentStop", "UserPromptSubmit", "SessionStart"]) {
+      const out = here.run(["hook", "claude"], { input: JSON.stringify({ hook_event_name: event, session_id: REAL, cwd: here.root, agent_type: "toscanini-dev", agent_id: "dev", prompt: "Hello" }) });
+      // Only 2, or a decision in the output, blocks.
+      assert.notEqual(out.status, 2, event); assert.doesNotMatch(out.stdout, /"decision"/, event);
+    }
+    here.ok("task", "skip", "said so");
+    assert.equal(here.editAs(REAL, "app.js"), "", "there is a way out");
+  }
+  const here = conversation();
+  here.put(".toscanini/runtime/sessions/gone.json", "null"); here.begin("Other", "--session", "wrong");
+  here.put(".toscanini/runtime/sessions/wrong.json", "null");
+  assert.match(here.editAs(REAL, "app.js"), /"Other"/, "the session of another task cannot be read");
+  rmSync(join(here.root, ".toscanini/runtime"), { recursive: true }); mkdirSync(join(here.top, "away")); symlinkSync(join(here.top, "away"), join(here.root, ".toscanini/runtime"));
+  assert.match(here.editAs(REAL, "app.js"), /is a link to a place outside/);
+});
+
+test("after a finished task the commands name the one that is open elsewhere", () => {
+  const here = conversation();
+  here.begin("Mine"); here.ok("task", "cancel", "stop");
+  assert.doesNotMatch(here.ok("task", "next") + here.no("task", "ask", "What?"), /Open here/);
+  const { id } = here.begin("Other", "--session", "wrong"), named = new RegExp(`"Other" \\(${id}, session wrong[\\s\\S]*toscanini task take <id> --session ${REAL}`);
+  for (const said of [here.ok("task", "next"), here.ok("task", "status"), here.no("task", "done", "clerk", "approve", "ok"), here.no("task", "ask", "What?")]) assert.match(said, named);
+  here.ok("task", "take", id);
+  assert.doesNotMatch(here.ok("task", "next"), /Open here/);
+});
+
+test("take is refused for an invented session, and a warning also knows the id of Codex", () => {
+  const here = conversation(), { id } = here.begin("Mine");
+  assert.match(here.no("task", "take", id, "--session", "invented"), new RegExp(`This conversation is ${REAL}, not invented`));
+  assert.match(here.ok("task", "next"), /Task: Mine/);
+  const codex = conversation();
+  codex.env.CLAUDE_CODE_SESSION_ID = ""; codex.env.CODEX_THREAD_ID = REAL;
+  assert.match(codex.begin("Invented", "--session", "wrong").said, /^Warning/);
+});
+
+test("a task that is taken waits for no agent of the old session, and ends the work without the flow", () => {
+  const here = conversation();
+  here.ok("task", "skip", "said so");
+  const { id } = here.begin("Invented", "--session", "wrong");
+  here.as("wrong", "SubagentStart", { agent_type: "toscanini-clerk", agent_id: "clerk" });
+  here.ok("task", "take", id);
+  assert.equal(here.as(REAL, "Stop")?.decision, "block");
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /no open task/);
+});
+
+test("a step with an agent that changes code says nothing, also when the change comes after that agent", () => {
+  const here = atWork(small([step("build", [agent("dev", { edits: true }), agent("eye")]), checks("review", "rev")]));
+  here.says("dev", "VERDICT: APPROVE"); here.next(); here.put("app.js", "two\n");
+  here.says("eye", "VERDICT: APPROVE");
+  assert.doesNotMatch(here.next() + here.next("task", "status"), /Product code changed/);
+});
+
+test("a change in the last step is told once, in the report, with everybody who can have made it", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.put("app.js", "x\n");
+  const end = here.turn({ rev: "" });
+  assert.equal(end.match(/Product code changed during/g).length, 1);
+  assert.match(end, /A shell command, a build, the person or another conversation can do this/);
+});
+
+test("a step nobody joined is compared too, and outside Git nothing is said of it", () => {
+  const here = started(small([step("spec", [agent("clerk", { when: { globs: ["**/*.py"] } })]), build()]));
+  assert.match(here.ok("task", "start", "X", "--type", "feature", "--session", "s1"), /task files/);
+  here.put("app.js", "two\n");
+  const said = here.ok("task", "files", "app.js", "--session", "s1");
+  assert.match(said, /Step 2 of 2/); assert.match(said, DURING("spec"));
+  const outside = started(small([step("spec", [agent("clerk")]), build()]));
+  rmSync(join(outside.root, ".git"), { recursive: true, force: true });
+  outside.ok("task", "start", "X", "--type", "feature", "--session", "s1");
+  outside.says("clerk", "VERDICT: APPROVE");
+  assert.doesNotMatch(outside.ok("task", "next", "--session", "s1") + outside.ok("task", "status", "--session", "s1"), /not known/);
+});
+
+test("a repository inside the project is not known in the report, by name, and `next` does not repeat it", () => {
+  const inner = (here, dir) => { here.put(`${dir}/in.js`, "one\n"); here.git("-C", dir, "init", "-q"); here.git("-C", dir, "add", "."); here.git("-C", dir, "commit", "-qm", "in"); };
+  const flow = small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]);
+  for (const followed of [false, true]) {
+    const here = atWork(flow, (it) => { inner(it, "lib/inner"); inner(it, "tests/inner"); if (followed) { it.git("add", "."); it.git("commit", "-qm", "inner"); } });
+    here.put("lib/inner/in.js", "shell\n");
+    assert.doesNotMatch(here.turn({ clerk: "" }), /not known|Product code/);
+    here.turn({ dev: "" });
+    const end = here.turn({ rev: "" });
+    assert.match(end, /not known whether product code changed inside lib\/inner\/ during spec, review: /, `followed: ${followed}`);
+    assert.doesNotMatch(end, /tests\/inner/, "tests do not count");
+  }
+  const here = atWork(flow, (it) => inner(it, "inner"));
+  rmSync(join(here.root, "inner"), { recursive: true, force: true });
+  here.turn({ clerk: "" });
+  assert.match(here.next("task", "status"), /inside inner\/ during spec/, "one that was deleted in the step");
+  assert.doesNotMatch(atWork(flow).turn({ clerk: "" }), /repository of its own/);
+});

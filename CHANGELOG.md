@@ -5,6 +5,10 @@
 - When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
 - What one step found stays in the brief until that step passes, also when another step rejects after it.
 - In a "Pick one" Build with an agent for each folder, each developer reads which findings are first for the others, and still fixes whatever they say about its own folders. A finding from an agent that checks none of their folders goes to all.
+- A task started with a `--session` that is not this conversation warns at once, with the command that solves it. When a task is open under another session, the refusal of an edit and of `toscanini task` names it.
+- `toscanini task take <id>` gives an open task to this conversation, with what was already done, and the report says so. It is only for the conversation's own work, started under a wrong session or before the conversation was cleared. `toscanini task list` shows the session of each task.
+- When product code changes in a step where no agent changes code, for example by a shell command, `toscanini task next` says which files, and the report keeps it with the step. It stops nothing and does not say who did it. Of a repository inside the project the report says that it is not known.
+- A task in the project that cannot be read no longer lets edits through or stops the other tasks. When it is the task of the conversation, the edit is refused with the reason.
 
 ## 0.10.8
 

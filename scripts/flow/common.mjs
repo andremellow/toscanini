@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const version = readFileSync(join(packageRoot, "VERSION"), "utf8").trim();
 export const PREFIX = "toscanini-";
+/** What is not product code: anybody may write documents, and the agents of a step may write tests. */
+export const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
+export const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
 export const toscaniniHome = () => resolve(process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"));
 export const digest = (data) => createHash("sha256").update(data).digest("hex");
 export const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
