@@ -218,7 +218,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini init` | Use one of your flows in the current project. |
 | `toscanini init --classic` | Install the earlier version, with fixed agents. |
 | `toscanini update` | Bring the project up to date with its flow. |
-| `toscanini remove` | Take a flow out of the project. |
+| `toscanini remove` | Take a flow out of the project. In a terminal it asks first; `--yes` skips the question. |
 | `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
 | `toscanini upgrade` | Install a new version of Toscanini. |
 | `toscanini inspect` | Show detected stack and verification information without changing files. |
@@ -236,7 +236,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini update` | Update managed files while preserving local customizations. |
 | `toscanini doctor` | Diagnose missing or modified managed files. |
 
-Pass `--target /local/path` only when operating on a repository other than the current directory.
+Pass `--target /local/path` or `--target=/local/path` only when operating on a repository other than the current directory.
 
 ## Update safely
 

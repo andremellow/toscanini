@@ -40,7 +40,7 @@ Still up to the coding agent, or the person:
 
 ## Changes
 
-Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps the flow it started with. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, unless you add `--force`.
+Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps the flow it started with. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, unless you add `--force`. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
 
 ## The earlier version
 
