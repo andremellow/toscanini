@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 const MAX = 1024 * 1024;
 const ALL = 4 * MAX; // everything one link may bring
+const LONGEST_LINK = 2000;
 
 export function frontMatter(markdown) {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -52,7 +53,8 @@ export function localSkills(shipped, projects = [], home = homedir()) {
 }
 
 export function parseLink(link) {
-  const match = String(link).trim().match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
+  // A link has a limit, and no spaces.
+  const text = String(link).trim(), match = text.length <= LONGEST_LINK && !/\s/.test(text) && text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
   if (!match) throw new Error("Use a GitHub link, like github.com/owner/repository");
   return { repo: `${match[1]}/${match[2]}`, ref: match[3] || "HEAD", path: (match[4] || "").replace(/\/?(SKILL\.md|flow\.json)$/i, "").replace(/\/$/, "") };
 }

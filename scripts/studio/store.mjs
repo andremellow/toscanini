@@ -84,7 +84,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return readLesson(id);
   }
 
-  const lessons = () => records.list("lesson").map(lessonFrom).sort((a, b) => a.addedAt.localeCompare(b.addedAt));
+  // The dates are all written the same way, so their order as plain text is their order.
+  const lessons = () => records.list("lesson").map(lessonFrom).sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : 0));
 
   function flowRev(id) {
     const { rev, ...flow } = records.get("flow", id).body;

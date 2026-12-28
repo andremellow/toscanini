@@ -8,7 +8,8 @@ const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skill
 export const isId = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
 export function slugify(value, fallback = "item") {
-  const slug = String(value).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  // Only the start of a name is needed.
+  const slug = String(value).slice(0, 1000).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
   return slug || fallback;
 }

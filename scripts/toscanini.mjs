@@ -39,7 +39,8 @@ Usage:
   toscanini remove [--dry-run] [--yes] take Toscanini out of this project
   toscanini task --help                what your coding agent runs during a task
   toscanini setup                      prepare this computer
-  toscanini upgrade [--from github|FILE]  install a new version of Toscanini
+  toscanini upgrade [--from npm|github|FILE]
+                                       install a new version of Toscanini
   toscanini report --manifest PATH [--target PATH] [--serve] [--port PORT]
   toscanini --version
 

@@ -287,6 +287,18 @@ test("links to GitHub", async () => {
   assert.ok(asked.every((url) => /^https:\/\/(api\.github|raw\.githubusercontent)\.com\//.test(url)));
 });
 
+test("every form of a link to GitHub opens the same place", () => {
+  for (const start of ["", "http://", "https://", "https://www.", "www.", "HTTPS://"]) for (const git of ["", ".git"]) for (const [end, ref, path] of [
+    ["", "HEAD", ""], ["/", "HEAD", ""], ["?tab=readme", "HEAD", ""], ["/?a=/b#c", "HEAD", ""], ["#read/me", "HEAD", ""],
+    ["/tree/main", "main", ""], ["/tree/main/", "main", ""], ["/tree/fix#12", "fix#12", ""], ["/tree/v1.2/skills/x", "v1.2", "skills/x"], ["/tree/main/skills/x/", "main", "skills/x"],
+    ["/blob/main/SKILL.md", "main", ""], ["/blob/main/a/skill.md?plain=1#L3", "main", "a"], ["/blob/main/a/flow.json#x", "main", "a"], ["/tree/main/a?b=c", "main", "a"],
+  ]) assert.deepEqual(parseLink(` ${start}github.com/some-one/my.repo${git}${end}\n`), { repo: "some-one/my.repo", ref, path }, start + git + end);
+  for (const link of [undefined, "", "github.com/a", "github.com/a/b/issues/1", "github.com/a/b/tree/", "github.com/a/b c", "github.com/a/b/tree/main/a b", "github.com/a/b?x y", "x github.com/a/b"]) assert.throws(() => parseLink(link), /Use a GitHub link/, link);
+  const long = (size) => "github.com/a/b/tree/main/".padEnd(size, "x");
+  assert.equal(parseLink(long(2000)).path.length, 1975);
+  assert.throws(() => parseLink(long(2001)), /Use a GitHub link/);
+});
+
 test("a big repository on GitHub comes a few files at a time, and stops when it is too much", async () => {
   let now = 0, most = 0;
   const agents = Array.from({ length: 40 }, (_, at) => ({ id: `a${at}`, name: "A" })), github = (size) => async (url) => {
