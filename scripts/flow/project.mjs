@@ -11,7 +11,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync,
 import { basename, dirname, join, resolve } from "node:path";
 import { cleanFlow, cleanTests, isId } from "../studio/flow.mjs";
 import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, real, toscaniniHome, version, write } from "./common.mjs";
-import { agentsIn, technologiesOf } from "./join.mjs";
+import { folder, agentsIn, technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
 
@@ -251,7 +251,7 @@ export function apply(root, { changes, config, tools, needs }, studio) {
     }
     return true;
   });
-  if (done && config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });
+  if (done && config) remember(root, applied(root, config, studio));
   return done;
 }
 
@@ -265,6 +265,12 @@ export function ignored(root, paths) {
 
 // What each side had when this computer last wrote the project. They differ after the person kept the repository's flow.
 const memory = () => join(toscaniniHome(), "applied.json");
+/** What to remember of both sides: which flow, what the repository said of its folders then, and the folders that Studio already had. */
+export function applied(root, config, studio) {
+  const before = lastApplied(root)?.seen, places = (list) => (list ?? []).filter(({ technology }) => technology !== "other").map(({ dir }) => folder(dir));
+  const seen = (kind) => [...new Set([...(before?.[kind] ?? []), ...places(config[kind]).filter((dir) => places(studio?.[kind]).includes(dir))])];
+  return { project: flowDigest(config), studio: studio ? flowDigest(studio) : null, was: { areas: config.areas, tests: config.tests }, seen: { areas: seen("areas"), tests: seen("tests") } };
+}
 export const lastApplied = (root) => { const applied = readJson(memory(), {}); return applied[root] ?? applied[mainCheckout(root)] ?? null; };
 export function remember(root, value) {
   locked(join(toscaniniHome(), "locks"), () => write(memory(), json({ ...readJson(memory(), {}), [root]: value })));

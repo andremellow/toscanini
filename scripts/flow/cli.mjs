@@ -109,7 +109,7 @@ export async function initCommand(args) {
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null, tests: project?.tests ?? (here ? readFlow(root).tests : undefined) });
+      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project?.tests ?? (here ? readFlow(root).tests : undefined) });
       return { project, flow, config };
     };
     const { project, flow, config } = look();

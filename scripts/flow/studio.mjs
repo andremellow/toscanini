@@ -7,8 +7,8 @@ import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { learned, parseAnswers } from "./learn.mjs";
-import { apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
-import { technologiesOf } from "./join.mjs";
+import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
+import { folder, technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
 export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
@@ -55,44 +55,60 @@ export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
 
 const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
 
-/** An answer about the tests can be only in the repository: a teammate brought it, or Studio could not be opened when it was given. Studio takes
-    it when it has none, or the next change there would erase it. Gives the project as it is then. */
+const has = (list, dir) => list.some((one) => folder(one.dir) === folder(dir));
+const real = (areas) => areas.filter(({ technology }) => technology !== "other");
+const sayOf = (list, dir) => JSON.stringify((list ?? []).filter((one) => folder(one.dir) === folder(dir)).map(({ technology, command }) => technology ?? command).sort());
+/** Whether all that changed in `now` since `was` is also in `there`, folder by folder. */
+const holds = (there, was, now) => ["areas", "tests"].every((kind) => {
+  return [...(was[kind] ?? []), ...(now[kind] ?? [])].every(({ dir }) => [sayOf(was[kind], dir), sayOf(there[kind], dir)].includes(sayOf(now[kind], dir)));
+});
+
+/** An answer can be only in the repository: a teammate brought it, or Studio could not be opened when it was given. Studio takes the folders it
+    never had, or the next change there would erase them. One it had and has no more was taken out by the person, until somebody says something new of it. Where both have an answer and
+    they differ, each keeps its own, as with the rest of the flow. Gives the project as it is then. */
 export function takeAnswers(store, root, project) {
-  const here = project && readFlow(root);
-  if (!project || project.tests || !here.tests) return project;
-  const state = compare(root, studioConfig(store, project)), last = lastApplied(root), known = project.areas.map(({ dir }) => dir);
-  const saved = store.saveProject(project.id, { ...project, tests: here.tests, areas: [...project.areas, ...here.areas.filter(({ dir }) => !known.includes(dir))] }, project.rev, true);
-  const mine = flowDigest(here), studio = flowDigest(studioConfig(store, saved)), { tests: _, ...before } = here;
-  if (mine === studio) remember(root, { project: mine, studio });
-  else if (state === "project") remember(root, { ...last, studio });
-  // Only the answer is new in the repository, so what changed in Studio is all that is left to bring.
-  else if (state === "both" && last && [here.areas, here.areas.filter(({ dir }) => known.includes(dir))].some((areas) => flowDigest({ ...before, areas }) === last.project)) remember(root, { ...last, project: mine });
+  if (!project) return project;
+  const here = readFlow(root), last = lastApplied(root), seen = (kind, dir) => last?.seen?.[kind].includes(folder(dir)) && !(has(last.was?.[kind] ?? [], dir) && sayOf(last.was[kind], dir) !== sayOf(here[kind], dir));
+  const tests = project.tests ? [...project.tests, ...(here.tests ?? []).filter(({ dir }) => !has(project.tests, dir) && !seen("tests", dir))] : here.tests;
+  // Without a memory of what Studio had, only the technologies that came with an answer are surely new.
+  const isNew = ({ dir }) => !has(real(project.areas), dir) && (last?.seen ? !seen("areas", dir) : !project.tests && has(here.tests ?? [], dir));
+  const more = real(here.areas).filter(isNew), areas = [...project.areas.filter(({ dir }) => !has(more, dir)), ...more];
+  if (!more.length && (tests?.length ?? -1) === (project.tests?.length ?? -1)) return project;
+  const state = compare(root, studioConfig(store, project)), saved = store.saveProject(project.id, { ...project, areas, ...(tests ? { tests } : {}) }, project.rev, true);
+  const there = studioConfig(store, saved), now = applied(root, here, there);
+  if (now.project === now.studio) remember(root, now);
+  // Only answers are new in the repository, and Studio has them now, so what changed in Studio is all that is left to bring.
+  else if (state === "both" && last?.was && flowDigest({ ...here, tests: undefined, ...last.was }) === last.project && holds(there, last.was, here)) remember(root, { ...now, studio: last.studio });
+  else if (last) remember(root, { ...last, seen: now.seen, ...(state === "project" ? { studio: now.studio } : {}) });
   return saved;
 }
 
 /** Keeps what the coding agent said about the project, in the repository and in Studio. Gives, in words, what did not change and what did. */
 export async function learn(root, texts) {
-  const put = (config, known = config) => { const { areas, tests, kept, replaced } = learned(known, parseAnswers(root, texts, known.tests)); return { config: { ...config, areas, tests }, kept, replaced }; };
-  let said = put(readFlow(root)), here = false;
+  let said, here = false, there = false;
   try {
     await withStudio(async (store) => {
-      const project = takeAnswers(store, root, studioProject(store, root)), state = compare(root, project && studioConfig(store, project));
+      const project = takeAnswers(store, root, studioProject(store, root)), state = compare(root, project && studioConfig(store, project)), last = lastApplied(root);
       if (state === "both") throw Object.assign(new Error("The flow is different in Studio and in this repository, so nothing was kept. The person chooses one first: toscanini update --from studio, or toscanini update --from project"), { final: true });
-      // What the person corrected in Studio counts, also before it is here.
-      if (project) said = put(readFlow(root), project);
-      const last = lastApplied(root);
-      putFlow(root, said.config); here = true;
-      if (!project) { await bring(root, said.config, store, null); said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
-      const saved = store.saveProject(project.id, { ...project, areas: said.config.areas, tests: said.config.tests }, project.rev, true), studio = studioConfig(store, saved);
-      await bring(root, state === "project" ? said.config : studio, store, studio);
-      if (state === "project") remember(root, { ...last, studio: flowDigest(studio) });
+      const flow = readFlow(root), apart = !project || state === "project";
+      let answers;
+      try { answers = parseAnswers(root, texts, [...(flow.tests ?? []), ...(project?.tests ?? [])]); } catch (error) { throw Object.assign(error, { final: true }); }
+      // What the person corrected in Studio counts, also before it is here. When the repository is the newer one, each side gets the answer on top of its own.
+      said = learned(apart ? flow : project, answers);
+      const config = { ...flow, areas: said.areas, tests: said.tests };
+      putFlow(root, config); here = true;
+      if (!project) { await bring(root, config, store, null); said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
+      const { areas, tests } = apart ? learned(project, answers) : said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
+      there = true;
+      await bring(root, apart ? config : studio, store, studio);
+      if (apart) remember(root, { ...last, studio: flowDigest(studio), seen: lastApplied(root).seen });
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
     });
   } catch (error) {
     if (error.final) throw error;
     // Codex keeps commands away from the home folder. The repository has it then, and Studio takes it when it can.
-    if (!here) putFlow(root, said.config);
-    said.kept.push(`it is only in this repository for now, because Studio did not take it (${error.message})`);
+    if (!here) { const flow = readFlow(root); said = learned(flow, parseAnswers(root, texts, flow.tests)); putFlow(root, { ...flow, areas: said.areas, tests: said.tests }); }
+    said.kept.push(there ? `Toscanini could not write all its files (${error.message}), so the person runs toscanini update` : `it is only in this repository for now, because Studio did not take it (${error.message})`);
   }
   return said;
 }

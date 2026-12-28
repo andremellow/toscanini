@@ -816,3 +816,10 @@ test("a project that goes to another flow takes nothing from the first one", asy
   const { done: [{ seq }] } = await send(0, body("one", true)), { things } = await send(seq, body("two", false));
   assert.equal(JSON.parse(things[0].body).base.steps[0].after, undefined);
 });
+
+test("an earlier version that saves a project does not take away how its tests run", async () => {
+  const hub = createHub(newDrive()), tests = [{ dir: "/", command: "make test" }], old = { name: "Shop", areas: [], types: null, flow: "one", base: null, changes: { agents: {}, added: [] } };
+  const send = (seq, value) => hub.exchange("a", seq, [{ kind: "project", id: "shop", base: seq, body: JSON.stringify(value) }]);
+  const { done: [{ seq }] } = await send(0, { ...old, tests }), back = JSON.parse((await send(seq, { ...old, name: "Other" })).things[0].body);
+  assert.deepEqual([back.name, back.tests], ["Other", tests]);
+});

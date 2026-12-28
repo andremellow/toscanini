@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
+import { allow, asNow, checksFor, isHere, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./learn.mjs";
 import { about, agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
 import { digest, DOCUMENT, git, inside, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
@@ -338,7 +338,9 @@ function fixer(task) {
 /** What the flow runs on one side of a step, for the step and for each agent that joined. */
 function checksOf(root, task, step, joined, side, own = task.folders) {
   const real = task.git ? Object.keys(changed(root, task) ?? {}) : [], files = side === "after" && real.length ? real : [...(task.planned ?? []).flatMap((file) => planned(root, file)), ...real];
-  const agents = joined.map((id) => findAgent(task, id)).map((agent) => { const dirs = own?.[agent.id] ?? null; return { around: agent[side], from: agent.name, dirs: { tests: inFolders(files, dirs, Object.values(own ?? {}).flat()), check: dirs ?? [""] } }; });
+  // The closest agent runs the tests of a folder, among the ones that ask for tests.
+  const claimed = joined.filter((id) => withTests(findAgent(task, id), side)).flatMap((id) => own?.[id] ?? []);
+  const agents = joined.map((id) => findAgent(task, id)).map((agent) => { const dirs = own?.[agent.id] ?? null; return { around: agent[side], from: agent.name, dirs: { tests: inFolders(files, dirs, claimed), check: dirs ?? [""] } }; });
   return checksFor(root, [...agents, { around: step[side], from: step.name, dirs: { tests: inFolders(files), check: [""] } }], testsOf(root, task));
 }
 /** The checks that come after this step and after the next ones, as far as it can be known who will join them. */
@@ -464,7 +466,7 @@ function endsWell(root, task, step) {
     // Outside Git nobody can tell, so only the ones from before run again.
     const old = last ? [...(task.checked ?? []).filter(({ at }) => at < task.at), { at: task.at, tree: task.runs.end.tree ?? task.runs.end.seen, checks: task.runs.end.checks }].filter(({ at, tree }) => (tree && fresh ? tree !== fresh : at < task.at)) : [];
     const mine = old.some(({ at }) => at === task.at) ? [] : task.runs.end.checks.map(sameCheck);
-    for (const { checks } of old) for (const check of checks) if (!mine.includes(sameCheck(check)) && !accepted(task, "end", check) && (!check.dir || existsSync(inside(root, check.dir)))) all.set(sameCheck(check), check);
+    for (const { checks } of old) for (const check of checks) if (!mine.includes(sameCheck(check)) && !accepted(task, "end", check) && isHere(root, check.dir)) all.set(sameCheck(check), check);
     return known({ checks: [...all.values()], none: [] });
   };
   if (!task.runs?.end && asksHow(root, task, own().none)) return false;

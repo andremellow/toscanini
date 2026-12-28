@@ -57,12 +57,14 @@ export const asNow = (root, checks) => checks.map((check) => withDetail(check.di
 
 /** Two places that ask for the same command in the same folder run it once. */
 export const sameCheck = ({ dir, command }) => `${dir} ${command}`;
+/** Whether a folder is in the project. One that became a link to a place outside is not. */
+export const isHere = (root, dir) => { try { return !dir || existsSync(inside(root, dir)); } catch { return false; } };
 /** What to run for some places: `places` has, for each, what the flow says there and the folders or files it is about. `tests` is what the agent
     said of each folder of the project. `none` says where nothing runs, and `unknown` in it has the paths nobody spoke of. */
 export function checksFor(root, places, tests) {
   // An answer about a folder that is not there says nothing: the task may have taken it away, and then the one around it counts.
-  const all = new Map(), none = [], there = (dir) => { try { return !dir || existsSync(inside(root, dir)); } catch { return false; } };
-  const known = (tests ?? []).filter(({ dir }) => there(folder(dir).slice(0, -1)));
+  const all = new Map(), none = [];
+  const known = (tests ?? []).filter(({ dir }) => isHere(root, folder(dir).slice(0, -1)));
   for (const { around, from, dirs } of places) {
     const add = (check) => { if (!all.has(sameCheck(check))) all.set(sameCheck(check), { ...check, from }); };
     if (around?.tests) {
