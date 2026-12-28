@@ -66,13 +66,13 @@ export function touched(areas, files) {
   const outside = [];
   for (const file of files) {
     const path = folder(about(file)), own = dirs.filter((dir) => path.startsWith(dir)).sort((a, b) => b.length - a.length)[0];
-    // A planned folder stands for the ones inside it.
+    // A planned folder stands for the ones inside it. The rest of it is of the folder around, or outside when there is none.
     const inner = dirs.filter((dir) => dir !== path && dir.startsWith(path));
     // Of a pattern of files, only what it says is planned there: "ios/*.swift" for "**/*.swift".
     const wild = file.search(/[^/]*[*?]/), inIt = (dir) => (file.endsWith("/") ? [dir] : wild < 0 ? [file, dir] : [file, `${dir}${file.slice(wild)}`]);
     for (const dir of inner) add(dir, ...inIt(dir));
-    if (own === path || (own !== undefined && !inner.length)) add(own, file);
-    else if (!inner.length) outside.push(file);
+    if (own !== undefined) add(own, file);
+    else outside.push(file);
   }
   const at = (dir) => technologiesOf(areas.filter((area) => folder(area.dir) === dir));
   const list = dirs.filter((dir) => places.has(dir)).map((dir) => ({ dir, technologies: at(dir), files: places.get(dir) }));

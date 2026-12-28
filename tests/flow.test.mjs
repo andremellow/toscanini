@@ -1193,7 +1193,7 @@ test("a path below a file, and a pattern in place of a folder, are planned paths
     assert.deepEqual(called(here.ok("task", "files", typed, "--session", "s1")), who, typed);
   }
   const { technologies } = touched(AREAS, ["odkey/**", "odkey/**/"]);
-  assert.deepEqual(technologies, ["swift", "kotlin"], "nothing of it is outside the folders");
+  assert.deepEqual(technologies, ["swift", "kotlin"], "what is outside the folders inside is of no known technology");
   const screens = started(small([step("plan", [agent("ui", { when: { globs: ["**/*.tsx"] } })]), step("build", [agent("dev", { edits: true })])]));
   screens.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
   assert.deepEqual(called(screens.ok("task", "files", "src/*.tsx", "--session", "s1")), ["ui"], "the pattern itself still counts");
@@ -1390,13 +1390,24 @@ test("the files of a task say which technologies count", () => {
   assert.deepEqual(seen(nested, ["app/a.js"]), [["react", "node"], ["react+node"]]);
   assert.deepEqual(seen(nested, ["a.php"]), [["laravel"], ["laravel"]]);
   assert.deepEqual(seen(nested, ["app/"]), [["react", "node", "swift"], ["react+node", "swift"]]);
-  assert.deepEqual(seen([{ dir: "/", technology: "node" }, ...AREAS], ["odkey"]), [["swift", "kotlin"], ["swift", "swift", "kotlin"]], "the top is not one of the folders inside");
+  assert.deepEqual(seen([{ dir: "/", technology: "node" }, ...AREAS], ["odkey"]), [["node", "swift", "kotlin"], ["node", "swift", "swift", "kotlin"]], "the folder around a planned one counts beside the ones inside");
+  assert.deepEqual(seen(nested, ["app/ios"]), [["swift"], ["swift"]], "only the deepest one around");
+  assert.deepEqual(touched(AREAS, ["odkey"]).outside, { files: ["odkey"], technologies: ["laravel", "swift", "kotlin"] }, "with none around, the rest of a planned folder is outside");
   assert.deepEqual(seen(AREAS, ["README.md", "relay/a.php"]), [["laravel"], ["laravel"]]);
   assert.deepEqual(seen(AREAS, ["README.md"]), [[], []]);
   assert.deepEqual(touched(AREAS, ["README.md", "relay/a.php"]).outside, { files: ["README.md"], technologies: ["laravel", "swift", "kotlin"] });
   for (const [areas, files] of [[AREAS, ["relay/a.php"]], [nested, ["README.md"]], [AREAS, null], [[], ["a"]]]) assert.ok(!touched(areas, files).outside, "nothing is outside");
   for (const files of [null, []]) assert.deepEqual(touched(AREAS, files), { technologies: ["laravel", "swift", "kotlin"], files });
   assert.deepEqual(touched([], ["a"]), { technologies: null, files: ["a"] });
+});
+
+test("a planned folder with folders inside also calls the agent of the folder around it", () => {
+  const flow = small([step("build", [agent("dev-node", { edits: true, when: { technologies: ["node"] } }), agent("dev-swift", { edits: true, when: { technologies: ["swift"] } })], "pick-one")]);
+  for (const [file, who] of [["packages", ["dev-node", "dev-swift"]], ["packages/", ["dev-node", "dev-swift"]], ["packages/**", ["dev-node", "dev-swift"]], ["packages/ios", ["dev-swift"]], ["packages/common.js", ["dev-node"]]]) {
+    const here = inFolders(flow, [{ dir: "/", technology: "node" }, { dir: "packages/ios/", technology: "swift" }]);
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    assert.deepEqual(called(here.ok("task", "files", file, "--session", "s1")), who, file);
+  }
 });
 
 test("without hooks the verdicts are declared, and the report says so", () => {
@@ -2988,6 +2999,107 @@ test("a task that is taken waits for no agent of the old session, and ends the w
   assert.equal(here.as(REAL, "Stop")?.decision, "block");
   here.ok("task", "cancel", "stop");
   assert.match(here.editAs(REAL, "app.js"), /no open task/);
+});
+
+test("take gives a task back to the conversation that left it with skip", () => {
+  const here = conversation(), { id } = here.begin("Mine");
+  here.as(REAL, "SubagentStart", { agent_type: "toscanini-clerk", agent_id: "clerk" });
+  here.ok("task", "skip", "said so");
+  assert.equal(here.editAs(REAL, "app.js"), "");
+  const said = here.ok("task", "take", id);
+  assert.doesNotMatch(said, /already/); assert.match(said, /is the task of this session again/);
+  assert.match(here.editAs(REAL, "app.js"), /in the spec step/, "the flow applies again");
+  assert.equal(here.as(REAL, "Stop")?.decision, "block", "what ran before the skip is not waited for");
+  assert.match(here.ok("task", "next"), /Step 1 of 3: spec/);
+  assert.doesNotMatch(here.ok("task", "status"), /took this task/, "no other session was in it");
+  assert.match(here.ok("task", "take", id), /already/);
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /no open task/, "nothing of the skip is left");
+});
+
+test("a task left with skip is not given back while another one is open", () => {
+  const here = conversation(), { id } = here.begin("First");
+  here.ok("task", "skip", "said so"); here.begin("Second");
+  assert.match(here.no("task", "take", id), /"Second" is still open/);
+  assert.match(here.ok("task", "next"), /Task: Second/);
+  here.ok("task", "cancel", "stop"); here.ok("task", "skip", "again"); here.ok("task", "take", id);
+  assert.match(here.ok("task", "next"), /Task: First/);
+});
+
+test("take gives back a task left with skip right after another one ended, with no new skip", () => {
+  const here = conversation(), { id } = here.begin("First");
+  here.ok("task", "skip", "said so"); here.begin("Second"); here.ok("task", "cancel", "stop");
+  assert.doesNotMatch(here.ok("task", "take", id), /already/);
+  assert.match(here.ok("task", "next"), /Task: First/);
+});
+
+test("a task taken after a skip starts again with its stops and waits for no old question", () => {
+  const here = conversation(), { id } = here.begin("Mine"), stop = () => here.as(REAL, "Stop")?.decision;
+  assert.deepEqual([stop(), stop(), stop(), stop()], ["block", "block", "block", undefined]);
+  here.ok("task", "skip", "said so"); here.ok("task", "take", id);
+  assert.equal(stop(), "block", "the stops are counted again");
+  here.ok("task", "ask", "Which one?");
+  assert.equal(stop(), undefined);
+  here.ok("task", "skip", "said so"); here.ok("task", "take", id);
+  assert.equal(stop(), "block", "the question was of before the skip");
+});
+
+test("what the person said before a take is not their approval", () => {
+  const flow = small(); flow.steps[0].approval = true;
+  for (const from of [REAL, "s2"]) {
+    const here = conversation(flow);
+    here.as("s2", "SessionStart", { source: "startup" });
+    const { id } = here.begin("Plan it", "--session", from);
+    here.saysAs(from, "clerk", "Plan A.\nVERDICT: APPROVE"); here.ok("task", "next", "--session", from);
+    here.as(from, "UserPromptSubmit", { prompt: "Work without the flow for now" });
+    if (from === REAL) here.ok("task", "skip", "said so");
+    here.ok("task", "take", id);
+    assert.match(here.no("task", "answer", "approved", "--go-on"), /has not answered yet/, from);
+    here.as(REAL, "UserPromptSubmit", { prompt: "Yes, go" });
+    here.ok("task", "answer", "yes", "--go-on");
+    assert.match(here.ok("task", "status"), /Approved spec: Yes, go/);
+  }
+});
+
+test("the task a conversation left with skip is named with its take, and nothing says to end the skip", () => {
+  const here = conversation(), { id } = here.begin("First"), named = new RegExp(`"First" \\(toscanini task take ${id} --session ${REAL}\\)`);
+  here.begin("Other", "--session", "wrong");
+  here.ok("task", "skip", "said so");
+  const said = here.no("task", "next");
+  assert.match(said, named); assert.match(said, /"Other"/);
+  assert.match(said, /asked to work without the flow[\s\S]*go on without it/);
+  assert.match(said, /Only if the person asks[\s\S]*toscanini task start/);
+  assert.doesNotMatch(said, /start a new task|Start one/);
+  assert.equal(here.editAs(REAL, "app.js"), "", "the skip goes on");
+  here.begin("Second"); assert.doesNotMatch(here.ok("task", "next"), /"First"/);
+  here.ok("task", "cancel", "stop");
+  for (const text of [here.editAs(REAL, "app.js"), here.ok("task", "next"), here.no("task", "ask", "What?")]) { assert.match(text, named); assert.match(text, /only if the person asks/i); }
+  here.ok("task", "take", id); here.ok("task", "cancel", "stop");
+  assert.doesNotMatch(here.editAs(REAL, "app.js"), /"First"/);
+});
+
+test("a task of no session does not end a skip by itself, and one started after it does", () => {
+  const here = conversation(), alone = (title) => { here.env.CLAUDE_CODE_SESSION_ID = ""; const { id } = here.begin(title); here.env.CLAUDE_CODE_SESSION_ID = REAL; return id; };
+  const id = alone("Free");
+  here.ok("task", "skip", "said so");
+  assert.equal(here.editAs(REAL, "app.js"), "", "the person said to work without the flow");
+  assert.match(here.no("task", "next"), new RegExp(`"Free" \\(${id}, no session\\)`));
+  here.ok("task", "take", id); here.ok("task", "cancel", "stop"); here.ok("task", "skip", "again");
+  alone("New");
+  assert.match(here.editAs(REAL, "app.js"), /in the spec step/);
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /no open task/, "the skip ended with the new task");
+});
+
+test("skip is refused for an invented session, and says when it is for another conversation", () => {
+  const here = conversation();
+  assert.match(here.no("task", "skip", "said so", "--session", "invented"), new RegExp(`This conversation is ${REAL}, not invented`));
+  assert.match(here.editAs(REAL, "app.js"), /no open task/);
+  here.as("s2", "SessionStart", { source: "startup" });
+  assert.match(here.ok("task", "skip", "said so", "--session", "s2"), /^Session s2, not this conversation, now works without the flow/);
+  assert.match(here.editAs(REAL, "app.js"), /no open task/); assert.equal(here.editAs("s2", "app.js"), "");
+  assert.match(here.ok("task", "skip", "said so", "--session", REAL), /^This conversation now works without the flow/);
+  assert.equal(here.editAs(REAL, "app.js"), "");
 });
 
 test("a step with an agent that changes code says nothing, also when the change comes after that agent", () => {

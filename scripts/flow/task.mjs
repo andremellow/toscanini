@@ -56,28 +56,34 @@ export function openTasks(root) {
   return readdirSync(dir).map((id) => { try { return readTask(root, id); } catch { return null; } }).filter((task) => task && ["open", "waiting"].includes(task.status));
 }
 
-/** The task of a session. One started without saying its session is taken by the first session that asks. */
+/** The task of a session. One started without saying its session is taken by the first session that asks, but one that was
+    already there when the person asked this session to work without the flow is not. */
 export function sessionTask(root, session) {
   const known = readSession(root, session);
   if (known.task) return readTask(root, known.task);
-  const free = openTasks(root).filter((task) => !task.session);
+  const free = openTasks(root).filter((task) => !task.session && !(known.skip && task.started <= known.skip.at));
   if (!session || free.length !== 1) return null;
   const [task] = free;
   task.session = session;
   save(root, task);
-  saveSession(root, session, { ...known, task: task.id });
+  saveSession(root, session, { ...known, task: task.id, skip: null });
   return task;
 }
 
-/** For a refusal: the tasks open under other sessions, and when one of them may be taken. */
+/** For a refusal: the open tasks this session left with skip and the ones under other sessions, and when one of them may be taken.
+    While the skip goes on, nothing here says to start or take a task without the person. */
 export function openElsewhere(root, session) {
-  const others = openTasks(root).filter((task) => task.session !== session);
-  if (!others.length) return "";
+  const known = readSession(root, session), open = openTasks(root), others = open.filter((task) => task.session !== session);
+  const mine = open.filter((task) => task.session === session && task.id !== known.task).slice(-5).map((task) => `"${task.title}" (toscanini task take ${task.id} --session ${session})`);
+  const left = mine.length ? `This conversation left open: ${mine.join("; ")}. Go on with it only if the person asks. ` : "";
+  if (!others.length) return left;
   const whose = ({ session: other }) => (!other ? "no session" : readSession(root, other).seen ? `another conversation, session ${other}` : `session ${other}, which is not a conversation Toscanini has seen`);
-  return `Open here, but not in this conversation: ${others.slice(-5).map((task) => `"${task.title}" (${task.id}, ${whose(task)})`).join("; ")}${others.length > 5 ? `; and ${others.length - 5} more in 'toscanini task list'` : ""}. Only if one of them is this conversation's own work, started under a wrong session or before the conversation was cleared, go on with it: toscanini task take <id> --session ${session}. Otherwise somebody else may be working on it: leave it, and start a new task. `;
+  const named = `Open here, but not in this conversation: ${others.slice(-5).map((task) => `"${task.title}" (${task.id}, ${whose(task)})`).join("; ")}${others.length > 5 ? `; and ${others.length - 5} more in 'toscanini task list'` : ""}. `;
+  if (known.skip) return `${left}${named}Leave them, unless the person asks to go on with one of them here: toscanini task take <id> --session ${session}. `;
+  return `${left}${named}Only if one of them is this conversation's own work, started under a wrong session or before the conversation was cleared, go on with it: toscanini task take <id> --session ${session}. Otherwise somebody else may be working on it: leave it, and start a new task. `;
 }
 
-/** Gives an open task to the session that asks. Only a command does this, never Toscanini by itself. */
+/** Gives an open task to the session that asks, also one it left with skip. Only a command does this, never Toscanini by itself. */
 export function take(root, id, session, tool) {
   if (!id) throw new Error("Say which task: toscanini task take <id>. 'toscanini task list' shows them.");
   if (!session) throw new Error("Say which session this is, with --session");
@@ -86,13 +92,15 @@ export function take(root, id, session, tool) {
   if (!["open", "waiting"].includes(task.status)) throw new Error(`"${task.title}" is over. Start a new task.`);
   if (current && ["open", "waiting"].includes(current.status)) throw new Error(`"${current.title}" is still open in this session. Finish it first, or close it with 'toscanini task cancel "<reason>"' if the person asks.`);
   const from = task.session, next = `Run 'toscanini task next --session ${session}' to go on.`;
-  if (from === session) return `"${task.title}" is already the task of this session. ${next}`;
+  if (from === session && known.task === id && !known.skip) return `"${task.title}" is already the task of this session. ${next}`;
   const old = readSession(root, from);
-  if (old.task === id) saveSession(root, from, { ...old, task: null });
-  // The agents the old session started report to it, so nobody waits for them here.
-  Object.assign(task, { session, tool: known.tool ?? tool ?? task.tool, running: {}, stops: 0, taken: [...(task.taken ?? []), { from, to: session, step: currentStep(task).name, at: now() }] });
+  if (from !== session && old.task === id) saveSession(root, from, { ...old, task: null });
+  // The agents the old session started report to it, so nobody waits for them here. What the person was asked or said before is no answer now.
+  Object.assign(task, { session, tool: known.tool ?? tool ?? task.tool, running: {}, stops: 0, asking: null, heard: null });
+  if (from !== session) task.taken = [...(task.taken ?? []), { from, to: session, step: currentStep(task).name, at: now() }];
   save(root, task);
   saveSession(root, session, { ...known, task: id, skip: null });
+  if (from === session) return `"${task.title}" is the task of this session again, and the flow applies. ${next}`;
   return `"${task.title}" is now the task of this session. Before, it was of ${from ? `session ${from}, which cannot act on it anymore` : "no session"}. The report says so. ${next}`;
 }
 
