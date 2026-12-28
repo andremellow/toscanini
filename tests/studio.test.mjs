@@ -154,6 +154,14 @@ test("folders where Toscanini is installed are found without writing there", () 
   assert.deepEqual(installedIn([join(real, "Code/shop")], home).map(({ name }) => name), ["api"]);
 });
 
+test("the page gets no folder of this computer with the skills", async () => {
+  const { userHome, call } = await studio(), folder = join(userHome, ".claude/skills/mine");
+  mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "SKILL.md"), "Mine.");
+  const { skills } = (await call("GET", "/api/state")).body;
+  assert.ok(skills.some(({ id }) => id === "computer:mine"));
+  assert.doesNotMatch(JSON.stringify(skills), new RegExp(realpathSync(userHome)));
+});
+
 test("a bad flow is refused and leaves the saved one alone", async () => {
   const { call } = await studio();
   const flow = (await call("GET", "/api/state")).body.flows[0];

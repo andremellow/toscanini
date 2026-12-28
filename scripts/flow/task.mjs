@@ -5,12 +5,12 @@
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
-import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative as between, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
 import { agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
-import { digest, DOCUMENT, git, inside, json, locked, PREFIX, readJson, TEST, write } from "./common.mjs";
+import { digest, DOCUMENT, git, inside, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 
@@ -104,19 +104,35 @@ function log(root, task, agent, state, summary) {
 // ---- what changed in the project
 
 const OURS = /^(\.toscanini\/|\.claude\/(agents\/toscanini-|settings\.json$)|\.codex\/(agents\/toscanini-|hooks\.json$))/;
-const hashOf = (path) => { try { return statSync(path).isFile() ? digest(readFileSync(path)) : "folder"; } catch { return "gone"; } };
+/** A link that leads out of the project is only where it leads: nothing is read through it, and what was in a folder that is such a link now is gone. */
+function hashOf(root, path) {
+  const full = join(root, path);
+  try {
+    // Git writes the folder of another repository with a "/" at the end.
+    const folder = posix.dirname(path);
+    if (folder !== ".") inside(root, folder);
+    if (lstatSync(full).isSymbolicLink()) try { inside(root, path); } catch { return `link to ${readlinkSync(full)}`; }
+    return statSync(full).isFile() ? digest(readFileSync(full)) : "folder";
+  } catch { return "gone"; }
+}
 const listed = (out) => (out ?? "").split("\0").filter(Boolean);
 
 function dirty(root, base, prefix = "") {
-  const changed = git(root, ["diff", "--name-only", "--no-renames", "-z", base ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--"]);
+  const changed = git(root, ["diff", "--name-only", "--relative", "--no-renames", "-z", base ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--"]);
   if (changed === null) return null;
   const files = [...new Set([...listed(changed), ...listed(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => !OURS.test(path.startsWith(prefix) ? path.slice(prefix.length) : path)).sort();
-  return Object.fromEntries(files.map((path) => [path, hashOf(join(root, path))]));
+  return Object.fromEntries(files.map((path) => [path, hashOf(root, path)]));
 }
 /** The files this task changed, with their content now. Null outside Git, where nobody can tell. */
 function changed(root, task) {
   const all = task.git ? dirty(root, task.base) : null;
-  return all && Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
+  if (!all) return null;
+  // What was already changed before the task and is not anymore: put back, deleted, or only ignored now, and then it is the same.
+  for (const path of Object.keys(task.before)) if (!(path in all)) {
+    // Without the "/" that Git writes after the folder of another repository, so a link in its place is seen.
+    all[path] = hashOf(root, path.replace(/\/$/, ""));
+  }
+  return Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
 }
 
 /** What one look at the files may add to the person's repository. With more than this nothing is added. */
@@ -220,29 +236,38 @@ export const findAgent = (task, id) => agentsIn(task.flow).find((agent) => agent
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
-/** A planned path as Git writes it. What is not a file may be a folder, there or not yet, and patterns want its last slash. */
-function planned(root, file) {
-  const path = folder(file).slice(0, -1) || ".";
-  return ["folder", "gone"].includes(hashOf(join(root, path))) ? [path, `${path}/`] : [path];
+/** What is not there yet is a file only when its name ends like one: "v2.0", "Shop.Api" and "[...slug]" are folders. */
+function isFolder(root, path) {
+  try { return statSync(inside(root, path)).isDirectory(); } catch { return !/^\.[a-z][a-z0-9]*$/.test(extname(path)); }
 }
 
-/** A path as a person or an agent types it, from the top of the project. In a folder inside the project it can be meant from
-    there or from the top: the one that exists counts, or of a new file the one with more of its folders there, and then the closest. */
+/** A planned path as Git writes it, also by the name of where it leads when it goes through a link. A folder, there or not yet,
+    is there with its last slash too, and then it stands for any file in it. "src/**" is the folder "src". */
+function planned(root, named) {
+  const path = folder(named.replace(/(^|\/)\*\*?(\/\*\*?)*\/?$/, "/")).slice(0, -1) || ".";
+  const leads = between(real(root), real(join(root, path))).split(sep).join("/"), names = new Set([path, ...(leads && leads.split("/")[0] !== ".." && !isAbsolute(leads) ? [leads] : [])]);
+  return [...names].flatMap((name) => (path === "." || /[\\/]$/.test(named) || isFolder(root, name) ? [name, `${name}/`] : [name]));
+}
+
+/** A path as a person or an agent types it, from the top of the project. In a folder inside the project it can be meant from there
+    or from the top. The one with more of it there counts, and when it can be both, also as a new file beside others, both count. */
 function typed(root, path, cwd) {
   // Toscanini itself calls the whole project "/".
-  if (path === "/") return ".";
-  const top = realpathSync.native(root), found = [];
-  for (const base of [cwd, root]) {
+  if (path === "/") return ["."];
+  const top = realpathSync.native(root);
+  const read = (base) => {
     const full = resolve(base, path);
     let there = full;
     while (!existsSync(there) && dirname(there) !== there) there = dirname(there);
     const rest = between(there, full);
     // A link inside the project keeps its own name, as in Git. One that leads to the project is followed.
     const name = [between(root, full), between(top, join(realpathSync.native(there), rest))].find((name) => !isAbsolute(name) && name.split(sep)[0] !== "..");
-    if (name !== undefined) found.push({ name: name.split(sep).join("/") || ".", missing: rest ? rest.split(sep).length : 0 });
-  }
-  if (!found.length) throw new Error(`"${path}" is outside the project. Name files or folders inside ${root}`);
-  return found.sort((a, b) => a.missing - b.missing)[0].name;
+    return name === undefined ? null : { name: name && `${name.split(sep).join("/")}${/[\\/]$/.test(path) ? "/" : ""}`, missing: rest ? rest.split(sep).length : 0 };
+  };
+  const here = read(cwd), above = read(root);
+  if (!here && !above) throw new Error(`"${path}" is outside the project. Name files or folders inside ${root}`);
+  const found = !here ? [above] : !above?.name ? [here] : [...(here.missing <= Math.max(1, above.missing) ? [here] : []), ...(above.missing <= here.missing ? [above] : [])];
+  return [...new Set(found.map(({ name }) => name || "."))];
 }
 
 function facts(root, task) {
@@ -397,7 +422,7 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
 
 export function planFiles(root, task, files, cwd = root) {
   if (!files.length || files.some((file) => !file.trim())) throw new Error("Name the files or folders you expect to change");
-  task.planned = [...new Set([...(task.planned ?? []), ...files.map((file) => typed(root, file, cwd))])];
+  task.planned = [...new Set([...(task.planned ?? []), ...files.flatMap((file) => typed(root, file, cwd))])];
   // Somebody left out for the files may join now, if the step has not moved on.
   if (task.joined && task.at <= buildAt(task.flow) && !Object.keys(task.running).length && !task.joined.some((id) => task.results[id])) task.joined = null;
   return move(root, task);
@@ -524,7 +549,10 @@ function brief(root, task, agent) {
   const ours = (id) => task.shares[id].map((dir) => `\`${dir}\``).join(", ");
   const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
   // Not every coding agent starts the one that was asked for, so the brief can turn any helper into it.
-  const file = task.tool === "codex" ? `.codex/agents/${PREFIX}${agent.id}.toml` : `.claude/agents/${PREFIX}${agent.id}.md`;
+  // A task taken from the other tool can have agents that the flow lost, and then only the file of that tool is there.
+  const written = [`.claude/agents/${PREFIX}${agent.id}.md`, `.codex/agents/${PREFIX}${agent.id}.toml`];
+  if (task.tool === "codex") written.reverse();
+  const file = written.find((path) => existsSync(join(root, path))) ?? written[0];
   return [
     `# Brief for ${agent.name}`,
     `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step, read \`${file}\` completely first and follow it as your own.`,
@@ -579,7 +607,7 @@ Ask the person, with these findings in simple words, and end your turn. Do not d
   }
   if (task.needs === "files") return `${where}. Who joins depends on which files change.
 
-Look at the project, without changing anything, and name the files or folders you expect to change, existing or new:
+Look at the project, without changing anything, and name the files or folders you expect to change, existing or new. End a new folder with "/":
   toscanini task files <path> [<path>...]${flag}${task.areas.length ? `
 
 The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, tell the person. They add it in Toscanini Studio, in the project's settings, under "Technologies, by folder", and it counts from the next task.` : ""}`;

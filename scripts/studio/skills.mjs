@@ -32,7 +32,7 @@ function inFolder(folder, source, extra = {}) {
       const file = realpathSync(join(folder, name, "SKILL.md"));
       if (statSync(file).size > MAX) return [];
       const { name: given, description } = frontMatter(readFileSync(file, "utf8"));
-      return [{ id: `${source}:${extra.project ? `${extra.project}/` : ""}${name}`, title: titled(given || name), about: description, source, file, ...extra }];
+      return [{ id: `${source}:${extra.project ? `${extra.project}/` : ""}${name}`, title: titled(given || name), about: description, source, file, folder: realpathSync(join(folder, name)), ...extra }];
     } catch { return []; }
   });
 }

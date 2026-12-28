@@ -50,7 +50,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items.filter(hasFolder), userHome));
     // In a flow from someone else, nobody is from this team.
     const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
-    const publicSkill = ({ file, ...skill }) => skill;
+    const publicSkill = ({ file, folder, ...skill }) => skill;
 
     const routes = {
       "GET /api/state": () => {

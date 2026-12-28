@@ -1,7 +1,7 @@
 // Copies the skills a flow uses into the project, so every developer and every coding agent reads the same version.
 
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { eachOnce, skillKey, skillsFor, skillsOf } from "../studio/changes.mjs";
 import { localSkills, parseLink } from "../studio/skills.mjs";
 import { slugify } from "../studio/flow.mjs";
@@ -81,8 +81,9 @@ function foldersOf(root, written) {
     `written` has the hash of each file Toscanini wrote. A folder where a person changed one of them is frozen: nothing in it
     changes, and its entry in lock.json stays, until the change is taken back or `force` brings the origin again.
     `skills` is by version, for the agents, and `saved` is for lock.json, where a skill with only one version is under its plain
-    id. `kept` has the files of frozen folders that are changed or missing: their hash stays the old one. */
-export async function collectSkills(flow, { root, technologies, projects = [], previous = {}, written = {}, force = false, fetcher = fetch, home } = {}) {
+    id. `kept` has the files of frozen folders that are changed or missing: their hash stays the old one.
+    `reading` has the folders that agents outside the flow still read, until their task ends. */
+export async function collectSkills(flow, { root, technologies, projects = [], previous = {}, written = {}, reading = [], force = false, fetcher = fetch, home } = {}) {
   const local = localSkills(join(packageRoot, "skills"), projects, home), refs = skillRefs(flow, technologies), folders = foldersOf(root, written);
   const skills = {}, saved = {}, files = {}, problems = [], kept = [], trees = new Map();
   const version = ({ sha }) => sha ?? "latest", alone = (ref) => refs.every((other) => other === ref || skillName(other.id) !== skillName(ref.id));
@@ -107,12 +108,13 @@ export async function collectSkills(flow, { root, technologies, projects = [], p
   const stay = (dir) => { add(dir, folders[dir].own); kept.push(...folders[dir].edited, ...folders[dir].gone); };
   const serve = (ref, { key, entry: { serves, ...entry } }) => { skills[skillKey(ref)] = entry; saved[key] = { ...entry, ...(version(ref) === version(entry) ? {} : { serves: version(ref) }) }; };
   if (!force) for (const dir of taken) stay(dir);
+  const read = copies.filter(({ entry }) => reading.includes(entry.dir) && folders[entry.dir]), another = (ref, dir) => read.some(({ key, entry }) => entry.dir === dir && skillName(key) !== skillName(ref.id));
 
   for (const ref of refs) {
     const frozen = readers.get(ref), base = slugify(ref.path?.split("/").at(-1) || ref.id.split(/[:/]/).at(-1).split("@")[0], "skill");
     if (frozen && !force) { serve(ref, frozen); continue; }
     let dir = frozen?.entry.dir;
-    for (let n = 1; !dir || (!frozen && taken.has(dir)); n += 1) dir = `.toscanini/skills/${base}${n > 1 ? `-${n}` : ""}`;
+    for (let n = 1; !dir || (!frozen && (taken.has(dir) || another(ref, dir))); n += 1) dir = `.toscanini/skills/${base}${n > 1 ? `-${n}` : ""}`;
     taken.add(dir);
     const put = (found, { serves, ...info }) => {
       if (frozen) held.delete(frozen.key);
@@ -132,7 +134,8 @@ export async function collectSkills(flow, { root, technologies, projects = [], p
       } else {
         const here = local.find((item) => item.id === ref.id);
         if (!here) throw new Error("it is not on this computer");
-        put(folderFiles(dirname(realpathSync(here.file))), { title: ref.title, dir });
+        // SKILL.md can be a link of its own. Only its text comes then, never what is beside it there.
+        put({ ...folderFiles(here.folder), "SKILL.md": readFileSync(here.file) }, { title: ref.title, dir });
       }
     } catch (error) {
       if (frozen) { stay(dir); if (frozen.text) serve(ref, frozen); }
@@ -143,5 +146,12 @@ export async function collectSkills(flow, { root, technologies, projects = [], p
     }
   }
   for (const [key, { entry }] of held) saved[key] ??= entry;
+  for (const { key, entry } of read) {
+    if (Object.values(saved).some(({ dir }) => dir === entry.dir)) continue;
+    stay(entry.dir);
+    let free = key;
+    for (let n = 2; saved[free]; n += 1) free = `${key.replace(/#\d+$/, "")}#${n}`;
+    saved[free] = entry;
+  }
   return { skills, saved, files, kept, problems };
 }
