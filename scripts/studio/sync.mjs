@@ -100,16 +100,17 @@ export function createSync({ records, freeId, connect, untouched, passing = fals
     problem = tooBig.length ? `${tooBig.length === 1 ? "One thing is" : `${tooBig.length} things are`} too big to keep in your account` : "";
   }
 
-  let last = Promise.resolve(), waiting = null, at = 0;
+  let last = Promise.resolve(), waiting = null;
   return {
     /** One at a time. Whoever asks while one runs shares the next one, which sees everything written until it starts. */
     now() {
-      waiting ??= last.then(async () => { waiting = null; at = Date.now(); try { await run(); } catch (error) { problem = error.message; throw error; } });
+      waiting ??= last.then(async () => { waiting = null; try { await run(); } catch (error) { problem = error.message; throw error; } });
       last = waiting.catch(() => {});
       return waiting;
     },
-    /** For a page that keeps asking. */
-    async lately(age = 5000) { if (Date.now() - at >= age) await this.now().catch(() => {}); return this.status(); },
-    status() { const { exchange, account, ...about } = connect() ?? {}; return { on: !!exchange, ...about, changed: Number(records.note("changed") ?? 0), problem }; },
+    /** For a page that heard the number of the account is now `seq`. What came from here, or is here already, needs no new trip. */
+    async upTo(seq) { await last; if (Number(records.note("since") ?? 0) < seq) await this.now().catch(() => {}); return this.status(); },
+    pass: async () => (await connect()?.pass?.()) ?? null,
+    status() { const { exchange, account, pass, ...about } = connect() ?? {}; return { on: !!exchange, ...about, changed: Number(records.note("changed") ?? 0), problem }; },
   };
 }

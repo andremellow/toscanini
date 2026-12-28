@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Everything is written and read by the server of Studio, which does not go through these rules.
+// A page may only follow the number that grows with each change in its own account, to know when there is news.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /accounts/{account} {
+      allow get: if request.auth != null && request.auth.uid == account;
+    }
+  }
+}

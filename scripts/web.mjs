@@ -23,7 +23,7 @@ export function addresses(env = process.env, folder = fileURLToPath(new URL("../
 export function createWeb({ home = mkdtempSync(join(tmpdir(), "toscanini-web-")), site, drive, ...account }) {
   const hub = createHub(drive ?? memoryDrive()), signedIn = createAccount({ ...account, hub }), open = site && createSite(site);
   if (site && new URL(site.url).host === new URL(account.url).host) throw new Error("The site and Studio need different addresses");
-  const connect = ({ account: id, email }) => ({ account: id, email, kept: !!drive, exchange: (since, changes) => hub.exchange(id, since, changes) });
+  const connect = ({ account: id, email }) => ({ account: id, email, kept: !!drive, pass: () => hub.pass(id), exchange: (since, changes) => hub.exchange(id, since, changes) });
   return createStudio({ home, web: { connect }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
 }
 
@@ -31,8 +31,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { env } = process, port = Number(env.PORT) || 3000, { url, site } = addresses();
   // On a server a secret made up here would sign everyone out at each restart, so it has to be given.
   const secret = env.TOSCANINI_SECRET || (url.startsWith("http://localhost") ? randomBytes(32).toString("hex") : "");
-  const drive = env.FIREBASE_CREDENTIALS_BASE64 ? firestoreDrive(readCredentials(env.FIREBASE_CREDENTIALS_BASE64)) : undefined;
+  const drive = env.FIREBASE_CREDENTIALS_BASE64 ? firestoreDrive({ ...readCredentials(env.FIREBASE_CREDENTIALS_BASE64), apiKey: env.FIREBASE_API_KEY }) : undefined;
   if (!drive) console.warn("FIREBASE_CREDENTIALS_BASE64 is missing: nothing is kept after this server stops");
+  else if (!env.FIREBASE_API_KEY) console.warn("FIREBASE_API_KEY is missing: a change from elsewhere only shows when the person comes back to the page");
   const server = createWeb({ site, drive, url, clientId: env.WORKOS_CLIENT_ID, emails: (env.TOSCANINI_EMAILS ?? "").split(","), secret });
   // No address here: Laravel Cloud also reaches it over IPv6.
   server.listen(port, () => console.log(`Toscanini Studio is on the web at ${url}`));

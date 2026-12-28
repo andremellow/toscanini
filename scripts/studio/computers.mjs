@@ -59,6 +59,7 @@ export function createComputers({ hub, origin, allowed, page }) {
       if (!computer || !allowed.has(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
       if (path === "/auth/computer" && request.method === "GET") return json(200, { account: computer.account, email: computer.email });
       if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); return json(200, {}); }
+      if (path === "/api/listen" && request.method === "GET") return json(200, { pass: hub.pass(computer.account) });
       if (path !== "/api/sync" || request.method !== "POST") return json(404, { error: "Not found" });
       let asked;
       try { asked = cleanChanges(await read(request, 5 * 1024 * 1024)); } catch (error) { return json(400, { error: error.message }); }

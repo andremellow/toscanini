@@ -17,6 +17,8 @@ const pages = join(root, "studio", "dist");
 const data = (name) => JSON.parse(readFileSync(join(root, "studio", "data", name), "utf8"));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
 const DEFAULT_PORT = 4400;
+// Where the page waits for news, once the person has an account.
+const LISTENING = "https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com";
 const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
 const STORED = ["flows", "projects", "members", "lessons"];
 
@@ -53,7 +55,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
           skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
         };
       },
-      "GET /api/pulse": () => sync.lately(),
+      "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
+      "GET /api/listen": async () => ({ pass: await sync.pass() }),
       "GET /api/activity": () => Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, activity(project.path)])),
       "GET /api/found": () => ({ folders: installedIn(folders(), userHome) }),
       "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
@@ -96,7 +99,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
   const server = createServer(async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    response.setHeader("Content-Security-Policy", `default-src 'self'; connect-src 'self' ${LISTENING}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
     if (secure) response.setHeader("Strict-Transport-Security", "max-age=31536000");
     const send = (status, value) => { response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(JSON.stringify(value)); };
     try {

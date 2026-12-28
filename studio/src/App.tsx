@@ -52,22 +52,45 @@ export function App() {
   }, []);
   useEffect(() => { load(); }, [load]);
   // Something may arrive from the web, or from the computer. What is being edited here is not touched by it.
+  const arrived = useRef(false);
+  const showNews = useCallback(async () => {
+    const { dirty, busy } = queue.current;
+    if (!arrived.current || dirty.size || busy) return;
+    arrived.current = false;
+    await load(); setVersion((now) => now + 1);
+  }, [load]);
+  const look = useCallback(async (seq?: number) => {
+    if (!latest.current) return;
+    const sync = await api.news(seq);
+    if (sync.changed !== latest.current.sync.changed) arrived.current = true;
+    put((now) => ({ ...now, sync: { ...sync, changed: now.sync.changed } }));
+    await showNews();
+  }, [put, showNews]);
+  // Firestore says when there is news, so nobody keeps asking. Without it, one look each time the person comes back.
+  const ready = !!state;
   useEffect(() => {
-    let asking = false;
-    const look = async () => {
-      if (document.hidden || asking || !latest.current) return;
-      asking = true;
+    if (!ready) return;
+    let stop: (() => void) | null = null, starting = false, gone = false;
+    const start = async () => {
+      if (stop || starting || gone || document.hidden) return;
+      starting = true;
       try {
-        const sync = await api.pulse(), news = sync.changed !== latest.current.sync.changed;
-        put((now) => ({ ...now, sync: { ...sync, changed: now.sync.changed } }));
-        if (news && !queue.current.dirty.size && !queue.current.busy) { await load(); setVersion((now) => now + 1); }
-      } catch { /* the next save or load says it */ }
-      asking = false;
+        await look();
+        const { on, kept } = latest.current!.sync, { pass } = on && kept !== false ? await api.pass() : { pass: null };
+        if (pass) {
+          const { listen } = await import("./listen"), end = await listen(pass, (seq) => { look(seq).catch(() => {}); }, () => { stop = null; });
+          if (gone) end(); else stop = end;
+        }
+      } catch { /* the next time the person comes back, or the next save, tries again */ }
+      starting = false;
     };
-    const timer = setInterval(look, 8000);
-    document.addEventListener("visibilitychange", look);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", look); };
-  }, [load, put]);
+    start();
+    document.addEventListener("visibilitychange", start); addEventListener("online", start);
+    return () => { gone = true; stop?.(); document.removeEventListener("visibilitychange", start); removeEventListener("online", start); };
+  }, [ready, look]);
+  // What could not go up is tried again until it does.
+  const stuck = !!state?.sync.problem;
+  useEffect(() => { if (!stuck) return; const timer = setInterval(() => look().catch(() => {}), 30_000); return () => clearInterval(timer); }, [stuck, look]);
   useEffect(() => { const change = () => setRoute(readRoute()); addEventListener("hashchange", change); return () => removeEventListener("hashchange", change); }, []);
 
   // Every edit is saved on its own, one request at a time, always with the newest version of what changed.
@@ -87,9 +110,12 @@ export function App() {
         } catch (error) { jobs.dirty.add(key); jobs.halted = true; throw error; }
       }
       setStatus("saved");
+      // On a computer it goes up after it is saved, and the page only learns here if that failed.
+      if (latest.current!.sync.on && !latest.current!.web) look(0).catch(() => {});
     } catch (error) { setStatus("failed"); setProblem(messageOf(error)); }
     jobs.busy = false;
-  }, [put]);
+    showNews();
+  }, [put, look, showNews]);
   const save = useCallback((key: string) => {
     queue.current.dirty.add(key);
     if (!autoNow.current) { setStatus("unsaved"); return; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, statSync } from "node:fs";
+import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -164,11 +164,12 @@ test("a computer is connected by the person, on the web, and both Studios show t
   if (process.platform !== "win32") assert.equal(statSync(join(home, "account.json")).mode & 0o777, 0o600);
 
   // The whole way: change it on the web, and see it in the Studio of the computer. And back.
-  const pulse = () => call(here, "GET", "/api/pulse");
-  await pulse();
+  const news = () => call(here, "GET", "/api/news");
+  assert.deepEqual(JSON.parse((await call(here, "GET", "/api/listen")).text), { pass: null });
+  await news();
   const flow = (await state(url, cookie)).flows[0];
   assert.equal((await call(url, "PUT", `/api/flows/${flow.id}`, { cookie, body: { rev: flow.rev, flow: { ...flow, name: "Changed on the web" } } })).status, 200);
-  await new Promise((done) => setTimeout(done, 5100)); await pulse();
+  await news();
   const now = await state(here);
   assert.deepEqual([now.flows[0].name, now.sync.on, now.sync.email, now.sync.problem], ["Changed on the web", true, "me@example.com", ""]);
   await call(here, "POST", "/api/members", { body: { member: { name: "Bia" } } });
@@ -195,4 +196,41 @@ test("the Firebase key signs in to Google and is never repeated in a message", a
   assert.equal(asked[1][1], "Bearer t");
   const claim = JSON.parse(Buffer.from(new URLSearchParams(asked[0][2]).get("assertion").split(".")[1], "base64url"));
   assert.deepEqual([claim.iss, claim.scope], ["a@p.example", "https://www.googleapis.com/auth/datastore"]);
+});
+
+test("a page hears its own account with a short token, and asks again only for what it does not have", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const given = { project: "p", email: "a@p.example", key: privateKey.export({ type: "pkcs8", format: "pem" }) };
+  assert.equal(createHub(firestoreDrive(given)).pass("user_1"), null);
+  const { token, ...pass } = createHub(firestoreDrive({ ...given, apiKey: "public" })).pass("user_1"), [head, body, mark] = token.split(".");
+  assert.deepEqual(pass, { project: "p", apiKey: "public", path: "accounts/user_1" });
+  assert.ok(verify("RSA-SHA256", Buffer.from(`${head}.${body}`), publicKey, Buffer.from(mark, "base64url")));
+  const { uid, iss, sub, iat, exp } = JSON.parse(Buffer.from(body, "base64url"));
+  assert.deepEqual([uid, iss, sub, exp - iat], ["user_1", given.email, given.email, 3600]);
+
+  let trips = 0;
+  const hub = createHub(memoryDrive()), store = openStore(temporary("home"));
+  closing.push(() => store.close());
+  const sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => { trips += 1; return hub.exchange("user_1", ...asked); } }) });
+  store.createMember({ name: "Ana" });
+  await sync.now();
+  const before = trips;
+  await sync.upTo(1); assert.equal(trips, before);
+  await sync.upTo(99); assert.equal(trips, before + 1);
+});
+
+test("the rules let an account follow its own number, and nothing else", { skip: !emulator && "needs the Firestore emulator" }, async () => {
+  const project = `demo-${randomBytes(4).toString("hex")}`, root = `http://${emulator}/v1/projects/${project}/databases/(default)/documents`;
+  const rules = await fetch(`http://${emulator}/emulator/v1/projects/${project}:securityRules`, { method: "PUT", body: JSON.stringify({ rules: { files: [{ name: "firestore.rules", content: readFileSync(new URL("../firestore.rules", import.meta.url), "utf8") }] } }) });
+  assert.equal(rules.status, 200);
+  const drive = firestoreDrive({ project, emulator }), hub = createHub(drive), body = JSON.stringify({ name: "Ana" });
+  for (const account of ["user_1", "user_2"]) await hub.exchange(account, 0, [{ kind: "member", id: "ana", base: 0, body }]);
+  await hub.addComputer("mark", { account: "user_1", email: "me@example.com", name: "", at: "" });
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url"), now = Math.floor(Date.now() / 1000);
+  const tokenOf = (uid) => `${part({ alg: "none", typ: "JWT" })}.${part({ iss: `https://securetoken.google.com/${project}`, aud: project, sub: uid, user_id: uid, iat: now, exp: now + 3600, auth_time: now, firebase: { sign_in_provider: "custom", identities: {} } })}.`;
+  const as = async (uid, path, options = {}) => (await fetch(`${root}${path}`, { ...options, headers: { "Content-Type": "application/json", ...(uid ? { Authorization: `Bearer ${tokenOf(uid)}` } : {}) } })).status;
+  assert.equal(await as("user_1", "/accounts/user_1"), 200);
+  const seq = { method: "PATCH", body: JSON.stringify({ fields: { seq: { integerValue: "9" } } }) };
+  const refused = [["user_2", "/accounts/user_1"], [null, "/accounts/user_1"], ["user_1", "/accounts"], ["user_1", "/accounts/user_1/things"], ["user_1", "/accounts/user_1/things/member:ana"], ["user_1", "/accounts/user_2/things/member:ana"], ["user_1", "/computers/mark"], ["user_1", "/accounts/user_1", seq], ["user_1", "/accounts/user_2", seq], ["user_1", "/accounts/user_1", { method: "DELETE" }]];
+  for (const [uid, path, options] of refused) assert.equal(await as(uid, path, options), 403, `${uid} ${options?.method ?? "GET"} ${path}`);
 });

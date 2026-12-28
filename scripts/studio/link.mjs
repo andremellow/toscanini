@@ -25,7 +25,7 @@ export function readLink(home) { try { const link = JSON.parse(readFileSync(file
 /** For sync.mjs. Read every time, so signing in or out counts while Studio is open. */
 export const connectWith = (home, options) => () => {
   const link = readLink(home);
-  return link && { account: `${link.url} ${link.account}`, email: link.email, address: link.url, exchange: (since, changes) => ask(link, "POST", "/api/sync", { since, changes }, options) };
+  return link && { account: `${link.url} ${link.account}`, email: link.email, address: link.url, pass: async () => (await ask(link, "GET", "/api/listen", undefined, options)).pass, exchange: (since, changes) => ask(link, "POST", "/api/sync", { since, changes }, options) };
 };
 
 export async function login(home, { url = usual(), show = () => {}, wait = 2000, tries = 300, ...options } = {}) {

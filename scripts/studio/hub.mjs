@@ -1,5 +1,6 @@
 // The copy every place shares. It keeps one document per thing, and hands out one growing number per account,
-// so a place only has to ask "what came after this number?". Only the server on the web talks to it.
+// so a place only has to ask "what came after this number?". Only the server on the web writes it or reads what is in it.
+// A page can listen to the number of its own account, and nothing else: that is how it knows, without asking, that there is news.
 
 /** One number per account orders everything. `drive` reads and writes documents, all of a write or none of it. */
 export function createHub(drive) {
@@ -27,6 +28,7 @@ export function createHub(drive) {
       const news = await drive.after(`${place(account)}/things`, since), known = new Set(news.map(({ kind, id }) => `${kind}:${id}`));
       return { done, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))] };
     },
+    pass: (account) => drive.pass?.(account, place(account)) ?? null,
     computer: async (mark) => (await drive.read([`computers/${mark}`]))[0],
     addComputer: (mark, value) => drive.write([[`computers/${mark}`, value]]),
     removeComputer: (mark) => drive.write([[`computers/${mark}`, null]]),

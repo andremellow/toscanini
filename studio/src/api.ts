@@ -3,6 +3,8 @@ import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skil
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
 /** What keeps this place equal to the account. `changed` grows when something arrives from elsewhere. */
 export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string };
+/** What lets this page hear Firestore. The key is public; the token is short and only for this account. */
+export type Pass = { project: string; apiKey: string; path: string; token: string; emulator?: string; signInEmulator?: string };
 export type State = {
   version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
   skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
@@ -28,7 +30,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   state: () => call<State>("GET", "/api/state"),
-  pulse: () => call<Sync>("GET", "/api/pulse"),
+  /** What is new, up to a number of the account. Without it, whatever there is. */
+  news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
+  pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
   activity: () => call<Activity>("GET", "/api/activity"),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
