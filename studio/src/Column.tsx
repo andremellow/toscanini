@@ -1,4 +1,4 @@
-import type { FlowView } from "./Canvas";
+import { sidesOf, type FlowView } from "./Canvas";
 import { labelsOf, modeOf } from "./labels";
 import { joining, listed, rejectStep, type Step } from "./model";
 import { Face, Icon } from "./ui";
@@ -35,6 +35,7 @@ export function Column({ selected, onSwitch, onSelect, onAdd, onMode, onStep, ..
               })}
               <button type="button" className="fill" aria-label={`Add an agent to ${step.name}`} onClick={() => onAdd(last ? { beside: last.id } : { step: step.id })}><Icon name="plus" />Add an agent</button>
               {backs.length > 0 && <p className="returns">If rejected, back to {listed(backs)}</p>}
+              {sidesOf(step).length > 0 && <button type="button" className="your-ok beside-mark" onClick={() => onStep(step.id)}>{sidesOf(step).join(". ")}</button>}
               {step.approval && (!last || inside > 0) && <button type="button" className="your-ok" onClick={() => onStep(step.id)}>Then it waits for your OK</button>}
             </section>
           </div>

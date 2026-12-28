@@ -46,7 +46,8 @@ export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finishe
 export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finished: boolean) {
   const name = stepName(flow, visit.step), rejected = visit.state === "passed" ? visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted) : stoppers(flow, visit), against = listed(rejected.map(({ id }) => findAgent(flow, id)?.name ?? id));
   const by = visit.answers.at(-1);
-  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? `You asked for ${name} again` : `You sent it back to ${stepName(flow, visit.to)}`) : `${against || name} sent it back to ${stepName(flow, visit.to)}`;
+  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? `You asked for ${name} again` : `You sent it back to ${stepName(flow, visit.to)}`) : `${visit.checked ? `The check after ${name} failed and` : against || name} sent it back to ${stepName(flow, visit.to)}`;
+  if (visit.state === "waiting" && visit.checked) return `A check in ${name} waits for you`;
   if (visit.state === "waiting") return visit.question === "approval" ? `${name} is done and waits for your OK` : `${against || name} rejected it, and it waits for you`;
   if (visit.state === "cancelled") return `It was stopped in ${name}`;
   if (visit.state === "open") return `It is in ${name} now`;

@@ -89,6 +89,8 @@ describe("the way a task took", () => {
     expect(outcome(flow, visit("plan", "waiting", [["architect", "approve"]], { question: "approval" }), undefined, false)).toBe("Plan is done and waits for your OK");
     expect(outcome(flow, visit("review", "waiting", [["p1-hunter", "reject"]], { question: "rejected" }), undefined, false)).toBe("P1 Hunter rejected it, and it waits for you");
     expect(outcome(flow, visit("plan", "cancelled", []), undefined, false)).toBe("It was stopped in Plan");
+    expect(outcome(flow, visit("build", "back", [["developer", "approve"]], { to: "build", checked: true }), undefined, false)).toBe("The check after Build failed and sent it back to Build");
+    expect(outcome(flow, visit("build", "waiting", [], { question: "rejected", checked: true }), undefined, false)).toBe("A check in Build waits for you");
     // Nobody rejected it: the person sent it back, so it is from the whole step.
     expect(ranIn(flow, [visit("review", "back", [["code-review", "approve"], ["p1-hunter", "approve"]], { to: "build" })], 0, false).lit?.agents).toEqual(["code-review", "p1-hunter"]);
   });

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { labelsOf, modeOf, type View } from "./labels";
-import { backTo, findAgent, joining, type Agent, type Place, type Step } from "./model";
+import { backTo, beside, findAgent, joining, type Agent, type Place, type Step } from "./model";
 import { Face, Icon, pageScale } from "./ui";
 
 const NODE_H = 50, ROW_GAP = 22, TOP = 52, EDGE = 7, RAIL = 24; // EDGE: how far a step's box reaches past its agents
@@ -18,11 +18,17 @@ export type FlowView = View & {
   /** The flow being edited takes all the room there is, and can be zoomed. Elsewhere it is a picture as wide as its place. */
   zoomable?: boolean;
   selected: string | null;
+  /** The step whose panel is open. */
+  openStep?: string | null;
   /** While one type of work is shown, every agent gets a switch for it. */
   onSwitch: (id: string, on: boolean) => void;
   onSelect: (id: string | null) => void; onAdd: (where: Place) => void; onMove: (id: string, where: Place) => void; onMode: (step: Step) => void;
   onStep: (id: string) => void; onMoveStep: (id: string, gap: number) => void;
 };
+
+/** What a step has before and after it, in words, and in the one word there is room for. */
+export const sidesOf = (step: Step) => [step.before && `Before: ${beside(step.before)}`, step.after && `After: ${beside(step.after)}`].filter((text) => !!text);
+const sideMark = ({ before, after }: Step) => (before?.tests || after?.tests ? "Tests" : before?.check || after?.check ? "Check" : "Note");
 
 const SMALLEST = 0.4, LARGEST = 3;
 /** How big the drawing is: all of it in the room there is, but not too small to read, nor huge because it is short. */
@@ -30,7 +36,7 @@ export const fitting = (room: { width: number; height: number }, width: number, 
 /** A step of the buttons: the next round number, 10% apart. */
 export const zoomStep = (scale: number, way: 1 | -1) => Math.max(SMALLEST, Math.min(LARGEST, (way > 0 ? Math.floor(scale * 10 + 1.01) : Math.ceil(scale * 10 - 1.01)) / 10));
 
-export function Canvas({ ran, zoomable = false, flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
+export function Canvas({ ran, zoomable = false, flow, project, task, running, selected, openStep = null, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ width: 1200, height: Infinity, outer: 0 });
@@ -45,7 +51,7 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
   }, []);
 
   const { steps } = flow;
-  const nodeW = selected ? 142 : 152, gapW = selected ? 38 : 46, endW = selected ? 50 : 66;
+  const tight = !!(selected || openStep), nodeW = tight ? 142 : 152, gapW = tight ? 38 : 46, endW = tight ? 50 : 66;
   const rows = Math.max(3, ...steps.map((step) => step.agents.length));
   const bodyH = rows * NODE_H + (rows - 1) * ROW_GAP, middle = TOP + bodyH / 2;
   const width = endW * 2 + steps.length * nodeW + (steps.length + 1) * gapW;
@@ -104,14 +110,14 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
     held.current = null;
     element.scrollLeft += (all.left + across * all.width - x) / page; element.scrollTop += (all.top + down * all.height - y) / page;
   }, [scale]);
-  // The panel of an agent takes room, so in a flow zoomed by hand the agent may end behind it.
+  // The panel takes room, so in a flow zoomed by hand what it is about may end behind it.
   useLayoutEffect(() => {
-    const node = selected && zoomable && box.current!.querySelector('.node[aria-pressed="true"]');
+    const node = tight && zoomable && box.current!.querySelector('.node[aria-pressed="true"], .group.open');
     if (!node) return;
     const seen = box.current!.getBoundingClientRect(), it = node.getBoundingClientRect(), page = pageScale(box.current!), edge = 24 * page;
     const off = (from: number, to: number, start: number, end: number) => (from < start + edge ? from - start - edge : to > end - edge ? to - end + edge : 0) / page;
     box.current!.scrollLeft += off(it.left, it.right, seen.left, seen.right); box.current!.scrollTop += off(it.top, it.bottom, seen.top, seen.bottom);
-  }, [selected, room.outer]); // not the room inside, which also changes when a scrollbar appears while zooming
+  }, [selected, openStep, room.outer]); // not the room inside, which also changes when a scrollbar appears while zooming
   const turned = useRef((_: WheelEvent) => {});
   turned.current = (event) => {
     // Two fingers that open or close on a trackpad arrive as a wheel with Control.
@@ -158,7 +164,7 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
           onDragStart={(event) => { dragged.current = agent.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", agent.id); }}
           onDragEnd={() => { dragged.current = null; setOver(""); }}
           onDragOver={allow(agent.id)} onDrop={drop({ beside: agent.id })}>
-          <Face face={agent.face} color={joins ? agent.color : "#77777C"} size={selected ? 24 : 28} />
+          <Face face={agent.face} color={joins ? agent.color : "#77777C"} size={tight ? 24 : 28} />
           <span className="words"><strong>{agent.name}</strong><span className={`sub ${tone}`}>{sub}</span></span>
           {tag && <span className={["tag", here && "here", type && "short"].filter(Boolean).join(" ")} title={all || undefined}>{tag}</span>}
         </button>
@@ -187,13 +193,14 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
             const explain = step.mode === "pick-one" ? "Only the one that fits each folder runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits each folder.`;
             return (
               <div key={step.id}>
-                <div className={["group", many && step.mode === "pick-one" && "one", empty && "empty", over === step.id && "over"].filter(Boolean).join(" ")} onDragOver={allow(step.id)} onDrop={drop({ step: step.id })} style={{ left: left(at) - EDGE, top: top - 16, width: nodeW + EDGE * 2, height: h + 24 }} />
+                <div className={["group", many && step.mode === "pick-one" && "one", empty && "empty", openStep === step.id && "open", over === step.id && "over"].filter(Boolean).join(" ")} onDragOver={allow(step.id)} onDrop={drop({ step: step.id })} style={{ left: left(at) - EDGE, top: top - 16, width: nodeW + EDGE * 2, height: h + 24 }} />
                 <div className="head" style={{ left: left(at) - 10, top: top - 44, width: nodeW + 20 }}>
                   <button type="button" className="step-name" draggable title={`${step.name}. Drag to move this step, click to edit it.`} aria-label={`Edit the step ${step.name}`} onClick={() => onStep(step.id)}
                     onDragStart={(event) => { dragged.current = STEP + step.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", STEP + step.id); }} onDragEnd={() => { dragged.current = null; setOver(""); }}>{step.name}</button>
                   {many ? <button type="button" className="mode" title={explain} aria-label={`${step.name}: ${mode}. ${explain}`} onClick={() => onMode(step)}>{skipped ? "Skipped" : mode}<Icon name="swap" /></button> : skipped && <span className="quiet">Skipped</span>}
                 </div>
                 {step.approval && !skipped && <button type="button" className="your-ok" style={{ left: left(at) - EDGE, top: bottom(step) - 6 }} title={`After ${step.name}, the task stops until you say OK. Click to change it.`} onClick={() => onStep(step.id)}>Your OK</button>}
+                {(step.before || step.after) && <button type="button" className="your-ok beside-mark" style={{ left: left(at) + nodeW + EDGE, top: bottom(step) - 6 }} title={sidesOf(step).join(". ")} aria-label={`${step.name}. ${sidesOf(step).join(". ")}`} onClick={() => onStep(step.id)}>{sideMark(step)}</button>}
                 {empty && <button type="button" className="fill" style={{ left: left(at), top, width: nodeW, height: NODE_H }} aria-label={`Put an agent in ${step.name}`} onDragOver={allow(step.id)} onDrop={drop({ step: step.id })} onClick={() => onAdd({ step: step.id })}><Icon name="plus" />Empty</button>}
               </div>
             );

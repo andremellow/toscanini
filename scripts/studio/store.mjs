@@ -37,6 +37,7 @@ const EARLIER = [
   "ynAWriMJHrKiQ_O8jrZmxp_okwRl3QYp6aJGI_-lyXg", // 0.10.0
   "ptrCcLCUsvBpHS7AvZIE3UqpDmJvwI8KgPFGCbWWE5g", // 0.10.1
   "LUoYz9RklMG6vPIvjH1mMcfZX5Joi63S3FJrL8zkiLg", // 0.10.2 to 0.10.6
+  "5Vg_KRkM-U2p11FC8cuDF1gD52HUukmxxtB7iW8bWaI", // 0.10.7 to 0.10.9
 ];
 
 export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8")), { passing = false } = {}) {
@@ -295,7 +296,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         for (const project of this.projects().items) {
           const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
           if (!used([...agentsOf(base), ...now])) continue;
-          const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, ...own } = leave(all); return { ...change, ...own }; };
+          const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, before, after, ...own } = leave(all); return { ...change, ...own }; };
           writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
         }
         for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);

@@ -25,6 +25,26 @@ To compare, Toscanini keeps the changed files at the start and at the end of a s
 
 With the same copies, Toscanini sees when product code changed during a step where no agent changes code, for example by a shell command. The next `toscanini task next` tells the main agent once, with the files, and the report keeps it with the step. It is a notice and stops nothing: a build, the person or another conversation can change files too, and Toscanini does not say who did it. Documents and tests do not count, as in the edit hook. What changes while the task waits for the person is not counted in the next step. When the files cannot be compared, the report says that it is not known. It says the same, by name, of each repository inside the project, because Toscanini does not compare the files in it. `toscanini task next` does not repeat this at each step.
 
+## Before and after
+
+A step and an agent can each have something before and something after. Click the name of a step in Studio, or open "Before & after" in an agent. On each side there can be:
+
+- an instruction, in Markdown. The agent reads it: the one of the step first, then its own. "Before" comes ahead of its instructions, and "after" is the last thing it reads before it says how it ended. An instruction is a request, and an agent can miss it.
+- the project's tests. Toscanini finds the command in the project's own files, such as `package.json`, `composer.json`, `Cargo.toml` or `Package.swift`, and runs it in the folders the task touches. A folder without tests uses those of the closest folder around it.
+- a command of yours, in one line. The one of a step runs at the top of the project, and the one of an agent in the folders that are its own, when there is one agent for each folder.
+
+Toscanini runs the last two itself and reads how they ended, so no agent can say that tests pass when they do not. The flow that comes with Toscanini runs the project's tests after Build. A flow you already have does not change by itself: turn it on in its Build step.
+
+- When a check before a step fails, the step does not start, and the task asks the person.
+- When a check after a step fails, the task goes back to that step if someone in it edits code, or else to the closest one before it that does, with what the check said. It then comes through every step after that one again. The third time in the same step it asks the person. It also asks when a command does not end in 30 minutes, or when no step edits code.
+- In the last step, what comes after the steps that edit code runs again if any file changed since. With the same files, what passed does not run twice.
+- The checks that come after a step that edits code also run once before anyone changes the code. What already failed then does not stop the task: who reviews gets both results to compare, and the report says so.
+- When a program is missing, or no tests are found, nothing stops and the report says that nothing ran.
+
+A command can come with a repository, or with a flow from someone else. So Toscanini asks the person before it runs one for the first time on a computer, and again when the command, its folder or the script behind it in `package.json` or `composer.json` changes. The yes is recorded with `toscanini task answer "<their words>" --go-on` and kept in `~/.toscanini/checks.json`, never in the project. With `--without` the task goes on, the command does not run, and the report says so. A yes covers the command, not what the project's files do when it runs, so give it only in a project you trust.
+
+A check runs apart from the coding agent. `toscanini task next` waits for it up to a minute and a half, and then asks to be run again. Nobody edits with the edit tools while it runs. The report has a part called "Checked by Toscanini", with each command and how it ended.
+
 ## The session of a task
 
 A task belongs to one conversation, by its session id, and the hooks look for that id. Without `--session` the commands use the id of the conversation. When a task starts with another one, which no conversation here has, `toscanini task start` warns. When an edit or a command finds no task for its session, the refusal names the tasks open under other sessions. After a finished task, `toscanini task next` and the other commands name them too.
@@ -49,12 +69,13 @@ With the hooks running:
 - product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can. When Toscanini cannot read the task of the conversation, the edit is refused with the reason;
 - a verdict is read from the subagent's own last message, or from the report it hands back with Claude Code's `SubagentHandback` tool, so the main agent cannot give it for them. When both have a verdict, the first one counts;
 - a task that waits for the person goes on only after a message from them;
+- tests and commands set before or after a step are run by Toscanini, and a failure decides where the task goes, whatever the agents said;
 - the main agent is sent back to work, up to three times in a row, when it tries to stop in the middle of a task.
 
 Still up to the coding agent, or the person:
 
 - files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
-- how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
+- how well an agent works. Toscanini knows that it ran and what it said, not whether it was right. An approval with nothing else in it counts;
 - the type of work, which the main agent chooses and tells the person;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
 - Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;

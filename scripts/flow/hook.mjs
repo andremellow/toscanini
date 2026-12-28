@@ -40,6 +40,7 @@ function beforeEdit(root, input, tool) {
     return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""} in this conversation, ${session}. ${openElsewhere(root, session)}Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
   }
   if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
+  if (task.needs === "checks") return `Toscanini is running a check with the files as they are, so nobody changes them now. Run 'toscanini task next --session ${session}', which waits for its end.`;
   const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
   // Codex does not say which subagent makes an edit, so there the step is checked and the agent is not.
   const unknown = tool === "codex" && !input.agent_type;

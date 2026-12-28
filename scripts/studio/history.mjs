@@ -73,14 +73,14 @@ function visitsOf(task, now = Date.now()) {
     start = end;
     return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
   };
-  const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back } : {}));
+  const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
   if (step && task.status !== "finished") {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
     last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0 })));
-    if (task.status === "waiting") last.question = task.question?.approval ? "approval" : "rejected";
+    if (task.status === "waiting") Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
   }
   return visits;

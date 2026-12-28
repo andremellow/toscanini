@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
 import { labelsOf } from "./labels";
-import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, clashes, countChanges, createTouched, diff, findAgent, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -368,5 +368,36 @@ describe("the skills of someone", () => {
     const only = place(empty, newAgent(empty, "Dev", { more: [skill("z")] }), { gap: 0 });
     expect(notes(only)).toEqual([]);
     expect(notes(patchAgent(only, "dev", { more: [] })).map(({ text }) => text)).toEqual(["Dev has no skill or instruction yet"]);
+  });
+});
+
+describe("before and after", () => {
+  const flow = starter as unknown as Flow, find = (now: Flow, id: string) => now.steps.find((step) => step.id === id)!;
+  it("runs the project's tests after Build in the flow that comes with Toscanini", () => {
+    expect(find(flow, "build").after).toEqual({ tests: true });
+  });
+  it("keeps only what is used, and what the person is still typing", () => {
+    expect(setAround(undefined, { text: "Read this. " })).toEqual({ text: "Read this. " });
+    expect(setAround({ text: "a", tests: true }, { tests: false })).toEqual({ text: "a" });
+    expect(setAround({ check: "npm test" }, { check: " " })).toBeUndefined();
+    expect(beside({ text: "a", tests: true, check: "npm run lint" })).toBe("an instruction, the project's tests and npm run lint");
+    expect(beside({})).toBe("");
+  });
+  it("sends a failure to who edits files", () => {
+    expect(fixerOf(flow, find(flow, "qa"))?.id).toBe("build");
+    expect(fixerOf(flow, find(flow, "plan"))).toBeUndefined();
+  });
+  it("is one more thing a project can have on its own, and take away", () => {
+    const own = patchAgent(flow, "qa", { after: { check: "npm run e2e" } }), changes = JSON.parse(JSON.stringify(diff(flow, own)));
+    expect(changes.agents).toEqual({ qa: { after: { check: "npm run e2e" } } });
+    expect(findAgent(applyChanges(flow, changes), "qa")!.after).toEqual({ check: "npm run e2e" });
+    const without = JSON.parse(JSON.stringify(diff(own, flow)));
+    expect(beside(findAgent(applyChanges(own, without), "qa")!.after)).toBe("");
+    const quiet = JSON.parse(JSON.stringify(diff(flow, patchStep(flow, "build", { after: undefined }))));
+    expect(find(applyChanges(flow, quiet), "build").after).toBeUndefined();
+  });
+  it("joins two steps with what both had", () => {
+    const twice = patchStep(flow, "qa", { name: "Build", before: { text: "b" }, after: { tests: true, check: "x" } }), one = find(joinSteps(twice, "Build"), "build");
+    expect([one.before, one.after]).toEqual([{ text: "b" }, { tests: true, check: "x" }]);
   });
 });

@@ -106,6 +106,13 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .fill { display: flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 12px; background: none; color: var(--quiet); font-size: 13px; } .fill:hover { background: #f1f1f3; color: var(--ink); } .head .quiet { font-size: 12px; }
 .mode { flex: none; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid #c4c4ca; border-radius: 12px; background: #fff; font-size: 12px; } .mode:hover { border-color: var(--ink); }
 .your-ok { height: 18px; padding: 0 7px; border: 0; border-radius: 9px; background: var(--ink); color: #fff; font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.beside-mark { transform: translateX(-100%); background: #dfe8ff; color: #1d44a8; } .box .beside-mark { transform: none; height: auto; min-height: 40px; padding: 8px 14px; line-height: 1.4; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.group.open { border: 1.5px solid var(--ink); }
+.step-hero { background: #3d3f4a; } .step-hero input.name { margin-top: 2px; }
+.in-order { position: relative; } .below.in-order { background: #f3f3f6; } .beside { position: relative; margin: 0 0 14px; padding: 14px 16px; border-radius: 14px; background: #fff; } .beside:not(:last-of-type)::after { content: ""; position: absolute; left: 28px; bottom: -14px; width: 1.5px; height: 14px; background: #a5a5ad; } .below .beside h3 { margin: 0 0 8px; overflow-wrap: anywhere; } .beside .stack { margin: 8px 0; } .beside .stack > select { width: 100%; } .beside .check { align-items: flex-start; padding: 10px 0 4px; } .beside .check input { flex: none; margin: 1px 0 0; }
+.in-order .beside:first-child { margin-top: 0; } .choices + .in-order { margin-top: 14px; }
+.works-here { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 10px; background: none; text-align: left; } .works-here:hover { background: #f1f1f3; } .works-here strong { font-weight: 600; } .works-here > span { min-width: 0; overflow-wrap: anywhere; } .works-here .quiet { display: block; }
+.peek .aside { margin-top: 8px; color: #1d44a8; overflow-wrap: anywhere; }
 .stops { margin-top: 8px; font-weight: 600; }
 .nothing { left: 0; right: 0; text-align: center; color: var(--quiet); }
 .gap .hot { position: absolute; width: 1px; height: 1px; overflow: visible; opacity: 0; pointer-events: none; transition: opacity 0.12s; }

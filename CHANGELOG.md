@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.
+- The flow that comes with Toscanini runs the project's tests after Build. A flow you already have stays as it is: turn it on in its Build step. Toscanini asks you before it runs a command for the first time on each computer, and again when it changes.
+- Studio: a step opens in the side panel, like an agent, and not in a window. It shows the step in order: before, who works in it, after, and your OK. Upgrade the server first and then every computer of the account: an earlier version does not show or run what comes before and after.
 - History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.

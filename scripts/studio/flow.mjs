@@ -3,7 +3,7 @@
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
 const SOURCES = ["toscanini", "computer", "project", "catalog", "github"];
-const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skills: 40 };
+const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skills: 40, command: 1000 };
 
 export const isId = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
@@ -64,6 +64,21 @@ export function cleanWhen(value) {
   return when;
 }
 
+// What comes before and after an agent or a step. Only the parts that are used are there.
+//   text    an instruction, for who works there
+//   tests   Toscanini runs the project's own tests
+//   check   Toscanini runs this command
+export function cleanAround(value) {
+  const around = {}, given = value ?? {}, words = optional(given.text, "instruction", LIMIT.instructions), check = optional(given.check, "command", LIMIT.command).trim();
+  if (words.trim()) around.text = words;
+  if (given.tests === true) around.tests = true;
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(check)) throw new Error("A command is one line, without hidden characters");
+  if (check) around.check = check;
+  return around;
+}
+const bothSides = (value) => Object.fromEntries(["before", "after"].map((side) => [side, cleanAround(value[side])]).filter(([, around]) => Object.keys(around).length));
+const hasSides = (one) => Boolean(one.before || one.after);
+
 // What happens when an agent rejects: the task goes back to a step ("step:<id>"), stops and asks, or only gets a warning.
 // The step may be gone or come later by now. That is shown on the screen, not refused.
 const BACK = "step:";
@@ -101,6 +116,7 @@ export function cleanAgent(value) {
     instructions: optional(value.instructions, "instructions", LIMIT.instructions),
     rules: list(value.rules ?? [], "rules", LIMIT.rules).map((rule) => ({ level: oneOf(rule.level, LEVELS, "rule level"), text: text(rule.text, "rule", 1000) })),
     member: isId(value.member) ? value.member : "",
+    ...bothSides(value),
   };
 }
 /** Someone of the team: who they are and all they bring to any flow. */
@@ -128,6 +144,7 @@ export function cleanFlow(value) {
     mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"),
     agents: list(step.agents, "step agents").map(agentIn),
     ...(step.approval === true ? { approval: true } : {}),
+    ...bothSides(step),
   }));
   const types = list(value.types ?? TYPES, "types of work", 40).map((type) => ({ id: id(type.id, "type of work"), name: text(type.name, "type of work") }));
   const bench = list(value.bench ?? [], "bench").map(agentIn);
@@ -145,20 +162,23 @@ export function cleanFlow(value) {
     types,
     steps,
     bench,
+    // Stays also when the last one is taken away: a flow that comes back without it was saved by a version that drops them.
+    ...(value.around === true || [...steps, ...agents].some(hasSides) ? { around: true } : {}),
   };
 }
 
 /** What a project changes in one agent: only the parts that are there. */
 function cleanPart(value) {
   // An empty list of more skills is a choice: this project does not want the ones of the flow.
-  const all = { more: [], ...cleanAgent({ id: "agent", name: "", ...value }) };
+  // The same for what comes before and after.
+  const all = { more: [], before: {}, after: {}, ...cleanAgent({ id: "agent", name: "", ...value }) };
   return Object.fromEntries(Object.entries(all).filter(([key]) => Object.hasOwn(value, key)));
 }
 function cleanLayout(value) {
   let count = 0;
   const ids = (given, name) => { if ((count += given?.length ?? 0) > LIMIT.agents * 2) throw new Error("This project has too many agents"); return list(given, name, LIMIT.agents * 2).map((one) => id(one, name)); };
   return {
-    steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), agents: ids(step.agents, "step agents") })),
+    steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), ...bothSides(step), agents: ids(step.agents, "step agents") })),
     bench: ids(value.bench, "bench"), seen: list(value.seen, "agents seen", 5000).map((one) => id(one, "agents seen")),
   };
 }
@@ -172,8 +192,24 @@ export function cleanProject(value) {
   const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
   if (agents.length > LIMIT.agents) throw new Error(`A project can change at most ${LIMIT.agents} agents`);
   const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
-  return {
-    name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base,
-    changes: { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) },
-  };
+  const cleaned = { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) };
+  const own = [...Object.values(cleaned.agents), ...cleaned.added, ...(cleaned.layout?.steps ?? [])].some(hasSides);
+  return { name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
+}
+
+/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. Whoever still
+    has them puts them back, in what is still there. */
+export function keepAround(kind, mine, arrived) {
+  if (!mine || !arrived) return arrived;
+  const back = (list, from) => list.map((one) => { const old = from.find((other) => other.id === one.id); return old ? { ...one, ...bothSides(old) } : one; });
+  const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
+  if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
+  if (kind !== "project") return arrived;
+  // `base` is another version of the flow when the project took a new one, and then it is not the one from here.
+  const inAll = (given, old) => { const agents = (one) => [...one.steps.flatMap((step) => step.agents), ...one.bench], from = agents(old); return old.around && !given.around ? { ...flow(given, old), steps: back(given.steps, old.steps).map((step) => ({ ...step, agents: back(step.agents, from) })), bench: back(given.bench, from) } : given; };
+  const base = inAll(arrived.base, mine.base);
+  if (!mine.around || arrived.around) return base === arrived.base ? arrived : { ...arrived, base };
+  const { agents, added, layout } = arrived.changes, old = mine.changes, kept = { ...agents };
+  for (const [id, part] of Object.entries(old.agents)) { const sides = Object.fromEntries(["before", "after"].filter((side) => part[side]).map((side) => [side, part[side]])); if (Object.keys(sides).length) kept[id] = { ...kept[id], ...sides }; }
+  return { ...arrived, around: true, base, changes: { ...arrived.changes, agents: kept, added: back(added, old.added), ...(layout ? { layout: { ...layout, steps: back(layout.steps, old.layout?.steps ?? []) } } : {}) } };
 }
