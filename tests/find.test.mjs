@@ -305,3 +305,10 @@ test("the skill of this computer and the guide say how to find one, and who adds
   assert.match(guide, /<h2>Give one to an agent<\/h2><ol>.*<\/ol>\n<p>[^\n]*<code>toscanini skills search<\/code>[^\n]*in Studio[^\n]*<a href="\/skills\.txt">[^\n]*<\/p>/);
   assert.ok(existsSync("site/skills.txt"));
 });
+
+test("the README and the website install the same package, and both say that the tests are not run", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"), install = "npm install -g maestro-toscanini\ntoscanini setup";
+  for (const path of ["README.md", "site/index.html", "site/guide/index.html"]) assert.ok(read(path).includes(install), path);
+  for (const path of ["site/index.html", "site/guide/index.html", "site/faq/index.html"]) assert.doesNotMatch(read(path), /github:andremellow|not on npm/, path);
+  for (const path of ["README.md", "docs/flows.md", "site/guide/checks/index.html", "site/faq/index.html"]) assert.match(read(path), /does not check it: an approval without/, path);
+});

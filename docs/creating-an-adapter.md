@@ -1,5 +1,7 @@
 # Creating an adapter
 
+> This page is about [the earlier version](earlier-version.md), installed with `toscanini init --classic`. A flow from Studio works differently: see [Using a flow in a project](flows.md).
+
 An adapter teaches Toscanini about an ecosystem. It does not replace the core workflow, lower a quality gate, or install an application framework.
 
 Use an adapter when several repositories can benefit from the same detection and guidance. Use an [extension](adapters.md#community-extensions) when the behavior is specific to one organization or project.

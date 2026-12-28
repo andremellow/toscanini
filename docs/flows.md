@@ -55,6 +55,7 @@ Still up to the coding agent, or the person:
 
 - files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
 - how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
+- running the tests. An agent does it, when its instructions or its skill say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts;
 - the type of work, which the main agent chooses and tells the person;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
 - Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;
@@ -76,4 +77,4 @@ These commands only read, and search and list need no connection. A project that
 
 ## The earlier version
 
-Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.
+Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them, and [this page](earlier-version.md) explains them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.
