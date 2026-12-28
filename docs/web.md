@@ -11,7 +11,7 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 - A change on the web reaches the computer at once while Studio is open there, and at the start of the next task when it is not. Nobody keeps asking: Firestore tells the open page that there is news, and only then it is fetched, once.
 - A change on the computer goes up when it is saved. Without internet everything keeps working, and goes up later.
 - When the same thing was changed in both places, both stay: the one from here becomes a copy with its own name. For a project, the shared one is in use and Studio asks which one stays. On the web, the page asks before it saves. An edit wins over a deletion, and what it needs comes back with it.
-- Where a project is on the computer, its code and what its tasks did never leave it. The names of the folders inside a project that have a technology, like `api`, do.
+- Where a project is on the computer, its code and what its tasks did never go to the web. The names of the folders inside a project that have a technology, like `api`, do.
 - What was synced with one account goes to another one only after a yes in the terminal.
 - On a second computer, `toscanini init` in a terminal asks if the folder is one of the projects that came from the first. Without a terminal, `--project NAME` connects it and `--project new` keeps them apart.
 
