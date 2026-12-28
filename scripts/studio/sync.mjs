@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { applyChanges } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
+import { sizeOf } from "./limits.mjs";
 
 /** What was changed here was also changed somewhere else, and only the person can choose. */
 export class Conflict extends Error {}
@@ -92,7 +93,7 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     size = 0;
     for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) {
       const key = `${kind}:${record.id}`, change = { kind, id: record.id, body: KINDS[kind].read(record, records) }, before = records.mark(kind, record.id);
-      here.add(key); size += change.body.length;
+      here.add(key); size += passing ? sizeOf(kind, change.body) : 0;
       if (aside.has(key) || markOf(change.body) === before?.mark) continue;
       if (passing && isUntouched(change)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
@@ -160,19 +161,31 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     if (kind === "flow") KINDS.flow.write(records, id, { flow: body, agents: [...body.steps.flatMap((step) => step.agents), ...body.bench].map((agent) => records.last("agent", `${id}/${agent}`).body) });
     else if (kind === "lesson") records.put("lesson", id, body, parent);
     else KINDS[kind].write(records, id, body);
-    if (kind === "project") for (const other of records.deletedAt("flow", updatedAt)) if (other.body.project === id) revive("flow", other.id);
     return updatedAt;
   }
   /** An edit wins over a deletion, so what it needs comes back too, from what this place still remembers. */
   function mend() {
-    // Nothing leaves while this runs, so each thing is read once, and looked up once however many need it.
-    const times = new Set(), done = new Set(), seen = new Set(), first = (set, kind, id) => !set.has(`${kind}:${id}`) && !!set.add(`${kind}:${id}`);
-    for (let again = true; again;) {
-      again = false;
-      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) if (first(done, kind, record.id)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
-        if (!id || !first(seen, other, id) || records.get(other, id) || !records.last(other, id)) continue;
-        times.add(revive(other, id));
-        again = true;
+    // Nothing leaves while this runs, so each thing is read once, and looked up once however many need it. `back` is what came
+    // back and was not looked at yet, and `own` the flows of each project that were deleted at one moment.
+    const times = new Set(), seen = new Set(), back = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, []])), own = new Map();
+    const bring = (kind, id) => { back[kind].push(id); return revive(kind, id); };
+    const ownFlows = (project, time) => {
+      if (!own.has(time)) {
+        const found = new Map();
+        for (const { id, body } of records.deletedAt("flow", time)) if (body.project) { if (!found.has(body.project)) found.set(body.project, []); found.get(body.project).push(id); }
+        own.set(time, found);
+      }
+      return (own.get(time).get(project) ?? []).filter((id) => !records.get("flow", id));
+    };
+    for (let all = true; all || Object.values(back).some((ids) => ids.length); all = false) for (const kind of Object.keys(KINDS)) {
+      const ids = back[kind].splice(0).sort();
+      for (const record of all ? records.list(kind) : ids.map((id) => records.get(kind, id))) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
+        if (!id || seen.has(`${other}:${id}`)) continue;
+        seen.add(`${other}:${id}`);
+        if (records.get(other, id) || !records.last(other, id)) continue;
+        const time = bring(other, id);
+        times.add(time);
+        if (other === "project") for (const flow of ownFlows(id, time)) bring("flow", flow);
       }
     }
     // The lessons deleted together with them too. Not what was deleted for another reason: a lesson does not bring a project back.
@@ -240,7 +253,7 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     },
     /** For a page that heard the number of the account is now `seq`. What came from here, or is here already, needs no new trip. */
     async upTo(seq) { await last; if (Number(records.note("since") ?? 0) < seq) await this.now().catch(() => {}); return this.status(); },
-    /** How much there is here, the last time it was read. */
+    /** How much there is here on the web, the last time it was read, counted as the account does. */
     size: () => size,
     touch,
     /** Grows when something came from elsewhere. */

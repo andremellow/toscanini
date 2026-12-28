@@ -29,7 +29,7 @@
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio: an answer that takes long no longer takes back what was typed meanwhile. When something was also changed elsewhere, the page asks which one stays.
 - An agent can have at most 40 skills.
-- Limits for long requests. A link to GitHub can have at most 2,000 characters.
+- Studio and the website answer soon, however long a link, an address, a name or a date is, however many agents are the same teammate, and however much comes back after it was deleted. In an account on the web, each agent and each step counts as 500 bytes more than its text. A link to GitHub can have at most 2,000 characters.
 - Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
 - `toscanini remove`, `update` and `doctor` use the project named in `--target=PATH`. Before, only `--target PATH` worked, and the other form changed the project of the current folder.
 - The commands of the earlier version accept `--target=PATH` too.

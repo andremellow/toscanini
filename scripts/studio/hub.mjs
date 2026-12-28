@@ -3,9 +3,9 @@
 // A page can listen to the number of its own account, and nothing else: that is how it knows, without asking, that there is news.
 
 import { randomBytes } from "node:crypto";
-import { createLimit } from "./limits.mjs";
+import { createLimit, sizeOf } from "./limits.mjs";
 
-// Anyone can make an account, so each one has a size. Nobody working normally gets near it.
+// Anyone can make an account, so each one has a size (sizeOf in limits.mjs). Nobody working normally gets near it.
 const MOST_THINGS = 2000, MOST_BYTES = 10 * 1024 * 1024;
 // What was deleted leaves a small mark, so every place hears about it. Those are counted too, much more loosely.
 const MARKS_PER_THING = 10;
@@ -14,7 +14,6 @@ const DAY = 24 * 60 * 60_000, READS = 15_000, WRITES = 5000, STRANGERS = 10_000;
 const MOST_COMPUTERS = 20;
 // A little more than a page may listen with one pass.
 const PASS = 65 * 60_000;
-const sizeOf = (thing) => Buffer.byteLength(thing?.body ?? "");
 const alive = (thing) => !!thing && thing.body !== null;
 
 /** One number per account orders everything. `drive` reads and writes documents, all of a write or none of it. */
@@ -60,10 +59,11 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
           const { kind, id, base, body, at: when } = change, saved = now[at];
           if (saved && saved.body === body) { done.push({ kind, id, seq: saved.seq }); return; }
           if ((saved?.seq ?? 0) !== base) { refused.push(saved ?? { kind, id, seq: 0, body: null }); return; }
-          const more = sizeOf(change) - sizeOf(saved), isNew = alive(change) && !alive(saved);
+          const more = sizeOf(kind, body) - sizeOf(kind, saved?.body), isNew = alive(change) && !alive(saved);
           // Making room always works, also in an account that is already over.
           if ((more > 0 && bytes + more > mostBytes) || (isNew && things - gone >= mostThings) || (!saved && things >= mostThings * MARKS_PER_THING)) { full.push({ kind, id }); return; }
-          seq += 1; bytes += more; things += saved ? 0 : 1;
+          // What was saved before agents and steps counted took less than it gives back now.
+          seq += 1; bytes = Math.max(0, bytes + more); things += saved ? 0 : 1;
           gone = Math.max(0, gone + (alive(change) ? 0 : 1) - (saved && !alive(saved) ? 1 : 0));
           writes.push([thing(account, change), { kind, id, seq, body, ...(body === null && when ? { at: when } : {}) }]); done.push({ kind, id, seq });
         });

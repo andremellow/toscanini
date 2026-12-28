@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { createStudio } from "../scripts/studio.mjs";
 import { activity, inspectFolder, installedIn } from "../scripts/studio/projects.mjs";
+import { applyChanges } from "../scripts/studio/changes.mjs";
+import { slugify } from "../scripts/studio/flow.mjs";
 import { check, isPrivate } from "../scripts/studio/network.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
@@ -289,6 +291,42 @@ test("every form of a link to GitHub opens the same place", () => {
   const long = (size) => "github.com/a/b/tree/main/".padEnd(size, "x");
   assert.equal(parseLink(long(2000)).path.length, 1975);
   assert.throws(() => parseLink(long(2001)), /Use a GitHub link/);
+});
+
+// Work that grows with the square of the length takes far more than this at this size, and work that does not takes a few milliseconds.
+const LONG = 200_000, soon = (work) => { const start = performance.now(); work(); const took = performance.now() - start; assert.ok(took < 2000, `${Math.round(took)} ms`); };
+const accents = (pair) => `a${pair.repeat(LONG / 2)}`;
+
+test("a link of any length is answered soon", () => {
+  soon(() => assert.throws(() => parseLink(`github.com/a/b/tree/${"?".repeat(LONG)} x`), /Use a GitHub link/));
+});
+
+test("a name of any length gets its id soon, and the usual ones get the same as before", () => {
+  soon(() => assert.equal(slugify(accents("\u0301\u0316")), "a"));
+  assert.deepEqual(["  Revisão de código! ", "--a--", "", "x".repeat(300)].map((name) => slugify(name)), ["revisao-de-codigo", "a", "item", "x".repeat(48)]);
+});
+
+test("lessons come in the order they were written, soon with any date", () => {
+  const store = openStore(mkdtempSync(join(tmpdir(), "studio-"))), { id } = store.createMember({ name: "Ana" }), records = openRecords(store.database);
+  const dates = { a: "2026-03-01T00:00:00.000Z", b: accents("\u0301\u0316"), c: accents("\u0316\u0301"), d: "2026-01-01T00:00:00.000Z" };
+  for (const [name, addedAt] of Object.entries(dates)) records.put("lesson", name, { text: name, project: "", addedAt }, id);
+  soon(() => assert.deepEqual(store.lessons().map(({ text }) => text), ["d", "a", "b", "c"]));
+  records.close(); store.close();
+});
+
+test("new steps of the flow keep their place in a project, without reading all of it again for each one", () => {
+  const many = (name, count) => Array.from({ length: count }, (_, at) => `${name}${at}`), step = (id, agents) => ({ id, name: id, agents }), empty = { agents: {}, added: [] };
+  const base = { steps: [step("a", [{ id: "1" }]), step("b", [{ id: "2" }]), step("c", [{ id: "3" }])], bench: [] };
+  const { steps } = applyChanges(base, { ...empty, layout: { steps: [step("mine", []), step("a", ["1"]), step("last", [])], bench: [], seen: ["1"] } });
+  assert.deepEqual(steps.map(({ id }) => id), ["mine", "a", "b", "c", "last"]);
+  let reads = 0;
+  const counted = many("s", 100).map((id) => ({ ...step(id, [{ id }]), get id() { reads += 1; return id; } }));
+  assert.equal(applyChanges({ steps: counted, bench: [] }, { ...empty, layout: { steps: many("mine", 100).map((id) => step(id, [])), bench: [], seen: [] } }).steps.length, 200);
+  assert.ok(reads < 100_000, `${reads} reads`);
+  reads = 0;
+  const seen = new Proxy(many("x", 100), { get: (list, key) => { reads += 1; return list[key]; } });
+  assert.equal(applyChanges({ steps: [], bench: many("a", 100).map((id) => ({ id })) }, { ...empty, layout: { steps: [], bench: [], seen } }).bench.length, 100);
+  assert.ok(reads < 1000, `${reads} reads`);
 });
 
 test("a big repository on GitHub comes a few files at a time, and stops when it is too much", async () => {
