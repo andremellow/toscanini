@@ -34,12 +34,11 @@
     var anim = null, state = "ready", loading = null, turn = 0;
     var show = function (next) {
       state = next; still.style.visibility = next === "playing" || next === "done" ? "hidden" : "visible";
-      play.hidden = next === "loading" || next === "broken";
-      play.textContent = next === "playing" ? "Skip the intro" : next === "done" ? "Play the intro again" : "Play the intro";
+      play.hidden = next !== "playing";
     };
     var script = function () { return new Promise(function (ok, no) { if (window.lottie) return ok(); var s = document.createElement("script"); s.src = "/assets/lottie.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); };
     var load = function () { return loading || (loading = Promise.all([script(), fetch("/assets/intro.json").then(function (r) { if (!r.ok) throw new Error("intro"); return r.json(); })])); };
-    var start = function (wait) {
+    var start = function () {
       var mine = ++turn; if (anim) { anim.destroy(); anim = null; }
       show("loading");
       var late = setTimeout(function () { if (mine === turn) { turn++; show("ready"); } }, 8000);
@@ -48,14 +47,50 @@
         anim = window.lottie.loadAnimation({ container: stage, renderer: "svg", loop: false, autoplay: false, animationData: JSON.parse(JSON.stringify(got[1])) });
         anim.addEventListener("complete", function () { if (mine === turn) show("done"); });
         var go = function () { if (mine === turn) { show("playing"); anim.goToAndPlay(0, true); } };
-        if (!wait || !window.IntersectionObserver) return go();
+        if (!window.IntersectionObserver) return go();
         var eye = new IntersectionObserver(function (seen) { if (seen.some(function (x) { return x.isIntersecting; })) { eye.disconnect(); go(); } }, { threshold: 0.4 });
         show("ready"); eye.observe(stage);
       }).catch(function () { clearTimeout(late); if (mine === turn) { loading = null; show("broken"); } });
     };
-    play.addEventListener("click", function () { if (state === "playing") { anim.goToAndStop(anim.totalFrames - 1, true); show("done"); } else start(false); });
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) show("ready"); else start(true);
+    var skip = function () { if (state === "playing") { anim.goToAndStop(anim.totalFrames - 1, true); show("done"); } else if (state !== "done") { turn++; show("ready"); } };
+    play.addEventListener("click", function () { skip(); $("#music").focus(); });
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) show("ready"); else start();
+
+    // The whole intro, with its music. Browsers only allow sound after a click, so it never starts by itself.
+    var film = $("#film"), music = $("#music"), again = $("#again"), said = $("#filmsay"), Sound = window.AudioContext || window.webkitAudioContext;
+    if (film.showModal) {
+      var sound = null, tune = null, reel = null, voice = null, take = 0, files = null;
+      var get = function (name, how) { return fetch("/assets/" + name).then(function (r) { if (!r.ok) throw new Error(name); return r[how](); }); };
+      var stop = function () { take++; if (voice) { try { voice.stop(); } catch (e) { /* it had ended */ } voice = null; } if (reel) { reel.destroy(); reel = null; } };
+      var roll = function () {
+        stop(); var mine = take; again.hidden = true; said.textContent = "Loading";
+        if (Sound && !sound) sound = new Sound();
+        if (sound) sound.resume();
+        // Without the music the film still plays, and says so
+        if (!files) files = Promise.all([script(), get("ident.json", "json"), sound ? get("ident.mp3", "arrayBuffer").then(function (data) { return new Promise(function (ok, no) { sound.decodeAudioData(data, ok, no); }); }).catch(function () { return null; }) : null]);
+        files.then(function (got) {
+          if (mine !== take) return;
+          tune = got[2]; said.textContent = tune ? "" : "The music did not load.";
+          if (!tune) files = null;
+          reel = window.lottie.loadAnimation({ container: $("#screen"), renderer: "svg", loop: false, autoplay: false, animationData: JSON.parse(JSON.stringify(got[1])) });
+          reel.addEventListener("complete", function () { if (mine === take) again.hidden = false; });
+          if (tune) { voice = sound.createBufferSource(); voice.buffer = tune; voice.connect(sound.destination); voice.start(); }
+          reel.goToAndPlay(0, true);
+        }).catch(function () { files = null; if (mine === take) { said.textContent = "The intro did not load. Check your connection and try again."; again.hidden = false; } });
+      };
+      music.hidden = false;
+      music.addEventListener("click", function () { skip(); film.showModal(); document.documentElement.style.overflow = "hidden"; roll(); });
+      again.addEventListener("click", function () { roll(); $("#leave").focus(); });
+      $("#leave").addEventListener("click", function () { film.close(); });
+      film.addEventListener("close", function () { stop(); said.textContent = ""; document.documentElement.style.overflow = ""; });
+      // In another tab the picture stops and the music would go on alone
+      document.addEventListener("visibilitychange", function () { if (document.hidden && film.open) film.close(); });
+    }
   }
+
+  // A link to one question opens it
+  var openOne = function () { var one = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); if (one && one.tagName === "DETAILS") { one.open = true; one.scrollIntoView(); } };
+  addEventListener("hashchange", openOne); openOne();
 
   // The catalog
   var list = $("#list");
