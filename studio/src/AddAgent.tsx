@@ -70,7 +70,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       <div className="pane">{kind === "skill"
         ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
         : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
-      {kind === "skill" && <Chosen skill={skill} onClear={() => setSkill(null)} />}
+      {kind === "skill" && <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />}
       {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
       <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>{kind === "skill" && !skill ? "Add without a skill" : "Add to flow"}</button></form>
     </Dialog>
@@ -81,11 +81,12 @@ export function TechSelect({ label, taken, onPick }: { label: string; taken: str
   return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 
-export function ChangeSkill({ state, agent, technology, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; technology: string | null; onClose: () => void; onPick: (skill: Skill) => void }) {
+export function ChangeSkill({ state, agent, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; onClose: () => void; onPick: (skill: Skill) => void }) {
   const [skill, setSkill] = useState<Skill | null>(null);
   return (
-    <Dialog title={`Pick a skill for ${agent.name}` + (technology ? ` in ${techName(technology)}` : "")} onClose={onClose}>
+    <Dialog title={`Pick a skill for ${agent.name}`} onClose={onClose}>
       <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
+      <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
       <div className="row foot end-row"><button type="button" className="solid" disabled={!skill} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
     </Dialog>
   );

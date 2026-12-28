@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
-import { createTouched, merge, addType, agentsOf, applyChanges, asMember, clashes, countChanges, diff, findAgent, follow, intoNewStep, isBehind, joining, joinSteps, matches, newAgent, moveStep, news, NO_CHANGES, notes, nudge, patchAgent, patchStep, place, reason, rejectProblem, removeAgent, removeStep, removeType, repeated, renameType, setWhen, skillsFor, stepsBefore, switchType, typesOf, usualReject, worksIn, type Flow, type Member, type Project } from "./model";
+import { labelsOf } from "./labels";
+import { NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, clashes, countChanges, createTouched, diff, findAgent, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -68,6 +69,36 @@ describe("who joins", () => {
     expect(removeType(removeType(more, "refactor"), "small-fix").steps).toEqual(flow.steps);
     expect(isBehind(project(flow, flow), addType(flow, "Refactor"))).toBe(true);
     expect(news(flow, addType(flow, "Refactor"))).toEqual(["the types of work changed"]);
+  });
+  it("follows many skills at once, each always, for a technology or for the rest", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const });
+    const list = [{ skill: skill("solid"), for: "" }, { skill: skill("laravel"), for: "laravel" }, { skill: skill("forms"), for: "laravel" }, { skill: skill("any"), for: REST }, { skill: skill("clean"), for: "" }];
+    const agent = newAgent(flow, "Architect", withSkills(list));
+    const ids = (technologies: string[]) => skillsFor(agent, technologies).map((s) => s.id).toSorted();
+    expect(ids(["laravel"])).toEqual(["clean", "forms", "laravel", "solid"]);
+    expect(ids(["go"])).toEqual(["any", "clean", "solid"]);
+    expect(ids(["laravel", "go"])).toEqual(["any", "clean", "forms", "laravel", "solid"]);
+    expect(withSkills(skillsOf(agent))).toEqual(withSkills(list));
+    const general = withSkills([{ skill: skill("a"), for: "" }, { skill: skill("b"), for: "" }]);
+    expect([general.skill!.id, general.more!.map((s) => s.id)]).toEqual(["a", ["b"]]);
+    // Adding one for a technology does not switch off the general ones.
+    expect(skillsFor({ ...agent, ...withSkills([...skillsOf(general), { skill: skill("s"), for: "swift" }]) }, ["swift"]).map((s) => s.id)).toEqual(["s", "a", "b"]);
+  });
+  it("lets a project take away a skill the shared flow added", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const });
+    const base = patchAgent(flow, "developer", withSkills([{ skill: skill("a"), for: "" }, { skill: skill("b"), for: "" }]));
+    const now = patchAgent(base, "developer", withSkills([{ skill: skill("a"), for: "" }])), changes = JSON.parse(JSON.stringify(diff(base, now)));
+    expect(skillsOf(findAgent(applyChanges(base, changes), "developer")!)).toHaveLength(1);
+    expect(diff(flow, patchAgent(flow, agentsOf(flow).find((agent) => !agent.more)!.id, { more: [] }))).toEqual(NO_CHANGES);
+  });
+  it("lets the same teammate work in two steps, with instructions of its own in each", () => {
+    const member: Member = { id: "laravel", rev: 1, name: "Laravel Principal", color: "#000000", face: "plain", about: "", skill: { id: "l", title: "Laravel", source: "catalog" }, skills: {}, instructions: "Know Laravel.", rules: [] };
+    let twice = flow;
+    for (const [step, instructions] of [["build", "Write it."], ["review", "Judge it."]]) twice = place(twice, newAgent(twice, member.name, { ...asMember(member), instructions }), { step });
+    const both = agentsOf(twice).filter((agent) => agent.member === "laravel").map((agent) => whole(agent, [member]));
+    expect(new Set(both.map((agent) => agent.id)).size).toBe(2);
+    expect(both.map((agent) => agent.instructions)).toEqual(["Know Laravel.\n\nWrite it.", "Know Laravel.\n\nJudge it."]);
+    expect(both.map((agent) => agent.skill?.id)).toEqual(["l", "l"]);
   });
   it("uses one skill per technology, and the default for the rest", () => {
     const skill = (id: string) => ({ id, title: id, source: "catalog" as const });
@@ -179,6 +210,35 @@ describe("a project keeps only what it changes", () => {
     expect(findAgent(now, "spec")!.about).toBe("new");
     expect(clashes(mine, patchAgent(flow, "qa", { about: "other" }))).toEqual([]);
   });
+  it("keeps all the skills of the project when both sides changed them, and names the agent", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const }), some = (...list: [string, string][]) => withSkills(list.map(([id, when]) => ({ skill: skill(id), for: when })));
+    const ids = (value: Flow) => skillsOf(findAgent(value, "qa")!).map((item) => `${item.skill.id} ${item.for}`.trim()).toSorted();
+    const base = patchAgent(flow, "qa", some(["a", ""]));
+    const pairs = [
+      [some(["a", ""], ["mine", ""]), some(["a", ""], ["theirs", ""])],
+      [some(["a", ""], ["mine", ""]), some(["a", ""], ["theirs", "swift"])], // the first skill changes its place on disk
+      [some(["mine", ""]), some(["a", ""], ["theirs", ""])],
+    ];
+    for (const [ours, theirs] of pairs) {
+      const mine = project(base, patchAgent(base, "qa", ours)), global = patchAgent(base, "qa", theirs), next = follow(mine, global);
+      expect(clashes(mine, global)).toEqual(["QA"]);
+      expect(ids(applyChanges(next.base, next.changes))).toEqual(ids(patchAgent(base, "qa", ours)));
+    }
+    const untouched = follow(project(base, patchAgent(base, "qa", { onReject: "warn" })), patchAgent(base, "qa", pairs[1][1]));
+    expect(ids(applyChanges(untouched.base, untouched.changes))).toEqual(["a", "theirs swift"]);
+  });
+  it("lets an agent with many skills become a teammate with one, only in this project", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const }), base = patchAgent(flow, "qa", withSkills(["a", "b"].map((id) => ({ skill: skill(id), for: "" }))));
+    const member: Member = { ...findAgent(flow, "qa")!, id: "ana", rev: 1, name: "Ana", ...withSkills([{ skill: skill("only"), for: "" }]), more: undefined };
+    const changes = JSON.parse(JSON.stringify(diff(base, patchAgent(base, "qa", asMember(member)))));
+    expect(skillsOf(findAgent(applyChanges(base, changes), "qa")!).map((item) => item.skill.id)).toEqual(["only"]);
+  });
+  it("is not behind a flow where a skill was added and taken away again", () => {
+    const { more: _, ...agent } = findAgent(flow, "qa")!, base = patchAgent(flow, "qa", {}), plain = { ...base, steps: base.steps.map((step) => ({ ...step, agents: step.agents.map((other) => (other.id === "qa" ? agent : other)) })) };
+    const back = patchAgent(plain, "qa", withSkills(skillsOf(agent)));
+    expect(isBehind(project(plain, plain), back)).toBe(false);
+    expect(diff(plain, back)).toEqual(NO_CHANGES);
+  });
   it("keeps an adjusted agent that the global flow removed", () => {
     const next = follow(project(flow, patchAgent(flow, "p1-hunter", { onReject: "ask" })), removeAgent(flow, "p1-hunter"));
     expect(next.changes.added.map((agent) => agent.id)).toEqual(["p1-hunter"]);
@@ -222,5 +282,75 @@ describe("what arrives while the person works", () => {
     touched.clear();
     expect([touched.since("edited", start), touched.accept(touched.now())]).toEqual([false, true]);
     expect(next).toEqual([item("edited", "typed now"), item("old", "from elsewhere"), item("new", "new"), item("made", "made now")]);
+  });
+});
+
+describe("the skills of someone", () => {
+  const skill = (id: string, sha?: string): SkillRef => ({ id, title: id, source: "catalog", ...(sha ? { sha } : {}) }), [one, two] = ["a", "c"].map((letter) => letter.repeat(40));
+  const saved = (value: Flow, id: string, own = ""): SavedFlow => ({ ...value, name: id, id, rev: 1, project: own });
+  const empty = { ...flow, steps: [], bench: [] }, put = (value: Flow, name: string, ...skills: SkillRef[]) => place(value, newAgent(value, name, withSkills(skills.map((item) => ({ skill: item, for: "" })))), { gap: 0 });
+
+  it("links to the exact version on GitHub", () => {
+    expect(skillLink({ ...skill("x", one), repo: "a/b", path: "skills/my skill" })).toBe(`https://github.com/a/b/tree/${one}/skills/my%20skill`);
+    expect(skillLink({ ...skill("x"), repo: "a/b", path: "x" })).toBe("https://github.com/a/b/tree/HEAD/x");
+    expect(skillLink({ ...skill("x", one), repo: "a/b" })).toBe(`https://github.com/a/b/tree/${one}`);
+    expect(skillLink({ ...skill("x"), repo: "a/b", path: "" })).toBe("https://github.com/a/b");
+    expect(skillLink({ id: "toscanini:toscanini-verification", title: "V", source: "toscanini" })).toBe("https://github.com/andremellow/toscanini/tree/main/skills/toscanini-verification");
+    for (const source of ["computer", "project"] as const) expect(skillLink({ id: `${source}:x`, title: "X", source })).toBe("");
+  });
+  it("says who follows each skill, once, wherever they are", () => {
+    const ana: Member = { ...newAgent(empty, "Ana", withSkills([{ skill: skill("s"), for: "" }])), id: "ana", rev: 1 };
+    const base = put(put(empty, "Dev", skill("s")), "Ana", skill("s")), shared = patchAgent(base, "ana", asMember(ana));
+    const same = { ...project(shared, shared), id: "same", flow: "shared" };
+    const mine = { ...project(shared, patchAgent(put(shared, "Extra", skill("t")), "dev", withSkills([{ skill: skill("u"), for: "" }]))), id: "mine", name: "Mine", flow: "shared" };
+    const alone = { ...project(shared, shared), id: "alone", name: "Alone", flow: "only" };
+    const used = skillsInUse([ana], [saved(shared, "shared"), saved(shared, "second"), saved(put(empty, "Solo", skill("v")), "only", "alone")], [same, mine, alone]);
+    expect(used.map(({ skill: { id }, by }) => [id, by.map((use) => `${use.name}, ${use.where}, ${use.href}`)])).toEqual([
+      ["s", ["Ana, Team, #/team/ana", "Dev, shared, #/flow/shared", "Dev, second, #/flow/second"]],
+      ["t", ["Extra, Mine, #/project/mine"]],
+      ["u", ["Dev, Mine, #/project/mine"]],
+      ["v", ["Solo, Alone, #/project/alone"]],
+    ]);
+  });
+  it("shows two versions of a skill apart", () => {
+    const both = put(put(empty, "Old", skill("s", one)), "New", skill("s", two));
+    expect(skillsInUse([], [saved(both, "f")], []).map(({ skill: { sha }, by }) => [sha, by.map((use) => use.name)])).toEqual([[two, ["New"]], [one, ["Old"]]]);
+    expect(skillsFor(newAgent(empty, "Both", withSkills([skill("s", one), skill("s", two), skill("s", one)].map((item) => ({ skill: item, for: "" })))), [])).toHaveLength(2);
+  });
+  it("takes an agent made for a technology as being there for it when the project is not known", () => {
+    const dev = newAgent(empty, "Dev", { when: { technologies: ["laravel"] }, ...withSkills([{ skill: skill("php"), for: "laravel" }, { skill: skill("any"), for: REST }]) });
+    expect(skillsFor(dev, []).map(({ id }) => id)).toEqual(["php"]);
+    expect(skillsFor({ ...dev, when: {} }, []).map(({ id }) => id)).toEqual(["any"]);
+  });
+  it("adds a skill, changes one in its place, and never has the same one twice", () => {
+    const list = [{ skill: skill("a"), for: "laravel" }, { skill: skill("b"), for: "" }];
+    expect(pickSkill(list, skill("c"), null)).toEqual([...list, { skill: skill("c"), for: "" }]);
+    expect(pickSkill(list, skill("c"), list[0])).toEqual([{ skill: skill("c"), for: "laravel" }, list[1]]);
+    expect(pickSkill(list, skill("a"), null)).toHaveLength(3); // always, and not only for Laravel
+    expect(pickSkill(list, skill("b"), null)).toBeNull();
+    expect(pickSkill([...list, { skill: skill("a"), for: "" }], skill("b"), { skill: skill("a"), for: "" })).toBeNull();
+    expect(pickSkill([list[1]], skill("c"), list[0])).toEqual([list[1], { skill: skill("c"), for: "" }]); // removed meanwhile
+    const versions = [{ skill: skill("a", one), for: "" }, { skill: skill("a", two), for: "" }];
+    expect(pickSkill(versions, skill("c"), versions[1])).toEqual([versions[0], { skill: skill("c"), for: "" }]);
+    expect(pickSkill([versions[0]], skill("a", two), null)).toEqual(versions);
+  });
+  it("offers any other technology only beside a skill for one", () => {
+    const list = [{ skill: skill("a"), for: "laravel" }, { skill: skill("b"), for: "" }];
+    expect(whenChoices(list, list[1]).slice(0, 3)).toEqual(["", REST, "laravel"]);
+    expect(whenChoices(list, list[0])).not.toContain(REST);
+    expect(whenChoices([], { skill: skill("a"), for: "cobol" })[0]).toBe("cobol");
+    expect(["", REST, "nextjs"].map(skillWhen)).toEqual(["Always", "Any other technology", "Only for Next.js"]);
+  });
+  it("counts the additional skills in what a flow is for, in the labels and in the notes", () => {
+    const list = [{ skill: skill("a"), for: "swift" }, { skill: skill("b"), for: "swift" }, { skill: skill("c"), for: "go" }, { skill: skill("d"), for: "" }];
+    const value = place(empty, newAgent(empty, "Dev", { ...withSkills(list), when: { technologies: ["swift"] } }), { gap: 0 }), [step] = value.steps;
+    expect(techsOf(value)).toEqual(["swift", "go"]);
+    const label = (technologies: string[] | null, given = value) => labelsOf({ flow: given, project: null, task: { type: null, technologies, files: null }, running: -1, type: null }, given.steps[0], given.steps[0].agents[0]);
+    expect(label(["swift"]).sub).toBe("a, b, d");
+    expect(label(["swift"]).tag).toBe("if Swift");
+    expect(label(null, patchAgent(value, step.agents[0].id, { when: {} }))).toMatchObject({ sub: "d", tag: "Swift, Go" });
+    const only = place(empty, newAgent(empty, "Dev", { more: [skill("z")] }), { gap: 0 });
+    expect(notes(only)).toEqual([]);
+    expect(notes(patchAgent(only, "dev", { more: [] })).map(({ text }) => text)).toEqual(["Dev has no skill or instruction yet"]);
   });
 });

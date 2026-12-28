@@ -1,5 +1,6 @@
 // Turns a flow into the text each coding agent reads.
 
+import { following, REST, skillKey } from "../studio/changes.mjs";
 import { technologiesOf } from "./join.mjs";
 import { PREFIX } from "./common.mjs";
 
@@ -9,11 +10,11 @@ const line = (value) => String(value).replace(/\s+/g, " ").trim();
 const names = (items) => items.map((item) => `\`${item}\``).join(", ");
 
 function skillLines(agent, technologies, skills) {
-  const at = (ref) => ref && skills[ref.id]?.dir;
-  const specific = technologies.filter((id) => at(agent.skills[id])).map((id) => `- For ${id}: \`${at(agent.skills[id])}/SKILL.md\``);
-  const general = at(agent.skill) && (technologies.some((id) => !agent.skills[id]) || !technologies.length)
-    ? [`- ${specific.length ? "For everything else: " : ""}\`${at(agent.skill)}/SKILL.md\``] : [];
-  return [...specific, ...general];
+  // Only the ones that count in this project, and only the ones that could be copied into it.
+  const at = ({ skill }) => skills[skillKey(skill)]?.dir, list = following(agent, technologies).filter(at);
+  const specific = list.some((item) => item.for && item.for !== REST);
+  const when = (item) => (!item.for || (item.for === REST && !specific) ? "" : item.for === REST ? "For everything else: " : `For ${item.for}: `);
+  return [...new Set(list.map((item) => `- ${when(item)}\`${at(item)}/SKILL.md\``))];
 }
 
 export function agentText(flow, step, agent, { areas, skills }) {
@@ -21,7 +22,7 @@ export function agentText(flow, step, agent, { areas, skills }) {
   const read = skillLines(agent, technologiesOf(areas), skills), reject = rules("block"), mention = rules("warn");
   return [
     `You are ${line(agent.name)}, in the ${line(step.name)} step of the "${line(flow.name)}" flow.${agent.about ? ` ${line(agent.about)}` : ""}`,
-    `## Before you start\n\nRead the brief named in your assignment. It has the task, what was decided and what must be fixed.${read.length ? `\n\nThen read your skill completely and follow it:\n\n${read.join("\n")}` : ""}`,
+    `## Before you start\n\nRead the brief named in your assignment. It has the task, what was decided and what must be fixed.${read.length ? `\n\nThen read your ${agent.more?.length ? "skills completely and follow all of them" : "skill completely and follow it"}:\n\n${read.join("\n")}` : ""}`,
     agent.instructions.trim() ? `## What you do\n\n${agent.instructions.trim()}` : "",
     reject.length ? `## Rules that block\n\nReject when one of these happens or is not respected:\n\n${reject.join("\n")}` : "",
     mention.length ? `## Mention, but do not reject only for this\n\n${mention.join("\n")}` : "",

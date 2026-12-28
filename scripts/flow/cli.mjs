@@ -40,9 +40,11 @@ function toolsFrom(value) {
   return tools;
 }
 
-function show({ changes, conflicts, problems = [] }) {
-  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md")) console.log(`  ${action.padEnd(6)} ${path}`);
-  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand; --force replaces it)`);
+/** Of a skill only SKILL.md is named, and with `force` also each file that is replaced or removed: a person may have changed it.
+    Without `force` in the options, the command does not have it for these files, so it is not offered. */
+function show({ changes, conflicts, problems = [] }, { force } = {}) {
+  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
+  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === undefined ? "" : "; --force replaces it"})`);
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
@@ -107,7 +109,7 @@ export async function initCommand(args) {
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
-    show(next);
+    show(next, values);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -155,8 +157,8 @@ export async function updateCommand(root, { dryRun, from, force }) {
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
     const useStudio = from ? from === "studio" : state === "studio";
     const next = await planned(root, useStudio ? studio : readFlow(root), store, { force });
-    if (!next.changes.length && !next.conflicts.length) console.log("This project is up to date.");
-    else show(next);
+    if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
+    show(next, { force });
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
     if (!dryRun) apply(root, next, studio);
   });

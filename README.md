@@ -196,7 +196,7 @@ Open the visual flow editor in your browser:
 toscanini studio
 ```
 
-It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
+It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. An agent can follow several, each always or only for one technology, and every skill can be read there, with a link to its origin. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
 
 To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
 

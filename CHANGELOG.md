@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
+- Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
+- Studio: the community list has 113 skills, with filters by technology and by subject, and a link to suggest one.
+- Studio: a button in Flows shows the drawing of a flow.
+- The ready-made flow gives a skill to every agent. A flow you already have stays as it is.
+- A project gets copies only of the skills that count for its technologies. `toscanini update` says again which skill could not be copied.
+- A skill copy changed by hand in a project stays, with its whole folder, also after more updates and when its technology leaves the project. Before, it could be deleted or given to another skill. `--force` names every skill file it replaces or removes. The automatic update before a task says which files stayed, which skills were removed and which could not be copied.
+- Two agents can follow different versions of the same skill.
+- Studio: picking a skill opens on the community list.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.

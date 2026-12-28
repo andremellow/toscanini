@@ -38,6 +38,7 @@ export function technologiesIn(path) {
     else if (packages.react) found.push("react");
     if (packages.vue) found.push("vue");
     if (packages.svelte) found.push("svelte");
+    if (packages["@angular/core"]) found.push("angular");
     if (!found.length) found.push("node");
   }
   if (has("Package.swift") || names.some((name) => /\.(xcodeproj|xcworkspace)$/.test(name))) found.push("swift");
@@ -49,6 +50,8 @@ export function technologiesIn(path) {
   if (has("Gemfile")) found.push(/['"]rails['"]/.test(read(join(path, "Gemfile"))) ? "rails" : "ruby");
   if (has("go.mod")) found.push("go");
   if (has("Cargo.toml")) found.push("rust");
+  if (names.some((name) => /\.(slnx?|csproj)$/.test(name))) found.push("dotnet");
+  if (has("mix.exs")) found.push("elixir");
   return found;
 }
 

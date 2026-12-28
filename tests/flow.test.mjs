@@ -6,12 +6,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import Database from "libsql";
+import { pathToFileURL } from "node:url";
+import { digest } from "../scripts/flow/common.mjs";
 import { joining, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
-import { flowDigest, projectConfig } from "../scripts/flow/project.mjs";
+import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
+import { agentText } from "../scripts/flow/render.mjs";
+import { REST, skillKey, withSkills } from "../scripts/studio/changes.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
-const cli = resolve("scripts/toscanini.mjs");
+const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 const read = (...path) => readFileSync(join(...path), "utf8");
 const noTerminal = process.platform === "win32" ? "needs a Unix terminal" : spawnSync("python3", ["-c", "import pty"]).status !== 0 ? "needs python3" : false;
 
@@ -41,7 +45,7 @@ function place(files = { "app.js": "one\n" }) {
   const env = { ...process.env, HOME: home, TOSCANINI_HOME: join(home, ".toscanini"), CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", CLAUDE_PROJECT_DIR: "" };
   const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
   const put = (path, text) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text); };
-  const run = (args, { input, cwd = root } = {}) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input: input ?? "", env });
+  const run = (args, { input, cwd = root } = {}) => spawnSync(process.execPath, ["--import", offline, cli, ...args], { cwd, encoding: "utf8", input: input ?? "", env });
   const ok = (...args) => { const out = run(args); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
   const no = (...args) => { const out = run(args); assert.notEqual(out.status, 0, out.stdout); return out.stderr; };
   // A real terminal, because the questions are only asked there. `meanwhile` runs while the question waits. `piped` sends only the output elsewhere.
@@ -49,7 +53,7 @@ function place(files = { "app.js": "one\n" }) {
     const asked = join(top, "asked"), go = join(top, "go");
     for (const file of [asked, go]) rmSync(file, { force: true });
     if (!meanwhile) writeFileSync(go, "");
-    const child = spawn("python3", ["-c", TERMINAL, asked, go, answer, ...(piped ? ["/bin/sh", "-c", '"$@" | cat', "sh"] : []), process.execPath, cli, ...args], { cwd: root, env, stdio: ["ignore", openSync(join(top, "said"), "w"), "inherit"] });
+    const child = spawn("python3", ["-c", TERMINAL, asked, go, answer, ...(piped ? ["/bin/sh", "-c", '"$@" | cat', "sh"] : []), process.execPath, "--import", offline, cli, ...args], { cwd: root, env, stdio: ["ignore", openSync(join(top, "said"), "w"), "inherit"] });
     const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (meanwhile) { for (let n = 0; n < 3000 && !existsSync(asked); n += 1) wait(); meanwhile(); writeFileSync(go, ""); }
     for (let n = 0; n < 3000 && !read(top, "said").endsWith("<end>"); n += 1) wait();
@@ -824,3 +828,519 @@ test("a clone on another computer connects to the project that came from the fir
   apart.ok("init", "--yes", "--project", "new"); apart.ok("doctor");
   apart.studio((store) => assert.equal(store.projects().items.length, 2));
 });
+
+test("an agent reads all of its skills, and the same teammate works in two steps with its own words", () => {
+  const skill = (name) => ({ id: `toscanini:${name}`, title: name, source: "toscanini" });
+  const here = place({ "package.json": "{}" });
+  let id;
+  here.studio((store) => {
+    ({ id } = store.createMember({ name: "Principal", color: "#000000", face: "plain", about: "", skill: skill("toscanini-architecture"), skills: {}, more: [skill("toscanini-verification"), { ...skill("toscanini-design-review"), for: "swift" }], instructions: "Be strict.", rules: [] }));
+    store.createFlow(small([step("build", [agent("writer", { member: id, instructions: "Write.", edits: true })]), step("review", [agent("judge", { member: id, instructions: "Judge." })])]));
+  });
+  here.ok("init", "--flow", "Small", "--yes");
+  const [writer, judge] = ["writer", "judge"].map((name) => read(here.root, `.claude/agents/toscanini-${name}.md`));
+  for (const text of [writer, judge]) {
+    assert.match(text, /read your skills completely and follow all of them:\n\n- `\.toscanini\/skills\/toscanini-architecture\/SKILL\.md`\n- `\.toscanini\/skills\/toscanini-verification\/SKILL\.md`\n/);
+    assert.doesNotMatch(text, /design-review/, "the project has no Swift");
+  }
+  assert.match(writer, /Be strict\.\n\nWrite\./);
+  assert.match(judge, /Be strict\.\n\nJudge\./);
+  assert.ok(existsSync(join(here.root, ".toscanini/skills/toscanini-verification/SKILL.md")));
+  assert.equal(existsSync(join(here.root, ".toscanini/skills/toscanini-design-review")), false, "nobody here would read it");
+  assert.equal(JSON.parse(read(here.root, ".toscanini/flow.json")).flow.steps[0].agents[0].more.length, 2);
+});
+
+test("a skill that could not be copied is said again, until it can", () => {
+  const here = place(), skill = { id: "github:nobody/nothing/x", title: "Gone", source: "github", repo: "nobody/nothing", path: "x", sha: "a".repeat(40) };
+  here.studio((store) => store.createFlow(small([step("build", [agent("dev", { more: [skill] })])])));
+  assert.match(here.ok("init", "--flow", "Small", "--yes"), /"Gone" was not copied/);
+  assert.doesNotMatch(read(here.root, ".claude/agents/toscanini-dev.md"), /read your skill/);
+  const again = here.ok("update");
+  assert.match(again, /"Gone" was not copied/);
+  assert.doesNotMatch(again, /up to date/);
+});
+
+/** GitHub for the tests: `down` is the answer to everything, and `asked` has each address. */
+function gitHub(paths) {
+  const web = { asked: [], down: 0 };
+  web.fetcher = async (url) => {
+    web.asked.push(url);
+    if (web.down === "off") throw new TypeError("fetch failed");
+    if (web.down) return new Response("", { status: web.down });
+    if (url.endsWith("/commits/HEAD")) return Response.json({ sha: "b".repeat(40) });
+    return url.startsWith("https://api.") ? Response.json({ tree: paths.map((path) => ({ type: "blob", mode: "100644", size: 5, path })) }) : new Response(`Text of ${url.split("/").slice(6).join("/")}`);
+  };
+  web.lists = () => web.asked.filter((url) => url.startsWith("https://api.")).length;
+  return web;
+}
+const onGitHub = (path, sha = "a".repeat(40)) => ({ id: `catalog:a/b/${path}`, title: path, source: "catalog", repo: "a/b", path, ...(sha ? { sha } : {}) });
+/** Puts a flow where one agent has these skills in a folder, the way init and update do. */
+async function put(root, skills, web, { areas = [], force = false, agents } = {}) {
+  const [skill = null, ...more] = skills, config = projectConfig({ flow: small([step("build", agents ?? [agent("dev", { skill, more })])]), areas });
+  const next = await plan(root, config, { tools: ["claude"], projects: [], fetcher: web.fetcher, force });
+  apply(root, next);
+  return { ...next, text: read(root, `.claude/agents/toscanini-${agents?.[0].id ?? "dev"}.md`) };
+}
+const apart = (work) => async () => { const before = process.env.TOSCANINI_HOME; process.env.TOSCANINI_HOME = mkdtempSync(join(tmpdir(), "home-")); try { await work(mkdtempSync(join(tmpdir(), "copy-"))); } finally { if (before === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = before; } };
+
+test("skills of one repository share one look at it, also when it fails", apart(async (root) => {
+  const names = ["one", "two", "three"], web = gitHub(names.map((name) => `${name}/SKILL.md`));
+  for (const down of ["off", 403]) {
+    Object.assign(web, { down, asked: [] });
+    const { problems, text } = await put(root, names.map((name) => onGitHub(name)), web);
+    assert.equal(problems.length, 3);
+    assert.ok(problems.every((problem) => /toscanini update/.test(problem)));
+    assert.equal(web.asked.length, 1, `${down}: the others do not ask, or wait, again`);
+    assert.doesNotMatch(text, /read your skill/);
+  }
+  Object.assign(web, { down: 0, asked: [] });
+  const { problems, text } = await put(root, names.map((name) => onGitHub(name)), web);
+  assert.deepEqual([problems, web.lists()], [[], 1]);
+  for (const name of names) assert.match(text, new RegExp(`skills/${name}/SKILL\\.md`));
+  const latest = mkdtempSync(join(tmpdir(), "copy-"));
+  web.asked = [];
+  await put(latest, names.map((name) => onGitHub(name, "")), web);
+  assert.equal(web.lists(), 2, "without a fixed version: which one is the latest, and its files");
+}));
+
+test("two skills with the same folder name both stay whole, and a folder nobody uses goes away", apart(async (root) => {
+  const web = gitHub(["x/review/SKILL.md", "y/review/SKILL.md", "y/review/more.md"]), [x, y] = ["x/review", "y/review"].map((path) => onGitHub(path));
+  const copy = (...path) => read(root, ".toscanini/skills", ...path);
+  await put(root, [x, y], web);
+  assert.match(copy("review", "SKILL.md"), /x\/review/);
+  assert.match(copy("review-2", "SKILL.md"), /y\/review/);
+  Object.assign(web, { down: "off", asked: [] });
+  // Someone clones the project: all is there, so nothing is asked, in any order.
+  assert.deepEqual((await put(root, [y, x], web)).problems, []);
+  assert.match(copy("review", "SKILL.md"), /y\/review/);
+  assert.match(copy("review-2", "SKILL.md"), /x\/review/);
+  assert.equal(existsSync(join(root, ".toscanini/skills/review-2/more.md")), false);
+  await put(root, [y], web);
+  assert.equal(existsSync(join(root, ".toscanini/skills/review-2")), false);
+  assert.ok(existsSync(join(root, ".toscanini/skills/review/more.md")));
+  await put(root, [], web);
+  assert.equal(existsSync(join(root, ".toscanini/skills")), false);
+  assert.deepEqual(web.asked, []);
+}));
+
+test("a project that took away the additional skills of a shared flow keeps it that way", () => {
+  const skill = (name) => ({ id: `toscanini:${name}`, title: name, source: "toscanini" }), here = place(), path = ".toscanini/skills/toscanini-verification";
+  here.studio((store) => store.createFlow(small([step("build", [agent("dev", { skill: skill("toscanini-architecture"), more: [skill("toscanini-verification")] })])])));
+  here.ok("init", "--flow", "Small", "--yes");
+  assert.ok(existsSync(join(here.root, path)));
+  here.studio((store) => { const [project] = store.projects().items; store.saveProject(project.id, { ...project, changes: { agents: { dev: { more: [] } }, added: [] } }, project.rev); });
+  for (const again of [1, 2]) {
+    here.ok("update");
+    assert.equal(existsSync(join(here.root, path)), false, `update ${again}`);
+    assert.doesNotMatch(read(here.root, ".claude/agents/toscanini-dev.md"), /verification/);
+    assert.equal("more" in JSON.parse(read(here.root, ".toscanini/flow.json")).flow.steps[0].agents[0], false);
+  }
+  here.ok("init", "--yes");
+  assert.equal(existsSync(join(here.root, path)), false);
+});
+
+test("a flow.json broken by hand says what is wrong", () => {
+  const here = started(), path = ".toscanini/flow.json", good = read(here.root, path), saved = JSON.parse(good);
+  for (const [more, says] of [["x", /flow\.json[^\n]*more skills must be a list/], [[{ id: "toscanini:x", title: "X", source: "toscanini", for: "Bad one" }], /flow\.json[^\n]*technology must use/]]) {
+    saved.flow.steps[0].agents[0].more = more;
+    here.put(path, JSON.stringify(saved));
+    assert.match(here.no("update", "--from", "project"), says);
+  }
+  here.put(path, good);
+  assert.match(here.ok("doctor"), /Everything is in place/);
+});
+
+const using = (...technologies) => technologies.map((technology) => ({ dir: "/", technology }));
+const changed = (root, name, text = "Mine.\n") => writeFileSync(join(root, ".toscanini/skills", name), text);
+
+/** GitHub with one skill, "ui", whose files have their version in them. */
+function versions(names = ["ui/SKILL.md", "ui/more.md", "ui/other.md"]) {
+  const web = gitHub(names), before = web.fetcher;
+  web.fetcher = async (url) => { const answer = await before(url); return url.startsWith("https://raw.") && answer.ok ? new Response(`${url.split("/").at(-1)} ${url.split("/")[5][0]}`) : answer; };
+  return web;
+}
+const at = (letter, path = "ui") => onGitHub(path, letter.repeat(40));
+const reader = (id, skill) => agent(id, { skill });
+const folderOf = (root, id) => read(root, `.claude/agents/toscanini-${id}.md`).match(/skills\/([^/]+)\/SKILL\.md/)?.[1];
+const within = (root, name) => Object.fromEntries(readdirSync(join(root, ".toscanini/skills", name)).sort().map((file) => [file, read(root, ".toscanini/skills", name, file)]));
+const whole = (letter, more = {}) => ({ "SKILL.md": `SKILL.md ${letter}`, "more.md": `more.md ${letter}`, "other.md": `other.md ${letter}`, ...more });
+const update = (root, web, agents, more) => put(root, [], web, { agents, ...more });
+/** What is on disk is what lock.json says, except for these files. */
+const honest = (root, ...except) => { for (const [path, hash] of Object.entries(readLock(root).files)) if (!except.includes(path.split("skills/")[1])) assert.equal(digest(readFileSync(join(root, path))), hash, path); };
+
+test("a skill copy changed by hand is said each time and never taken for Toscanini's own", apart(async (root) => {
+  const web = versions(), path = ".toscanini/skills/ui/SKILL.md";
+  await update(root, web, [reader("one", at("a"))]);
+  const first = read(root, ".toscanini/lock.json");
+  changed(root, "ui/SKILL.md");
+  web.asked = [];
+  for (const again of [1, 2, 3]) {
+    assert.deepEqual((await update(root, web, [reader("one", at("a"))])).conflicts, [path], `update ${again}`);
+    assert.equal(read(root, ".toscanini/lock.json"), first);
+    assert.equal(folderOf(root, "one"), "ui");
+  }
+  assert.deepEqual(web.asked, []);
+}));
+
+test("with one file changed by hand the whole folder stays at its version, until the change is taken back", apart(async (root) => {
+  for (const [file, last] of [["more.md", "a"], ["more.md", "b"], ["SKILL.md", "b"]]) {
+    const web = versions();
+    await update(root, web, [reader("one", at("a"))], { force: true });
+    changed(root, `ui/${file}`);
+    web.asked = [];
+    for (const letter of ["b", "a", "b", "b", last]) {
+      assert.deepEqual((await update(root, web, [reader("one", at(letter))])).conflicts, [`.toscanini/skills/ui/${file}`]);
+      assert.deepEqual([within(root, "ui"), folderOf(root, "one"), readLock(root).skills[at("a").id].sha], [whole("a", { [file]: "Mine.\n" }), "ui", "a".repeat(40)]);
+      honest(root, `ui/${file}`);
+    }
+    assert.deepEqual(web.asked, [], "nothing is downloaded for it");
+    changed(root, `ui/${file}`, `${file} a`);
+    assert.deepEqual((await update(root, web, [reader("one", at(last))])).conflicts, []);
+    assert.deepEqual([within(root, "ui"), "serves" in readLock(root).skills[at("a").id]], [whole(last), false]);
+    honest(root);
+  }
+}));
+
+test("a changed copy waits whole while its technology is away, also without a connection", apart(async (root) => {
+  const web = versions(), go = (technology) => update(root, web, [agent("one", { more: [{ ...at("a"), for: "react" }] })], { areas: using(technology) });
+  await go("react");
+  const first = read(root, ".toscanini/lock.json"), mine = whole("a", { "SKILL.md": "Mine.\n" });
+  changed(root, "ui/SKILL.md");
+  for (const down of [0, "off"]) {
+    Object.assign(web, { down, asked: [] });
+    for (const technology of ["laravel", "laravel", "react", "react"]) {
+      const { conflicts, problems } = await go(technology);
+      assert.deepEqual([conflicts, problems, within(root, "ui")], [[".toscanini/skills/ui/SKILL.md"], [], mine]);
+      assert.deepEqual([readdirSync(join(root, ".toscanini/skills")), folderOf(root, "one")], [["ui"], technology === "react" ? "ui" : undefined]);
+    }
+    assert.deepEqual([web.asked, read(root, ".toscanini/lock.json")], [[], first]);
+  }
+  await go("laravel");
+  await update(root, web, [agent("one")], { force: true });
+  assert.deepEqual([existsSync(join(root, ".toscanini/skills")), readLock(root).skills], [false, {}], "with --force nothing unused stays");
+}));
+
+test("an agent that moves to a new version keeps the person's text while others come and go", apart(async (root) => {
+  const web = versions(), mine = whole("a", { "SKILL.md": "Mine.\n" }), one = reader("one", at("b"));
+  await update(root, web, [reader("one", at("a"))]);
+  changed(root, "ui/SKILL.md");
+  const others = [[], [reader("two", at("c"))], [], [reader("two", at("a"))], [reader("two", at("c")), reader("three", at("a"))], []];
+  for (const more of others) for (const agents of [[one, ...more], [...more, one]]) {
+    await update(root, web, agents);
+    assert.deepEqual([folderOf(root, "one"), within(root, "ui")], ["ui", mine]);
+    for (const { id, skill } of more) assert.deepEqual(within(root, folderOf(root, id)), whole(skill.sha[0]), `${id} has a clean folder`);
+    assert.equal(readdirSync(join(root, ".toscanini/skills")).length, more.length + 1);
+    honest(root, "ui/SKILL.md");
+  }
+  changed(root, "ui/SKILL.md", "SKILL.md a");
+  await update(root, web, [one]);
+  assert.deepEqual([within(root, "ui"), readdirSync(join(root, ".toscanini/skills"))], [whole("b"), ["ui"]]);
+}));
+
+test("the agent on the version that was changed keeps it when another one moves", apart(async (root) => {
+  const web = versions(), last = reader("last", at("a"));
+  await update(root, web, [reader("first", at("a")), last]);
+  changed(root, "ui/SKILL.md");
+  for (const letter of ["b", "b", "c"]) {
+    await update(root, web, [reader("first", at(letter)), last]);
+    assert.deepEqual([folderOf(root, "last"), within(root, "ui")["SKILL.md"], within(root, folderOf(root, "first"))], ["ui", "Mine.\n", whole(letter)]);
+  }
+  // The one with a clean folder of its own does not take the changed one when that is free.
+  await update(root, web, [reader("first", at("c"))]);
+  assert.deepEqual(within(root, folderOf(root, "first")), whole("c"));
+}));
+
+test("a skill from a repository, with its version in its id, keeps the changed copy too", apart(async (root) => {
+  const web = versions(), from = (letter) => ({ ...at(letter), source: "github", id: `github:a/b/ui@${letter.repeat(12)}` });
+  await update(root, web, [reader("one", from("a"))]);
+  changed(root, "ui/SKILL.md");
+  for (const letter of ["b", "b", "a", "b"]) {
+    await update(root, web, [reader("one", from(letter))]);
+    assert.deepEqual([folderOf(root, "one"), within(root, "ui"), Object.keys(readLock(root).skills)], ["ui", whole("a", { "SKILL.md": "Mine.\n" }), [from("a").id]]);
+  }
+}));
+
+test("a changed folder without SKILL.md serves nobody and stays, and a missing file comes back with the change taken back", apart(async (root) => {
+  const web = versions(), one = [reader("one", at("a"))], gone = (file) => rmSync(join(root, ".toscanini/skills/ui", file));
+  await update(root, web, one);
+  changed(root, "ui/more.md"); gone("SKILL.md");
+  for (const again of [1, 2]) {
+    await update(root, web, one);
+    assert.deepEqual([folderOf(root, "one"), within(root, "ui-2"), within(root, "ui")], ["ui-2", whole("a"), { "more.md": "Mine.\n", "other.md": "other.md a" }], `update ${again}`);
+  }
+  await update(root, web, one, { force: true });
+  assert.deepEqual([within(root, "ui"), readdirSync(join(root, ".toscanini/skills"))], [whole("a"), ["ui"]]);
+  changed(root, "ui/more.md"); gone("other.md");
+  await update(root, web, one);
+  changed(root, "ui/more.md", "more.md a");
+  await update(root, web, one);
+  assert.deepEqual(within(root, "ui"), whole("a"));
+  // Without any change by hand, a folder with a file missing is never taken for whole.
+  gone("other.md");
+  web.down = "off";
+  for (const again of [1, 2]) assert.match((await update(root, web, one)).problems[0], /stays at the version/, `update ${again}`);
+  web.down = 0;
+  await update(root, web, one);
+  assert.deepEqual(within(root, "ui"), whole("a"));
+}));
+
+test("a folder in lock.json outside the skills is refused", apart(async (root) => {
+  const web = versions(), path = join(root, ".toscanini/lock.json"), one = [reader("one", at("a"))];
+  mkdirSync(join(root, "src")); writeFileSync(join(root, "src/SKILL.md"), "Not a skill.");
+  for (const dir of ["src", "../out", ".toscanini/skills/..", ".toscanini/skills/../../src", ".toscanini/skills/a/b", ".toscanini/skills", ".toscanini/skills/", null, undefined]) {
+    await update(root, web, one, { force: true });
+    const lock = readLock(root);
+    lock.skills[at("a").id].dir = dir;
+    writeFileSync(path, JSON.stringify(lock));
+    await assert.rejects(update(root, web, one), /is not a folder of a skill in the project/, String(dir));
+    assert.deepEqual([within(root, "ui"), read(root, "src/SKILL.md")], [whole("a"), "Not a skill."], String(dir));
+    writeFileSync(path, JSON.stringify({ ...lock, skills: { ...lock.skills, [at("a").id]: { ...lock.skills[at("a").id], dir: ".toscanini/skills/ui" } } }));
+  }
+}));
+
+test("a file the person put beside a skill is theirs", apart(async (root) => {
+  const web = gitHub(["ui/SKILL.md"]);
+  await put(root, [onGitHub("ui")], web);
+  changed(root, "ui/notes.md");
+  await put(root, [onGitHub("ui")], web, { areas: using("go") });
+  assert.equal(".toscanini/skills/ui/notes.md" in readLock(root).files, false);
+  await put(root, [], web);
+  assert.equal(read(root, ".toscanini/skills/ui/notes.md"), "Mine.\n");
+}));
+
+test("--force brings the original back, and without a connection the folder stays whole", apart(async (root) => {
+  for (const [file, letter] of [["SKILL.md", "a"], ["more.md", "a"], ["SKILL.md", "b"]]) {
+    const web = versions(), one = [reader("one", at(letter))], mine = whole("a", { [file]: "Mine.\n" });
+    await update(root, web, [reader("one", at("a"))], { force: true });
+    changed(root, `ui/${file}`); changed(root, "ui/notes.md");
+    web.down = "off";
+    for (const again of [1, 2]) {
+      const { problems, conflicts } = await update(root, web, one, { force: true });
+      assert.match(problems[0], /stays at the version already in the project/);
+      assert.deepEqual([conflicts, within(root, "ui"), folderOf(root, "one"), readLock(root).skills[at("a").id].sha], [[`.toscanini/skills/ui/${file}`], { ...mine, "notes.md": "Mine.\n" }, "ui", "a".repeat(40)], `update ${again}`);
+    }
+    web.down = 0;
+    assert.deepEqual((await update(root, web, one, { force: true })).conflicts, []);
+    assert.deepEqual(within(root, "ui"), { ...whole(letter), "notes.md": "Mine.\n" }, "a file the person added stays");
+    honest(root);
+  }
+}));
+
+test("a skill never gets the text a person wrote for another one with the same folder name", apart(async (root) => {
+  const web = gitHub(["x/review/SKILL.md", "y/review/SKILL.md", "z/review/SKILL.md"]), [x, y, z] = ["x", "y", "z"].map((name) => onGitHub(`${name}/review`));
+  const folder = (skill) => readLock(root).skills[skill.id].dir;
+  await put(root, [x, y], web);
+  changed(root, "review/SKILL.md", "Mine for x.\n");
+  for (const order of [[y, x], [x, y], [y, x]]) {
+    assert.deepEqual((await put(root, order, web)).conflicts, [".toscanini/skills/review/SKILL.md"]);
+    assert.equal(read(root, folder(x), "SKILL.md"), "Mine for x.\n");
+    assert.match(read(root, folder(y), "SKILL.md"), /y\/review/);
+  }
+  for (const list of [[y], [z, y], [z]]) {
+    assert.deepEqual((await put(root, list, web)).conflicts, [".toscanini/skills/review/SKILL.md"]);
+    for (const skill of list) assert.match(read(root, folder(skill), "SKILL.md"), new RegExp(skill.path));
+    assert.equal(read(root, ".toscanini/skills/review/SKILL.md"), "Mine for x.\n");
+  }
+}));
+
+test("with no known technology, the skills of an agent for one are copied and named", apart(async (root) => {
+  const web = gitHub(["php/SKILL.md", "any/SKILL.md", "ui/SKILL.md"]), when = { technologies: ["laravel"] };
+  const php = agent("php", { when, ...withSkills([{ skill: onGitHub("php"), for: "laravel" }, { skill: onGitHub("any"), for: "" }]) });
+  const agents = [php, agent("front", { when: { technologies: ["react"] }, skill: onGitHub("ui") })];
+  const copied = () => Object.values(readLock(root).skills).map(({ dir }) => dir.split("/").at(-1)).sort();
+  const lines = (text) => text.match(/^- .*SKILL\.md`$/gm);
+  const { text } = await put(root, [], web, { agents });
+  assert.deepEqual(copied(), ["any", "php", "ui"]);
+  assert.deepEqual(lines(text), ["- For laravel: `.toscanini/skills/php/SKILL.md`", "- `.toscanini/skills/any/SKILL.md`"]);
+  assert.match(read(root, ".claude/agents/toscanini-front.md"), /skills\/ui\/SKILL\.md/);
+  // Where the technologies are known, an agent for others never joins, so nothing is copied for it.
+  await put(root, [], web, { agents, areas: using("react") });
+  assert.deepEqual(copied(), ["ui"]);
+}));
+
+test("two versions of one skill go to the agents that follow them", apart(async (root) => {
+  const web = gitHub(["ui/SKILL.md"]), old = onGitHub("ui"), next = onGitHub("ui", "c".repeat(40)), latest = onGitHub("ui", "");
+  web.fetcher = ((before) => async (url) => (url.startsWith("https://raw.") ? web.asked.push(url) && new Response(`Version ${url.split("/")[5][0]}`) : before(url)))(web.fetcher);
+  await put(root, [], web, { agents: [agent("one", { skill: old })] });
+  const single = read(root, ".toscanini/lock.json");
+  assert.deepEqual(Object.keys(JSON.parse(single).skills), [old.id], "one version is recorded as before");
+  web.asked = [];
+  const agents = [agent("one", { skill: old }), agent("two", { skill: next }), agent("three", { skill: latest }), agent("all", withSkills([old, next].map((skill) => ({ skill, for: "" }))))];
+  const reads = (id) => [...read(root, `.claude/agents/toscanini-${id}.md`).matchAll(/`(\.toscanini\/skills\/[^`]+)`/g)].map(([, path]) => read(root, path));
+  for (const again of [1, 2]) {
+    assert.deepEqual((await put(root, [], web, { agents })).problems, []);
+    assert.deepEqual(["one", "two", "three", "all"].map(reads), [["Version a"], ["Version c"], ["Version a"], ["Version a", "Version c"]], `update ${again}`);
+  }
+  assert.equal(web.asked.filter((url) => url.includes("a".repeat(40))).length, 0, "the one already here is not asked for again");
+  assert.equal(web.asked.length, 2, "and the new one only once");
+  await put(root, [], web, { agents: [agent("one", { skill: old })] });
+  assert.equal(read(root, ".toscanini/lock.json"), single, "back to one, back to the same text");
+  assert.equal(web.asked.length, 2);
+  assert.equal(skillKey({ id: `github:a/b/x@${"a".repeat(12)}`, sha: "a".repeat(40) }), `github:a/b/x@${"a".repeat(12)}`);
+}));
+
+test("an agent's file says when each skill counts", () => {
+  const skill = (id) => ({ id, title: id, source: "toscanini" }), who = agent("dev", withSkills([{ skill: skill("php"), for: "laravel" }, { skill: skill("any"), for: REST }, { skill: skill("always"), for: "" }, { skill: skill("forms"), for: "laravel" }]));
+  const at = step("build", [who]), flow = small([at]);
+  const lines = (technologies, names = ["php", "any", "always", "forms"], one = who) => agentText(flow, at, one, { areas: using(...technologies), skills: Object.fromEntries(names.map((name) => [name, { dir: name }])) }).match(/^- .*SKILL\.md`$/gm) ?? [];
+  assert.deepEqual(lines(["laravel", "go"]), ["- For laravel: `php/SKILL.md`", "- For everything else: `any/SKILL.md`", "- `always/SKILL.md`", "- For laravel: `forms/SKILL.md`"]);
+  assert.deepEqual(lines(["laravel"]), ["- For laravel: `php/SKILL.md`", "- `always/SKILL.md`", "- For laravel: `forms/SKILL.md`"]);
+  assert.deepEqual(lines(["go"]), ["- `any/SKILL.md`", "- `always/SKILL.md`"]);
+  assert.deepEqual(lines([]), ["- `any/SKILL.md`", "- `always/SKILL.md`"]);
+  assert.deepEqual(lines(["laravel", "go"], ["any"]), ["- `any/SKILL.md`"], "only the ones that could be copied");
+  assert.deepEqual(lines(["go"], ["any"], agent("dev", withSkills(["any", "any"].map((id) => ({ skill: skill(id), for: "" }))))), ["- `any/SKILL.md`"], "each once");
+});
+
+test("a flow.json with parts left out by hand works, and update writes the whole of it", () => {
+  const here = started(), path = ".toscanini/flow.json", saved = JSON.parse(read(here.root, path)), [dev] = saved.flow.steps[1].agents;
+  assert.equal(flowDigest(readFlow(here.root)), readLock(here.root).digest);
+  delete dev.when; delete dev.skills; delete dev.rules; delete saved.flow.types; dev.more = [null];
+  here.put(path, `${JSON.stringify(saved, null, 2)}\n`);
+  here.ok("update", "--from", "project");
+  const text = read(here.root, path);
+  assert.deepEqual(JSON.parse(text), readFlow(here.root));
+  assert.equal(JSON.parse(text).flow.steps[1].agents[0].more, undefined);
+  here.ok("update", "--from", "project");
+  assert.equal(read(here.root, path), text, "the second update has nothing to do");
+  assert.match(here.ok("doctor"), /Everything is in place/);
+  assert.match(here.ok("task", "start", "Go", "--type", "feature", "--session", "s1"), /Step 1 of 3/);
+  here.says("clerk", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-dev/);
+  delete saved.flow.steps;
+  here.put(path, JSON.stringify(saved));
+  assert.match(here.no("update", "--from", "project"), /flow\.json[^\n]*steps must be a list/);
+});
+
+test("the automatic refresh says what was kept and what was not copied", () => {
+  const here = place(), gone = { id: "github:nobody/nothing/x", title: "Gone", source: "github", repo: "nobody/nothing", path: "x" };
+  here.studio((store) => store.createFlow(small([step("build", [agent("dev", { skill: gone })])])));
+  here.ok("init", "--flow", "Small", "--yes");
+  const older = () => { const lock = readLock(here.root); here.put(".toscanini/lock.json", JSON.stringify({ ...lock, toscanini: "0.0.1" })); };
+  const start = (session) => here.hook("SessionStart", { source: "startup", session_id: session })?.hookSpecificOutput.additionalContext ?? "";
+  older();
+  here.put(".claude/agents/toscanini-dev.md", "by hand");
+  const said = start("s1");
+  assert.match(said, /changed by hand and stayed: \.claude\/agents\/toscanini-dev\.md/);
+  assert.match(said, /"Gone" was not copied/);
+  assert.doesNotMatch(start("s2"), /by hand|not copied/, "only when something was written");
+  here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, changes: { agents: { dev: { instructions: "New." } }, added: [] } }, project.rev); });
+  assert.match(start("s3"), /updated from Toscanini Studio[\s\S]*toscanini-dev\.md[\s\S]*"Gone" was not copied/);
+});
+
+test("a removed skill is named by the automatic refresh, and --force names each skill file it replaces or removes", () => {
+  const here = place(), skill = { id: "toscanini:toscanini-verification", title: "Checks", source: "toscanini" }, folder = ".toscanini/skills/toscanini-verification";
+  here.studio((store) => store.createFlow(small([step("build", [agent("dev", { skill })])])));
+  here.ok("init", "--flow", "Small", "--yes");
+  const lock = readLock(here.root);
+  here.put(`${folder}/more.md`, "By hand.");
+  here.put(".toscanini/lock.json", JSON.stringify({ ...lock, files: { ...lock.files, [`${folder}/more.md`]: digest("Before.") } }));
+  assert.match(here.ok("update"), /kept {3}\S+more\.md/);
+  assert.match(here.ok("update", "--dry-run", "--force"), /remove \S+toscanini-verification\/more\.md/);
+  assert.match(here.ok("update", "--force"), /remove \S+toscanini-verification\/more\.md/);
+  here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, changes: { agents: { dev: { skill: null } }, added: [] } }, project.rev); });
+  assert.match(here.hook("SessionStart", { source: "startup" }).hookSpecificOutput.additionalContext, /not used here anymore and were removed: Checks\./);
+  assert.equal(existsSync(join(here.root, folder)), false);
+});
+
+test("an empty file of a skill is written, and the next update has nothing to do", apart(async (root) => {
+  const web = versions(["ui/SKILL.md", "ui/scripts/__init__.py"]), before = web.fetcher, one = [reader("one", at("a"))];
+  web.fetcher = async (url) => { const answer = await before(url); return url.endsWith("__init__.py") ? new Response("") : answer; };
+  await update(root, web, one);
+  assert.equal(read(root, ".toscanini/skills/ui/scripts/__init__.py"), "");
+  for (const down of [0, "off"]) {
+    Object.assign(web, { down, asked: [] });
+    const { changes, conflicts, problems } = await update(root, web, one);
+    assert.deepEqual([changes, conflicts, problems, web.asked, readLock(root).skills[at("a").id].sha], [[], [], [], [], "a".repeat(40)]);
+  }
+  await update(root, web, [agent("one")]);
+  assert.equal(existsSync(join(root, ".toscanini/skills")), false);
+}));
+
+test("a shared file with nothing left in it goes away", () => {
+  const here = place();
+  here.ok("init", "--yes");
+  assert.match(here.ok("init", "--for", "codex", "--yes"), /remove \.claude\/settings\.json/);
+  assert.equal(existsSync(join(here.root, ".claude")), false);
+});
+
+test("the automatic refresh does not call a skill unused when it only could not be copied", () => {
+  const here = place(), gone = { id: "github:nobody/nothing/x", title: "Gone", source: "github", repo: "nobody/nothing", path: "x" };
+  here.studio((store) => store.createFlow(small([step("build", [agent("dev", { skill: gone })])])));
+  here.ok("init", "--flow", "Small", "--yes");
+  const entry = (title) => ({ title, dir: ".toscanini/skills/x", repo: gone.repo, sha: "a".repeat(40) });
+  // Three were copied before. The files of two are not there anymore, and the third was changed by hand, so it stays.
+  here.put(".toscanini/lock.json", JSON.stringify({ ...readLock(here.root), toscanini: "0.0.1", skills: { [gone.id]: entry("Gone"), "github:nobody/nothing/y": entry("Old"), "github:nobody/nothing/z": { ...entry("Changed"), dir: ".toscanini/skills/z" } }, files: { ...readLock(here.root).files, ".toscanini/skills/z/SKILL.md": digest("Before.") } }));
+  here.put(".toscanini/skills/z/SKILL.md", "By hand.");
+  const said = here.hook("SessionStart", { source: "startup" }).hookSpecificOutput.additionalContext;
+  assert.match(said, /not used here anymore and were removed: Old\./);
+  assert.match(said, /stayed: \.toscanini\/skills\/z\/SKILL\.md/);
+  assert.match(said, /"Gone" was not copied/);
+});
+
+test("--force is only offered where it replaces a file", () => {
+  const here = started(), path = ".claude/agents/toscanini-dev.md";
+  here.put(path, "by hand");
+  assert.match(here.ok("update"), /kept {3}\S+toscanini-dev\.md \(changed by hand; --force replaces it\)/);
+  assert.match(here.ok("remove"), /kept {3}\S+toscanini-dev\.md \(changed by hand\)/);
+  assert.equal(read(here.root, path), "by hand");
+});
+
+test("--force without a connection keeps the person's text also where SKILL.md is missing", apart(async (root) => {
+  const web = versions(), one = [reader("one", at("a"))];
+  await update(root, web, one);
+  changed(root, "ui/more.md"); rmSync(join(root, ".toscanini/skills/ui/SKILL.md"));
+  web.down = "off";
+  for (const again of [1, 2]) {
+    await update(root, web, one, { force: true });
+    assert.deepEqual([within(root, "ui"), folderOf(root, "one"), readLock(root).skills[at("a").id]?.dir], [{ "more.md": "Mine.\n", "other.md": "other.md a" }, undefined, ".toscanini/skills/ui"], `update ${again}`);
+  }
+}));
+
+test("without a connection, a folder whose SKILL.md is missing is not given to the agent", apart(async (root) => {
+  const web = versions(), one = [reader("one", at("a"))];
+  await update(root, web, one);
+  rmSync(join(root, ".toscanini/skills/ui/SKILL.md"));
+  web.down = "off";
+  assert.match((await update(root, web, one)).problems[0], /was not copied/);
+  assert.equal(folderOf(root, "one"), undefined);
+}));
+
+test("when nobody is on the version a changed copy served last, it goes to the agent on its own version", apart(async (root) => {
+  const web = versions();
+  await update(root, web, [reader("one", at("a"))]);
+  changed(root, "ui/SKILL.md");
+  await update(root, web, [reader("one", at("b"))]);
+  await update(root, web, [reader("two", at("c")), reader("one", at("a"))]);
+  assert.deepEqual([folderOf(root, "one"), within(root, "ui"), within(root, folderOf(root, "two"))], ["ui", whole("a", { "SKILL.md": "Mine.\n" }), whole("c")]);
+}));
+
+test("of two versions already here, the one that is still used stays without asking for it", apart(async (root) => {
+  const web = versions();
+  await update(root, web, [reader("one", at("a")), reader("two", at("b"))]);
+  Object.assign(web, { down: "off", asked: [] });
+  assert.deepEqual((await update(root, web, [reader("two", at("b"))])).problems, []);
+  assert.deepEqual([web.asked, within(root, folderOf(root, "two"))], [[], whole("b")]);
+}));
+
+test("a changed copy and a clean one of the same version both stay in lock.json", apart(async (root) => {
+  const web = versions(), from = (letter) => ({ ...at(letter), source: "github", id: `github:a/b/ui@${letter.repeat(12)}` });
+  await update(root, web, [reader("one", from("a"))]);
+  changed(root, "ui/SKILL.md");
+  await update(root, web, [reader("one", from("b"))]);
+  for (const again of [1, 2]) {
+    await update(root, web, [reader("one", from("b")), reader("two", from("a"))]);
+    assert.deepEqual([folderOf(root, "one"), within(root, "ui")["SKILL.md"], within(root, folderOf(root, "two"))], ["ui", "Mine.\n", whole("a")], `update ${again}`);
+    assert.deepEqual(Object.values(readLock(root).skills).map(({ dir }) => dir.split("/").at(-1)).sort(), ["ui", "ui-2"], `update ${again}`);
+  }
+}));
+
+test("a copy that stayed behind without a connection, and is then changed, stays with the agent that read it", apart(async (root) => {
+  const web = versions();
+  await update(root, web, [reader("one", at("a"))]);
+  web.down = "off";
+  assert.match((await update(root, web, [reader("one", at("b"))])).problems[0], /stays at the version/);
+  changed(root, "ui/SKILL.md");
+  web.down = 0;
+  await update(root, web, [reader("two", at("a")), reader("one", at("b"))]);
+  assert.deepEqual([folderOf(root, "one"), within(root, "ui"), within(root, folderOf(root, "two"))], ["ui", whole("a", { "SKILL.md": "Mine.\n" }), whole("a")]);
+}));

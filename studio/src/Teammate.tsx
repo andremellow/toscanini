@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { ChangeSkill, refOf, TechSelect } from "./AddAgent";
+import { useRef, useState } from "react";
+import { ChangeSkill, refOf } from "./AddAgent";
 import type { State } from "./api";
-import { techName, type Agent, type Lesson, type Member, type Project, type Rule, type SkillRef } from "./model";
-import { Confirm, messageOf, Problem } from "./ui";
+import { pickSkill, skillKey, skillsOf, skillWhen, whenChoices, withSkills, type Agent, type Following, type Lesson, type Member, type Project, type Rule, type SkillRef } from "./model";
+import { Origin, SkillReader } from "./SkillReader";
+import { Confirm, Dialog, Icon, messageOf, Problem } from "./ui";
 
 // The parts of someone that look the same for an agent in a flow and for a teammate.
 
@@ -15,25 +16,36 @@ export type TeamActions = {
   forget: (id: string) => Promise<void>;
 };
 
-const FROM: Record<SkillRef["source"], string> = { toscanini: "Toscanini", computer: "This computer", project: "A project", catalog: "", github: "" };
-const origin = (skill: SkillRef) => FROM[skill.source] || `github.com/${skill.repo}${skill.sha ? `, locked at ${skill.sha.slice(0, 7)}` : ""}`;
-
-type Skilled = Pick<Agent, "name" | "skill" | "skills">;
-/** The skill, and other ones for some technologies. Without `onChange` it can only be looked at. */
-export function SkillBox({ state, who, technology, onTechnology, onChange }: { state: State; who: Skilled; technology: string | null; onTechnology: (id: string | null) => void; onChange?: (patch: Partial<Skilled>) => void }) {
-  const [picking, setPicking] = useState(false);
-  const own = Object.keys(who.skills), current = technology ? who.skills[technology] ?? null : who.skill;
-  const pick = (skill: SkillRef | null) => {
-    if (!technology) return onChange?.({ skill });
-    const { [technology]: _, ...rest } = who.skills;
-    onChange?.({ skills: skill ? { ...rest, [technology]: skill } : rest });
+type Skilled = Pick<Agent, "name" | "skill" | "skills" | "more">;
+/** The skills someone follows, and when each one counts. Without `onChange` they can only be looked at. */
+export function SkillBox({ state, who, onChange }: { state: State; who: Skilled; onChange?: (patch: Partial<Skilled>) => void }) {
+  const [picking, setPicking] = useState<Following | "new" | null>(null);
+  const [reading, setReading] = useState<SkillRef | null>(null);
+  const list = skillsOf(who);
+  const save = (next: Following[]) => onChange?.(withSkills(next));
+  const rowOf = (item: Following) => `${skillKey(item.skill)} ${item.for}`;
+  // Saving can put the skills in another order, so the row that was changed gets the focus back wherever it is now.
+  const changed = useRef("");
+  const pick = (skill: SkillRef) => {
+    const next = pickSkill(list, skill, picking === "new" ? null : picking);
+    setPicking(null);
+    if (next) save(next);
   };
   return (
-    <div className="skills"><p>Skill</p>
-      {own.length > 0 && [...own, null].map((id) => <button key={id ?? "any"} type="button" className="kit" aria-pressed={technology === id} onClick={() => onTechnology(id)}><strong>{id ? techName(id) : "Any other"}</strong><span>{(id ? who.skills[id] : who.skill)?.title ?? (id ? "No skill yet" : "Just the instruction")}</span></button>)}
-      <div className="field"><span>{current?.title ?? (technology ? `No skill for ${techName(technology)} yet` : "No skill yet")}</span>{onChange && <><button type="button" onClick={() => setPicking(true)}>{current ? "Change" : "Pick one"}</button>{current && <button type="button" aria-label={`Remove the skill ${current.title}`} onClick={() => { pick(null); onTechnology(null); }}>Remove</button>}</>}</div>
-      <div className="origin">{current && <span>{origin(current)}</span>}{onChange && <TechSelect label="Skill for a technology" taken={own} onPick={(id) => { onTechnology(id); setPicking(true); }} />}</div>
-      {picking && <ChangeSkill state={state} agent={who} technology={technology} onClose={() => { setPicking(false); if (technology && !who.skills[technology]) onTechnology(null); }} onPick={(skill) => { pick(refOf(skill)); setPicking(false); }} />}
+    <div className="skills"><p>{list.length > 1 ? "Skills" : "Skill"}</p>
+      {list.map((item, at) => (
+        <div key={`${rowOf(item)} ${list.slice(0, at).filter((other) => rowOf(other) === rowOf(item)).length}`} className="skill-row">
+          <div><button type="button" className="title-link" title="Read this skill" onClick={() => setReading(item.skill)}>{item.skill.title}</button><Origin skill={item.skill} />{onChange && <button type="button" className="round off" aria-label={`Remove the skill ${item.skill.title}`} title="Remove" onClick={() => save(list.toSpliced(at, 1))}><Icon name="close" /></button>}</div>
+          <div className="acts">
+            {onChange ? <select aria-label={`When ${item.skill.title} counts`} value={item.for} ref={(select) => { if (select && changed.current === rowOf(item)) { changed.current = ""; select.focus(); } }} onChange={(event) => { const next = { ...item, for: event.target.value }; changed.current = rowOf(next); save(list.with(at, next)); }}>{whenChoices(list, item).map((id) => <option key={id} value={id}>{skillWhen(id)}</option>)}</select> : list.length > 1 && <span>{skillWhen(item.for)}</span>}
+            <button type="button" aria-label={`Read ${item.skill.title}`} onClick={() => setReading(item.skill)}>Read</button>
+            {onChange && <button type="button" aria-label={`Change the skill ${item.skill.title}`} onClick={() => setPicking(item)}>Change</button>}
+          </div>
+        </div>))}
+      {!list.length && <p className="hint">No skill yet.</p>}
+      {onChange && list.length < 20 && <button type="button" className="add-skill" onClick={() => setPicking("new")}><Icon name="plus" />{list.length ? "Add another skill" : "Pick a skill"}</button>}
+      {picking !== null && <ChangeSkill state={state} agent={who} onClose={() => setPicking(null)} onPick={(skill) => pick(refOf(skill))} />}
+      {reading && <Dialog title="Skill" wide onClose={() => setReading(null)}><SkillReader state={state} skill={reading} onFollow={() => setReading(null)} /></Dialog>}
     </div>
   );
 }
