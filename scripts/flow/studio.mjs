@@ -6,6 +6,8 @@ import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { apply, checkRuntime, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+import { technologiesOf } from "./join.mjs";
+import { skillName, skillRefs } from "./skills.mjs";
 
 export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
@@ -68,9 +70,18 @@ async function freshenNow(store, root, project) {
   keepLessons(root, store.projectFlow(project.id));
   if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
   // A newer Toscanini may write these files in a better way, even when the flow is the same.
-  if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store), studio);
-  if (state !== "studio") return "";
-  const next = await planned(root, studio, store);
+  if (state !== "studio" && !newer(version, readLock(root)?.toscanini)) return "";
+  const skills = () => Object.entries(readLock(root)?.skills ?? {}).map(([key, { title }]) => ({ name: skillName(key), title }));
+  const before = skills(), next = await planned(root, state === "studio" ? studio : readFlow(root), store);
   apply(root, next, studio);
-  return `The flow was updated from Toscanini Studio.${next.conflicts.length ? ` These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : ""}\n\n`;
+  // One that could not be copied is still used, and one changed by hand is still here. Each has its own note.
+  const used = skillRefs(next.config.flow, technologiesOf(next.config.areas)).map(({ id }) => skillName(id));
+  const now = [...used, ...skills().map(({ name }) => name)], gone = [...new Set(before.filter(({ name }) => !now.includes(name)).map(({ title }) => title))];
+  const said = [
+    state === "studio" ? "The flow was updated from Toscanini Studio." : "",
+    next.conflicts.length ? `These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : "",
+    gone.length ? `These skills are not used here anymore and were removed: ${gone.join(", ")}.` : "",
+    ...next.problems,
+  ].filter(Boolean).join(" ");
+  return said && `${said}\n\n`;
 }

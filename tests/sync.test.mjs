@@ -8,6 +8,7 @@ import { createStudio } from "../scripts/studio.mjs";
 import { firestoreDrive, readCredentials } from "../scripts/studio/firestore.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { bringTogether, connectWith, login, logout, readLink, stillConnected } from "../scripts/studio/link.mjs";
+import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
@@ -22,7 +23,7 @@ after(() => closing.forEach((close) => close()));
 function account(drive = newDrive()) {
   const hub = createHub(drive);
   return (options = {}) => {
-    const store = openStore(temporary("home")), trip = { before: null };
+    const store = openStore(options.home ?? temporary("home")), trip = { before: null };
     const sync = store.sync({ connect: () => ({ account: options.account ?? "user_1", exchange: async (since, changes) => { const answer = await hub.exchange(options.account ?? "user_1", since, changes, { whole: options.whole }); await trip.before?.(); trip.before = null; return answer; } }), ...options });
     closing.push(() => store.close());
     return { store, sync, trip, names: () => store.flows().items.map(({ name }) => name).sort() };
@@ -65,6 +66,38 @@ test("the server on the web starts empty again and gets everything back, without
   const again = place({ passing: true });
   await again.sync.now(); await mac.sync.now();
   assert.deepEqual([again.names(), mac.names()], [["Mine 2"], ["Mine 2"]]);
+});
+
+test("the ready-made flow of an earlier version gives way too, after an upgrade", async () => {
+  const place = account(), web = place(), home = temporary("upgraded");
+  rename(web.store, FIRST, "Edited on the web");
+  await web.sync.now();
+  openStore(home, JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.6.json", import.meta.url), "utf8"))).close();
+  const mac = place({ home });
+  assert.equal(mac.store.flows().items[0].bench[0].skill, null, "an upgrade does not change a flow the person has");
+  await mac.sync.now();
+  assert.deepEqual(mac.names(), ["Edited on the web"]);
+});
+
+test("the first versions had other ready-made flows, and those give way too", async () => {
+  const place = account(), web = place();
+  rename(web.store, FIRST, "Edited on the web");
+  await web.sync.now();
+  const older = JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.6.json", import.meta.url), "utf8"));
+  for (const step of older.steps) delete step.approval;
+  for (const release of ["0.10.1", "0.10.0"]) {
+    const home = temporary(release);
+    openStore(home, older).close();
+    // In 0.10.0 there was no team, so an agent did not say if it was someone of it.
+    if (release === "0.10.0") {
+      const records = openRecords(join(home, "toscanini.db"));
+      for (const { id, parent, body: { member, ...body } } of records.list("agent")) records.put("agent", id, body, parent);
+      records.close();
+    }
+    const mac = place({ home });
+    await mac.sync.now();
+    assert.deepEqual(mac.names(), ["Edited on the web"], release);
+  }
 });
 
 test("the flow every Studio starts with gives way while nobody edited it", async () => {

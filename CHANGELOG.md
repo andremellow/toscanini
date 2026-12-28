@@ -4,6 +4,19 @@
 
 - Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.
 
+## 0.10.7
+
+- An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
+- Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
+- Studio: the community list has 113 skills, with filters by technology and by subject, and a link to suggest one.
+- Studio: a button in Flows shows the drawing of a flow.
+- The ready-made flow gives a skill to every agent. A flow you already have stays as it is.
+- A project gets copies only of the skills that count for its technologies. `toscanini update` says again which skill could not be copied.
+- A skill copy changed by hand in a project stays, with its whole folder, also after more updates and when its technology leaves the project. Before, it could be deleted or given to another skill. `--force` names every skill file it replaces or removes. The automatic update before a task says which files stayed, which skills were removed and which could not be copied.
+- Two agents can follow different versions of the same skill.
+- Studio: picking a skill opens on the community list, a search shows first the skills with that name, and one that is already there is pointed out.
+- Two agents that change code in the same step now run one after the other, as Studio says. Before, the task told the coding agent to start them at the same time.
+
 ## 0.10.6
 
 - Install from npm: `npm install -g maestro-toscanini`. The package has only what a computer needs, without the server on the web and the big picture.

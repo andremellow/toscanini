@@ -16,7 +16,7 @@ import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./ch
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
-import { Conflict, createSync, flowBody } from "./sync.mjs";
+import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
 export { Conflict };
 export class NotFound extends Error {}
@@ -27,6 +27,13 @@ const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flo
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
+
+// The ready-made flows of earlier versions, by their marks. Add the last one here when default-flow.json changes.
+const EARLIER = [
+  "ynAWriMJHrKiQ_O8jrZmxp_okwRl3QYp6aJGI_-lyXg", // 0.10.0
+  "ptrCcLCUsvBpHS7AvZIE3UqpDmJvwI8KgPFGCbWWE5g", // 0.10.1
+  "LUoYz9RklMG6vPIvjH1mMcfZX5Joi63S3FJrL8zkiLg", // 0.10.2 to 0.10.6
+];
 
 export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8")), { passing = false } = {}) {
   const root = join(resolve(home), "studio");
@@ -268,7 +275,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
       const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);
-      return createSync({ records, freeId, passing, starter: "toscanini-flow", untouched: flowBody(withIds(flow), agentsOf(flow).sort(byId)), ...options });
+      const ready = flowBody(withIds(flow), agentsOf(flow).sort(byId));
+      return createSync({ records, freeId, passing, starter: "toscanini-flow", ready, untouched: [markOf(ready), ...EARLIER], ...options });
     },
     close: () => records.close(),
   };

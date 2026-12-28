@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { agentsOf, apart, bare, clashes, isBehind, mapAgents, techName, techsOf, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { agentsOf, apart, bare, clashes, isBehind, mapAgents, skillsOf, techName, techsOf, type Flow, type Member, type Project, type SavedFlow } from "./model";
 import { Dialog, Face } from "./ui";
 
 export function Faces({ flow }: { flow: Flow }) {
@@ -22,7 +22,7 @@ export function ApplyDialog({ flow, projects, onClose, onApply }: { flow: SavedF
 export function PublishDialog({ flow: given, members, name, onClose }: { flow: Flow; members: Member[]; name: string; onClose: () => void }) {
   // People of the team go out as ordinary agents. What they learned stays here.
   const flow = mapAgents(bare(given), (agent) => apart(agent, members)), agents = agentsOf(flow), known = agentsOf(given).some((agent) => agent.member);
-  const local = [...new Set(agents.flatMap((agent) => [agent.skill, ...Object.values(agent.skills)]).flatMap((skill) => (skill && (skill.source === "computer" || skill.source === "project") ? [skill.title] : [])))];
+  const local = [...new Set(agents.flatMap(skillsOf).flatMap(({ skill }) => (skill.source === "computer" || skill.source === "project" ? [skill.title] : [])))];
   const technologies = techsOf(flow);
   function download() {
     const url = URL.createObjectURL(new Blob([`${JSON.stringify({ ...flow, name }, null, 2)}\n`], { type: "application/json" }));
