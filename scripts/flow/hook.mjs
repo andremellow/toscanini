@@ -1,8 +1,7 @@
 // What Claude Code and Codex tell Toscanini while they work, and where it says no.
 
-import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { DOCUMENT, PREFIX, projectRoot, TEST } from "./common.mjs";
+import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
 import { currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 
@@ -13,7 +12,6 @@ function editedFiles(input) {
   return [...named, ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
 }
 
-const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
 const verdictIn = (text) => [...String(text ?? "").matchAll(/^[\s*_`>#-]*VERDICT:\s*\**\s*(APPROVE|REJECT)/gim)].at(-1)?.[1].toLowerCase();
 const flowAgent = (type) => { const id = String(type ?? "").replaceAll("_", "-"); return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null; };
 

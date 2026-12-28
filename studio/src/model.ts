@@ -87,15 +87,19 @@ export function matches(glob: string, path: string) {
   const pattern = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*\*|\*|\?/g, (part) => (part === "**/" ? "(?:.*/)?" : part === "**" ? ".*" : part === "*" ? "[^/]*" : "[^/]"));
   return new RegExp(`^${pattern}$`, "i").test(path);
 }
+/** A path with "/" at its end is a folder, where nobody knows which files change, so it fits a pattern that can match in it: each end of the pattern is tried there. */
+const fitsPath = (glob: string, path: string) => matches(glob, path) || (path.endsWith("/") && glob.split("/").some((_, at, parts) => matches(glob, `${path.replace(/^(\.?\/+)+/, "")}${parts.slice(at).join("/")}`.replace(/\*+|\?/g, "x"))));
 const NOTHING_KNOWN: Task = { type: null, technologies: null, files: null };
 const fitsType = ({ when }: Agent, { type }: Task) => !type || !when.skips?.includes(type);
-const fitsFiles = ({ when }: Agent, { files }: Pick<Task, "files">) => !when.globs || !files || files.some((file) => when.globs!.some((glob) => matches(glob, file)));
-/** A file outside every folder has no technology, but an agent whose own pattern matches it is for it. */
-const fitsTechnology = (agent: Agent, { technologies, outside }: Task) => !agent.when.technologies || !technologies || agent.when.technologies.some((id) => technologies.includes(id)) || Boolean(agent.when.globs && outside && fitsFiles(agent, outside));
+const fitsFiles = ({ when }: Agent, { files }: Pick<Task, "files">) => !when.globs || !files || files.some((file) => when.globs!.some((glob) => fitsPath(glob, file)));
+/** A file outside every folder has no technology, but an agent whose own pattern matches it is for it. That a planned folder could have such a file is not enough. */
+const fitsTechnology = (agent: Agent, { technologies, outside }: Task) => !agent.when.technologies || !technologies || agent.when.technologies.some((id) => technologies.includes(id)) || Boolean(agent.when.globs && outside?.files.some((file) => agent.when.globs!.some((glob) => matches(glob, file))));
 export const fits = (agent: Agent, task: Task) => fitsType(agent, task) && fitsTechnology(agent, task) && fitsFiles(agent, task);
 
+/** Of an agent that only fits because a planned folder can have files for it nobody knows yet, so one for the technology goes first. */
+const guessed = ({ when }: Agent, { files }: Task) => Boolean(when.globs && files && !files.some((file) => when.globs!.some((glob) => matches(glob, file))));
 /** How specific an agent is: made for a technology or some files, then for some types of work, then for anything. */
-const rank = ({ when }: Agent) => (when.technologies || when.globs ? 0 : when.skips ? 1 : 2);
+const rank = (agent: Agent, task = NOTHING_KNOWN) => (agent.when.technologies || agent.when.globs ? (guessed(agent, task) ? 0.5 : 0) : agent.when.skips ? 1 : 2);
 const parts = (step: Step, task: Task): Task[] => (step.mode === "pick-one" && task.places?.length ? task.places.map((place) => ({ ...task, outside: null, ...place })) : [task]);
 /** Where a task with only files outside every folder would leave a step with nobody for its type of work, they count as any technology. */
 const counted = (step: Step, task: Task): Task => (task.outside && !task.places?.length && !step.agents.some((agent) => fits(agent, task)) ? { ...task, technologies: task.outside.technologies } : task);
@@ -104,7 +108,7 @@ export function joining(step: Step, given: Task) {
   const task = counted(step, given);
   const able = (part: Task) => step.agents.filter((agent) => fits(agent, part));
   if (step.mode === "together" || (!task.technologies && !task.files)) return able(task);
-  const picked = parts(step, task).map((part) => able(part).toSorted((a, b) => rank(a) - rank(b))[0]);
+  const picked = parts(step, task).map((part) => able(part).toSorted((a, b) => rank(a, part) - rank(b, part))[0]);
   return step.agents.filter((agent) => picked.includes(agent));
 }
 /** A task that touches every folder of a project. */

@@ -11,6 +11,7 @@
 - `toscanini task take <id>` gives an open task to this conversation, with what was already done, and the report says so. It is only for the conversation's own work, started under a wrong session or before the conversation was cleared. `toscanini task list` shows the session of each task.
 - When product code changes in a step where no agent changes code, for example by a shell command, `toscanini task next` says which files, and the report keeps it with the step. It stops nothing and does not say who did it. Of a repository inside the project the report says that it is not known.
 - A task in the project that cannot be read no longer lets edits through or stops the other tasks. When it is the task of the conversation, the edit is refused with the reason.
+- Studio: History shows every task the projects on this computer ran. It has the path from agent to agent, each time the task went back and why, how long each step took and how long it waited for you. Pointing at a step lights the same path in the drawing of the flow, as the flow was when the task started. Tasks in other working copies of a project (Git worktrees) are there too. None of it goes to the web.
 
 ## 0.10.8
 
@@ -60,6 +61,14 @@
 - `toscanini update` in a folder without Toscanini says so. Before, it installed the earlier version there.
 - Files stay inside the project. The flow, the lock, the tasks and the earlier version's manifest that come with a repository are checked before they are used, and links that lead out of the project are refused with a message. A personal `CLAUDE.local.md` may still be a link.
 - `toscanini init` changes Studio only after the yes, and after the files are written. What it shows before the question, and with `--dry-run`, is what it writes, with what each teammate brings.
+- A task that is running keeps the agents it needs, with their skills, when the flow of the project changes. They go away with the next task or update after it ends. Before, they were deleted and the task could not go on. This counts also for a task that starts while another conversation updates the project.
+- A `CLAUDE.md` that is a link to `AGENTS.md`, or any other file you share with Toscanini that is a link inside the project, stays a link, and the file it leads to gets the text once. `remove` takes Toscanini's part out of that file too. When nothing is left, the link goes and the file it leads to stays, empty.
+- When `.claude/settings.json` and `.codex/hooks.json` are one file through a link, it stays so while one coding agent is used. With both, the link becomes a file of its own, so neither runs the hooks of the other. What you had in the file stays in both.
+- When a file of Toscanini's own, such as an agent, or the folder of a skill is a link, only the link is replaced or removed, never what it leads to. Where `.toscanini/skills` itself is a link, a skill that was already there stays yours.
+- When only the `SKILL.md` of a skill on this computer is a link, a project gets its text and the files of the skill's own folder, and nothing from the folder it leads to. References that are only there do not come. A skill folder that is a link still comes whole.
+- `toscanini task files` with a folder or `.` brings in every agent that is for files that can be in it. Before, agents that join by file patterns stayed out. A path that is not there yet is a file when its name ends like one, as `page.tsx`. With `/` at the end it is always a folder.
+- `toscanini task files` in a subfolder: a name that can be meant from there and from the top of the project counts both ways, so nobody who is for one of them stays out.
+- A file that had changes before a task and is put back or deleted during it counts as changed by the task. One that is only ignored by Git now does not.
 
 ## 0.10.5
 

@@ -5,7 +5,8 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { mapAgents } from "./studio/changes.mjs";
-import { cleanFlow } from "./studio/flow.mjs";
+import { cleanFlow, isId } from "./studio/flow.mjs";
+import { history, pastTask } from "./studio/history.mjs";
 import { connectWith } from "./studio/link.mjs";
 import { createLimit, createOutbox, createTurns, readBody } from "./studio/limits.mjs";
 import { check, linkKey, localAddresses } from "./studio/network.mjs";
@@ -49,7 +50,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items.filter(hasFolder), userHome));
     // In a flow from someone else, nobody is from this team.
     const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
-    const publicSkill = ({ file, ...skill }) => skill;
+    const publicSkill = ({ file, folder, ...skill }) => skill;
 
     const routes = {
       "GET /api/state": () => {
@@ -63,6 +64,12 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
       "GET /api/listen": async () => ({ pass: await sync.pass() }),
       "GET /api/activity": () => Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, activity(project.path)])),
+      "GET /api/history": () => ({ tasks: history(store.projects().items.filter(hasFolder)) }),
+      "GET /api/history/:id": ({ id, query }) => {
+        const projects = store.projects().items.filter(hasFolder), project = projects.find((item) => item.id === query.get("project")), task = project && isId(id) && pastTask(project, id, projects);
+        if (!task) throw new NotFound("This task is not kept anymore");
+        return task;
+      },
       "GET /api/found": () => ({ folders: installedIn(folders(), userHome) }),
       "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
       "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),
@@ -89,7 +96,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
     };
 
-    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    if (web) for (const route of ["GET /api/activity", "GET /api/history", "GET /api/history/:id", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
     return { folder, store, sync, routes };
   }
 

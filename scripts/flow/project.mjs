@@ -7,11 +7,11 @@
 //   .claude/settings.json, .codex/hooks.json, AGENTS.md, CLAUDE.md   only Toscanini's own part
 //   .toscanini/runtime/             tasks, never in Git
 
-import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, rmdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { cleanFlow, isId } from "../studio/flow.mjs";
-import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { technologiesOf } from "./join.mjs";
+import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, real, toscaniniHome, version, write } from "./common.mjs";
+import { agentsIn, technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
 
@@ -23,6 +23,12 @@ export const RUNTIME = ".toscanini/runtime";
 export function checkRuntime(root) {
   for (const name of ["tasks", "sessions", "events.jsonl", "lessons.json"]) inside(root, `${RUNTIME}/${name}`);
 }
+/** The files a person shares with Toscanini. The other ones it writes are its own. */
+const HOOKS = { claude: ".claude/settings.json", codex: ".codex/hooks.json" };
+const SHARED = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", ...Object.values(HOOKS), ".toscanini/.gitignore"];
+/** Where a shared file is written: a link stays, and what it leads to changes. */
+const placeOf = (root, path) => real(join(root, path));
+const isLink = (path) => Boolean(lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
 const read = (root, path) => { const full = inside(root, path); return existsSync(full) ? readFileSync(full) : null; };
 
 // Both files come with the repository, so they are checked before they are used.
@@ -65,7 +71,7 @@ const EVENTS = { claude: { PreToolUse: "Edit|Write|MultiEdit|NotebookEdit", Post
 function settings(text, tool, on) {
   let value = {};
   if (text?.trim()) {
-    try { value = JSON.parse(text); } catch { throw new Error(`${tool === "claude" ? ".claude/settings.json" : ".codex/hooks.json"} is not valid JSON. Fix it and run this again.`); }
+    try { value = JSON.parse(text); } catch { throw new Error(`${HOOKS[tool]} is not valid JSON. Fix it and run this again.`); }
   }
   const hooks = { ...value.hooks };
   for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop"]) {
@@ -75,14 +81,12 @@ function settings(text, tool, on) {
   }
   const next = { ...value, hooks };
   if (!Object.keys(hooks).length) delete next.hooks;
-  if (tool === "claude") {
-    const allow = (value.permissions?.allow ?? []).filter((rule) => rule !== ALLOW);
-    if (on) next.permissions = { ...value.permissions, allow: [...allow, ALLOW] };
-    else if (value.permissions) {
-      next.permissions = { ...value.permissions, allow };
-      if (!allow.length) delete next.permissions.allow;
-      if (!Object.keys(next.permissions).length) delete next.permissions;
-    }
+  const allow = (value.permissions?.allow ?? []).filter((rule) => rule !== ALLOW);
+  if (on && tool === "claude") next.permissions = { ...value.permissions, allow: [...allow, ALLOW] };
+  else if (value.permissions?.allow?.includes(ALLOW)) {
+    next.permissions = { ...value.permissions, allow };
+    if (!allow.length) delete next.permissions.allow;
+    if (!Object.keys(next.permissions).length) delete next.permissions;
   }
   const indent = text?.match(/^\{\r?\n([ \t]+)/)?.[1] ?? 2;
   return Object.keys(next).length ? `${JSON.stringify(next, null, indent)}\n` : "";
@@ -103,18 +107,57 @@ function shared(root, tools, config) {
   for (const path of ["CLAUDE.md", ".claude/CLAUDE.md"]) {
     const now = text(path);
     if (!now) continue;
+    // One is a link to the other, so it is one text.
+    if (placeOf(root, path) === placeOf(root, "AGENTS.md")) { files[path] = files["AGENTS.md"]; continue; }
     files[path] = section(now, importsAgents(now) || !tools.includes("claude") ? "" : block);
   }
-  for (const [tool, path] of [["claude", ".claude/settings.json"], ["codex", ".codex/hooks.json"]]) {
-    const now = text(path);
-    if (tools.includes(tool) || now) files[path] = settings(now, tool, Boolean(config) && tools.includes(tool));
+  const one = placeOf(root, HOOKS.claude) === placeOf(root, HOOKS.codex);
+  for (const [tool, path] of Object.entries(HOOKS)) {
+    // One is a link to the other, so it is the text of the coding agent that is used.
+    const now = text(path), by = one && !tools.includes(tool) ? TOOLS.find((other) => other !== tool) : tool;
+    if (tools.includes(by) || now) files[path] = settings(now, by, Boolean(config) && tools.includes(by));
   }
   const ignore = text(".toscanini/.gitignore");
   files[".toscanini/.gitignore"] = config ? ["runtime/", "reports/"].reduce((all, entry) => (all.split("\n").includes(entry) ? all : `${all}${all && !all.endsWith("\n") ? "\n" : ""}${entry}\n`), ignore) : ignore;
   return files;
 }
+/** With both coding agents in use, each would run the hooks of the other from one file. This is the link that becomes its own file. */
+function linkToPart(root, tools) {
+  if (!TOOLS.every((tool) => tools.includes(tool)) || placeOf(root, HOOKS.claude) !== placeOf(root, HOOKS.codex)) return null;
+  const spot = (path) => join(real(dirname(path)), basename(path)), codex = spot(join(root, HOOKS.codex));
+  let at = spot(join(root, HOOKS.claude));
+  while (at !== codex && isLink(at)) at = spot(resolve(dirname(at), readlinkSync(at)));
+  return at === codex ? HOOKS.claude : HOOKS.codex;
+}
+/** The folder of a skill, or one in it, that is a link. What it leads to is not Toscanini's, so it is never changed. */
+function linkedFolder(root, path) {
+  const parts = path.split("/");
+  if (path.startsWith(".toscanini/skills/")) for (let end = 3; end < parts.length; end += 1) { const at = parts.slice(0, end).join("/"); if (isLink(join(root, at))) return at; }
+  return null;
+}
 
 // ---- planning and writing
+
+const agentFile = (tool, id) => (tool === "claude" ? `.claude/agents/${PREFIX}${id}.md` : `.codex/agents/${PREFIX}${id}.toml`);
+/** The agent files Toscanini wrote that the flow does not have anymore: the ones an open task still `needs`, and the ones that are `over`. */
+function formerAgents(root, { files }, flow, tools) {
+  const now = tools.flatMap((tool) => agentsIn(flow).map(({ id }) => agentFile(tool, id))), former = Object.keys(files).filter((path) => /^\.(claude|codex)\/agents\//.test(path) && !now.includes(path));
+  const needed = new Set(), dir = inside(root, `${RUNTIME}/tasks`);
+  for (const id of former.length && existsSync(dir) ? readdirSync(dir) : []) {
+    // A record that cannot be used needs nothing. The commands of the task say what is wrong with it.
+    try {
+      const task = readJson(inside(root, `${RUNTIME}/tasks/${id}/task.json`));
+      // Every step counts, because a rejection can bring the task back. One that another conversation took may have started in the other tool.
+      if (["open", "waiting"].includes(task?.status)) for (const agent of agentsIn(task.flow)) for (const tool of task.tool && !task.taken ? [task.tool] : TOOLS) needed.add(agentFile(tool, agent.id));
+    } catch {}
+  }
+  return { needs: former.filter((path) => needed.has(path)), over: former.filter((path) => !needed.has(path)) };
+}
+/** Agents that stayed for a task that is over now. One changed by hand is not waiting for anything. */
+export function leftovers(root) {
+  const lock = readLock(root);
+  return Boolean(lock) && formerAgents(root, lock, readFlow(root).flow, lock.tools).over.some((path) => { const now = read(root, path); return !now || digest(now) === lock.files[path]; });
+}
 
 /** A flow.json edited by hand that still says the same flow is not a file to keep apart. */
 function says(root, config) {
@@ -125,20 +168,26 @@ function says(root, config) {
 export async function plan(root, config, { tools, projects, fetcher, force = false, collected } = {}) {
   inside(root, RUNTIME);
   const lock = readLock(root) ?? { files: {}, skills: {}, tools: TOOLS };
-  const using = tools ?? lock.tools;
-  collected ??= await collectSkills(config.flow, { root, technologies: technologiesOf(config.areas), projects, previous: lock.skills, written: lock.files, force, fetcher });
+  const using = tools ?? lock.tools, { needs } = formerAgents(root, lock, config.flow, using);
+  const reading = needs.flatMap((path) => read(root, path)?.toString("utf8").match(/\.toscanini\/skills\/[a-z0-9-]+(?=\/)/g) ?? []);
+  collected ??= await collectSkills(config.flow, { root, technologies: technologiesOf(config.areas), projects, previous: lock.skills, written: lock.files, reading, force, fetcher });
   const { skills, saved, files, kept, problems } = collected;
   const owned = { ...files, ".toscanini/flow.json": json(config), ".toscanini/flow.md": flowText(config.flow, { types: typesOf(config) }) };
   for (const step of config.flow.steps) for (const agent of step.agents) {
     const text = agentText(config.flow, step, agent, { areas: config.areas, skills });
-    if (using.includes("claude")) owned[`.claude/agents/${PREFIX}${agent.id}.md`] = claudeAgent(step, agent, text);
-    if (using.includes("codex")) owned[`.codex/agents/${PREFIX}${agent.id}.toml`] = codexAgent(step, agent, text);
+    if (using.includes("claude")) owned[agentFile("claude", agent.id)] = claudeAgent(step, agent, text);
+    if (using.includes("codex")) owned[agentFile("codex", agent.id)] = codexAgent(step, agent, text);
   }
-  const changes = [], conflicts = [], hashes = {};
+  let changes = [], conflicts = [];
+  const hashes = {};
   for (const [path, content] of Object.entries(owned)) {
     const now = read(root, path), next = Buffer.from(content);
     hashes[path] = digest(next);
-    if (now?.equals(next)) continue;
+    if (now?.equals(next)) {
+      // Behind a linked `.toscanini/skills`, a skill that was there before can be the person's own original.
+      if (path in files && !lock.files[path] && !linkedFolder(root, path) && placeOf(root, dirname(path)) !== join(real(root), dirname(path))) hashes[path] = null;
+      continue;
+    }
     if (now && lock.files[path] !== digest(now) && !force && !(path === FLOW && says(root, config))) { conflicts.push(path); hashes[path] = lock.files[path] ?? null; continue; }
     changes.push({ path, action: now ? "update" : "create", content: next });
   }
@@ -146,17 +195,27 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
     if (path in owned) continue;
     const now = read(root, path), stays = kept.includes(path);
     if (!now) { if (stays) hashes[path] = hash; continue; }
+    if (needs.includes(path)) { hashes[path] = hash; continue; }
     if (digest(now) === hash || (force && !stays)) changes.push({ path, action: "remove" });
     else { conflicts.push(path); hashes[path] = hash; }
   }
-  const parts = shared(root, using, config);
+  // The first change in a linked folder makes it Toscanini's own folder, with all its files.
+  for (const dir of new Set(changes.map(({ path }) => linkedFolder(root, path)))) {
+    const inIt = (path) => path.startsWith(`${dir}/`), all = Object.keys(owned).filter(inIt);
+    if (!dir || !all.length) continue;
+    conflicts = conflicts.filter((path) => !inIt(path));
+    changes = [...changes.filter(({ path }) => !inIt(path)), ...all.map((path) => ({ path, action: "update", content: Buffer.from(owned[path]) }))];
+    for (const path of all) hashes[path] = digest(owned[path]);
+  }
+  const parts = shared(root, using, config), part = linkToPart(root, using);
   for (const [path, content] of Object.entries(parts)) {
     const now = read(root, path), next = Buffer.from(content);
-    if (now ? !now.equals(next) : next.length) changes.push({ path, action: !next.length ? "remove" : now ? "update" : "create", content: next });
+    if (path === part) changes.push({ path, action: "update", content: next, own: true });
+    else if (now ? !now.equals(next) : next.length) changes.push({ path, action: !next.length ? "remove" : now ? "update" : "create", content: next });
   }
   const next = json({ schemaVersion: 1, toscanini: version, tools: using, digest: flowDigest(config), skills: saved, files: Object.fromEntries(Object.entries(hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b))) });
   if (read(root, LOCK)?.toString("utf8") !== next) changes.push({ path: LOCK, action: "update", content: next });
-  return { changes, conflicts, problems, tools: using, config, collected, uses: [...Object.keys(owned), ...Object.keys(parts).filter((path) => parts[path].length)] };
+  return { changes, conflicts, problems, tools: using, config, collected, needs, uses: [...Object.keys(owned), ...Object.keys(parts).filter((path) => parts[path].length)] };
 }
 
 function tidy(root, path) {
@@ -165,15 +224,29 @@ function tidy(root, path) {
   }
 }
 
-/** `studio` is the flow Studio has now, even when another one was written. */
-export function apply(root, { changes, config }, studio) {
+/** `studio` is the flow Studio has now, even when another one was written. False, with nothing written, when a task that started
+    after the plan needs an agent that the plan does not keep: then it is time for a new plan. */
+export function apply(root, { changes, config, tools, needs }, studio) {
   for (const path of [RUNTIME, ...changes.map((change) => change.path)]) inside(root, path);
-  locked(join(root, RUNTIME), () => {
-    for (const { path, action, content } of changes) {
-      if (action === "remove") { rmSync(join(root, path), { force: true }); tidy(root, path); } else write(join(root, path), content);
+  const done = locked(join(root, RUNTIME), () => {
+    const lock = needs && readLock(root);
+    if (lock && formerAgents(root, lock, config.flow, tools).needs.some((path) => !needs.includes(path))) return false;
+    // Only a shared file is written where its link leads. For Toscanini's own files, and one that gets its `own` file, the link itself goes.
+    const places = changes.map(({ path, own }) => (SHARED.includes(path) && !own ? placeOf(root, path) : join(root, path)));
+    // Nobody knows if what a link leads to was there before Toscanini, so with nothing left it stays, empty.
+    const stays = places.filter((place, at) => SHARED.includes(changes[at].path) && isLink(join(root, changes[at].path)));
+    for (const [at, { path, action, content }] of changes.entries()) {
+      const full = join(root, path), place = places[at], folder = linkedFolder(root, path);
+      if (folder) { rmSync(join(root, folder)); tidy(root, folder); }
+      if (action !== "remove") { write(place, content); continue; }
+      if (stays.includes(place)) write(place, "");
+      if (!stays.includes(place) || isLink(full)) rmSync(full, { force: true });
+      tidy(root, path);
     }
+    return true;
   });
-  if (config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });
+  if (done && config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });
+  return done;
 }
 
 /** Files Git would leave out, so other developers would not get them. */
@@ -219,7 +292,8 @@ export function removal(root) {
   for (const [path, hash] of Object.entries(lock.files)) {
     const now = read(root, path);
     if (!now) continue;
-    if (digest(now) === hash) changes.push({ path, action: "remove" }); else conflicts.push(path);
+    // Of a linked folder only the link goes, so what was changed there stays anyway.
+    if (digest(now) === hash || linkedFolder(root, path)) changes.push({ path, action: "remove" }); else conflicts.push(path);
   }
   for (const [path, content] of Object.entries(shared(root, lock.tools, null))) {
     const now = read(root, path);

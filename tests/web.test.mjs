@@ -73,7 +73,8 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
   assert.ok(state.skills.every(({ source }) => source === "toscanini"));
   assert.match(answer.headers["strict-transport-security"], /max-age/);
   assert.equal((await call("GET", "/", { cookie })).status, 200);
-  for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
+  assert.equal(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, "Not found", "there is no such address, and not only no such task");
+  for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc", "/api/history", "/api/history/x?project=y"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
   assert.equal((await call("POST", "/api/projects", { cookie, body: { project: { name: "x", path: "/tmp" } } })).status, 404);
   const [flow] = state.flows;
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { cookie, body: { rev: flow.rev, flow: { ...flow, name: "Mine" } } })).status, 200);

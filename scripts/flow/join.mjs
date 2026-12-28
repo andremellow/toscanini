@@ -5,19 +5,23 @@ export function matches(glob, path) {
   return new RegExp(`^${pattern}$`, "i").test(path);
 }
 
+/** A path with "/" at its end is a folder, where nobody knows which files change, so it fits a pattern that can match in it: each end of the pattern is tried there. */
+const fitsPath = (glob, path) => matches(glob, path) || (path.endsWith("/") && glob.split("/").some((_, at, parts) => matches(glob, `${path.replace(/^(\.?\/+)+/, "")}${parts.slice(at).join("/")}`.replace(/\*+|\?/g, "x"))));
 export const fitsType = ({ when }, { type }) => !type || !when.skips?.includes(type);
-const fitsFiles = ({ when }, { files }) => !when.globs || !files || files.some((file) => when.globs.some((glob) => matches(glob, file)));
-/** A file outside every folder has no technology, but an agent whose own pattern matches it is for it. */
-const fitsTechnology = (agent, { technologies, outside }) => !agent.when.technologies || !technologies || agent.when.technologies.some((id) => technologies.includes(id)) || Boolean(agent.when.globs && outside && fitsFiles(agent, outside));
+const fitsFiles = ({ when }, { files }) => !when.globs || !files || files.some((file) => when.globs.some((glob) => fitsPath(glob, file)));
+/** A file outside every folder has no technology, but an agent whose own pattern matches it is for it. That a planned folder could have such a file is not enough. */
+const fitsTechnology = (agent, { technologies, outside }) => !agent.when.technologies || !technologies || agent.when.technologies.some((id) => technologies.includes(id)) || Boolean(agent.when.globs && outside?.files.some((file) => agent.when.globs.some((glob) => matches(glob, file))));
 export const fits = (agent, task) => fitsType(agent, task) && fitsTechnology(agent, task) && fitsFiles(agent, task);
 
-const rank = ({ when }) => (when.technologies || when.globs ? 0 : when.skips ? 1 : 2);
+/** Of an agent that only fits because a planned folder can have files for it nobody knows yet, so one for the technology goes first. */
+const guessed = ({ when }, { files }) => Boolean(when.globs && files && !files.some((file) => when.globs.some((glob) => matches(glob, file))));
+const rank = (agent, task) => (agent.when.technologies || agent.when.globs ? (guessed(agent, task) ? 0.5 : 0) : agent.when.skips ? 1 : 2);
 /** A "pick one" step chooses once for each folder the task touches. */
 const parts = (step, task) => (step.mode === "pick-one" && task.places?.length ? task.places.map((place) => ({ ...task, outside: null, ...place })) : [task]);
 /** Where a task with only files outside every folder would leave a step with nobody for its type of work, they count as any technology. */
 const counted = (step, task) => (task.outside && !task.places?.length && !step.agents.some((agent) => fits(agent, task)) ? { ...task, technologies: task.outside.technologies } : task);
 const able = (step, task) => step.agents.filter((agent) => fits(agent, task));
-const best = (step, part) => able(step, part).sort((a, b) => rank(a) - rank(b))[0];
+const best = (step, part) => able(step, part).sort((a, b) => rank(a, part) - rank(b, part))[0];
 export function joining(step, given) {
   const task = counted(step, given);
   if (step.mode === "together" || (!task.technologies && !task.files)) return able(step, task);
@@ -64,7 +68,9 @@ export function touched(areas, files) {
     const path = folder(about(file)), own = dirs.filter((dir) => path.startsWith(dir)).sort((a, b) => b.length - a.length)[0];
     // A planned folder stands for the ones inside it.
     const inner = dirs.filter((dir) => dir !== path && dir.startsWith(path));
-    for (const dir of inner) add(dir, file, dir);
+    // Of a pattern of files, only what it says is planned there: "ios/*.swift" for "**/*.swift".
+    const wild = file.search(/[^/]*[*?]/), inIt = (dir) => (file.endsWith("/") ? [dir] : wild < 0 ? [file, dir] : [file, `${dir}${file.slice(wild)}`]);
+    for (const dir of inner) add(dir, ...inIt(dir));
     if (own === path || (own !== undefined && !inner.length)) add(own, file);
     else if (!inner.length) outside.push(file);
   }
