@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.10.6
 
+- Install from npm: `npm install -g maestro-toscanini`. The package has only what a computer needs, without the server on the web and the big picture.
+- `toscanini upgrade` uses npm when no other place was given, and says where the new version comes from. `--from npm` goes back from GitHub or a file, and installing again by hand counts more than a place chosen before. Earlier versions remembered GitHub after any upgrade: on those computers, run `toscanini upgrade --from npm` once, or install from npm by hand.
+- Publishing is refused when the versions disagree, a file is not committed, or Studio's page is not built from its source: `docs/releasing.md`.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
