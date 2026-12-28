@@ -312,6 +312,14 @@ describe("the skills of someone", () => {
       ["v", ["Solo, Alone, #/project/alone"]],
     ]);
   });
+  it("says who still follows a skill that the shared flow already left, in a project on the version before", () => {
+    const before = put(put(empty, "Dev", skill("s", one)), "Gone", skill("g")), after = patchAgent(before, "dev", withSkills([{ skill: skill("s", two), for: "" }]));
+    const shop: Project = { ...project(before, before), id: "shop", name: "Shop", flow: "f" };
+    const seen = (now: Flow, base = shop) => skillsInUse([], [saved(now, "f")], [base]).map(({ skill: { id, sha = "" }, by }) => [id + sha.slice(0, 1), by.map((use) => `${use.name}, ${use.where}`).join()].join(": ")).sort();
+    expect(seen(before)).toEqual(["g: Gone, f", "sa: Dev, f"]);
+    expect(seen(removeAgent(after, "gone"))).toEqual(["g: Gone, Shop", "sa: Dev, Shop", "sc: Dev, f"]);
+    expect(seen(after, { ...shop, base: after })).toEqual(["g: Gone, f", "sc: Dev, f"]);
+  });
   it("shows two versions of a skill apart", () => {
     const both = put(put(empty, "Old", skill("s", one)), "New", skill("s", two));
     expect(skillsInUse([], [saved(both, "f")], []).map(({ skill: { sha }, by }) => [sha, by.map((use) => use.name)])).toEqual([[two, ["New"]], [one, ["Old"]]]);

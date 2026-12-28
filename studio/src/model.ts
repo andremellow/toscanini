@@ -155,12 +155,17 @@ export function skillsInUse(members: Member[], flows: SavedFlow[], projects: Pro
     }
   };
   for (const member of members) add(member, { name: member.name, where: "Team", href: `#/team/${member.id}` });
-  const inside = (flow: Flow, where: string, href: string, ids?: string[]) => { for (const agent of agentsOf(flow)) if (!agent.member && (!ids || ids.includes(agent.id))) add(agent, { name: agent.name, where, href }); };
+  const inside = (flow: Flow, where: string, href: string, counts: (agent: Agent) => boolean = () => true) => { for (const agent of agentsOf(flow)) if (!agent.member && counts(agent)) add(agent, { name: agent.name, where, href }); };
   for (const flow of sharedFlows(flows)) inside(flow, flow.name, `#/flow/${flow.id}`);
   for (const project of projects) {
-    const own = flows.some((flow) => flow.id === project.flow && flow.project === project.id);
-    // What it takes from a shared flow is already there. Only what it changes is its own.
-    inside(runs(project, flows), project.name, `#/project/${project.id}`, own ? undefined : [...Object.keys(project.changes.agents), ...project.changes.added.map(({ id }) => id)]);
+    const flow = flows.find((other) => other.id === project.flow), mine = [...Object.keys(project.changes.agents), ...project.changes.added.map(({ id }) => id)];
+    const keys = (agent: Agent) => skillsOf(agent).map(({ skill }) => skillKey(skill));
+    // What it takes from a shared flow is already there. What it changes is its own, and so is what the shared flow changed
+    // since: until the project takes the new version, its agents follow the skills of the one it has.
+    inside(runs(project, flows), project.name, `#/project/${project.id}`, (agent) => {
+      const shared = flow && flow.project !== project.id && findAgent(flow, agent.id);
+      return !shared || shared.member !== agent.member || mine.includes(agent.id) || !same(keys(agent), keys(shared));
+    });
   }
   return [...used.values()];
 }
