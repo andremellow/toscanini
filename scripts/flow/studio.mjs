@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
@@ -59,6 +60,7 @@ export async function freshen(root) {
     return await withStudio(async (store) => {
       const project = studioProject(store, root);
       if (!project) return "";
+      try { collect(store); } catch { /* what ran before is not worth stopping for */ }
       // What was changed on the web counts too. Without a connection, the task uses what is here.
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
       return freshenNow(store, root, studioProject(store, root));

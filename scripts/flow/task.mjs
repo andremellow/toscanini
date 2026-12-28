@@ -23,7 +23,7 @@ const isObject = (value) => value == null || /^[0-9a-f]{40,64}$/.test(value);
 const safe = (value) => String(value).replace(/[^\w.-]/g, "_").slice(0, 120);
 
 /** Whether a task is the one of its folder, with ids and Git objects that can be used and, while it is open, a step to be in. */
-function usable(task, id) {
+export function usable(task, id) {
   try {
     const agents = (task.flow?.steps ?? []).flatMap((step) => step.agents);
     return task.id === id && agents.every((agent) => isId(agent.id)) && [task.base, task.tree, task.entry, ...(task.history ?? []).map((entry) => entry.tree)].every(isObject)
@@ -460,6 +460,15 @@ export function declare(root, task, id, verdict, text, { unseen }) {
   if (!pending(task).includes(id)) throw new Error(`${id} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
   if (watched(root, task) && !unseen) throw new Error(`Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes, and it has not seen one yet. Start it. If it did run and was not seen, repeat this with --unseen, and the report will say so.`);
   record(root, task, id, { verdict, text, witnessed: false });
+}
+
+/** Adds what an agent used to the verdict it gave. Between the verdict and the end of the agent the task may already be in the next step. */
+export function addTokens(task, id, key, total) {
+  const verdict = task.results[id] ?? task.history.at(-1)?.results.find(({ agent }) => agent === id), before = task.spent?.[key] ?? 0;
+  if (!verdict || !(total > before)) return;
+  // An agent that is continued goes on in the same transcript, so only what is new counts.
+  verdict.tokens = (verdict.tokens ?? 0) + total - before;
+  task.spent = { ...task.spent, [key]: total };
 }
 
 /** Keeps a verdict. `witnessed` means the coding agent itself reported that the subagent ran and what it said. */

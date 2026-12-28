@@ -38,6 +38,8 @@ Usage:
   toscanini doctor                     check the project's files
   toscanini remove [--dry-run] [--yes] take Toscanini out of this project
   toscanini task --help                what your coding agent runs during a task
+  toscanini history [add FOLDER | missed TASK]
+                                       what ran in this project, and what got through; --help shows how
   toscanini skills search [words] | show <name> | list
                                        find a skill to suggest for an agent; you add it in Studio
   toscanini setup                      prepare this computer
@@ -449,6 +451,7 @@ async function flowCommands([command, ...args]) {
   const flow = () => import("./flow/cli.mjs");
   if (command === "hook") return (await flow()).hookCommand(args[0]);
   if (command === "task") return (await flow()).taskCommand(args);
+  if (command === "history") return (await flow()).historyCommand(args);
   if (command === "skills") return (await import("./flow/find.mjs")).skillsCommand(args);
   if (command === "setup") return (await flow()).setupCommand();
   if (command === "upgrade") return (await flow()).upgradeCommand(args);

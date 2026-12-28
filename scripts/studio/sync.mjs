@@ -1,7 +1,7 @@
 // Keeps Studio in one place equal to the shared copy (hub.mjs). It works the same on a computer and on the server on the web:
 // send what changed here since the last time, take what changed elsewhere, and never throw away an edit.
 //
-// Flows (with their agents), teammates, lessons and projects travel. Where a project is on this computer does not.
+// Flows (with their agents), teammates, lessons, projects, and what ran in them travel. Where a project is on this computer does not.
 //
 //   changed only here        goes up
 //   changed only elsewhere   comes down
@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { applyChanges } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
+import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
 
 /** What was changed here was also changed somewhere else, and only the person can choose. */
 export class Conflict extends Error {}
@@ -46,7 +47,9 @@ const KINDS = {
   project: {
     read: ({ body }) => JSON.stringify(body),
     write(records, id, body) {
+      const gone = !records.get("project", id) && records.last("project", id)?.updatedAt;
       records.put("project", id, body);
+      if (gone) for (const kind of ["run", "miss"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran, id);
       // When it comes back after a deletion, it goes to the folder it had here, if no other project took it.
       const folder = records.last("folder", id);
       if (folder && !records.get("folder", id) && !records.list("folder").some((other) => other.body.path === folder.body.path)) records.put("folder", id, folder.body);
@@ -62,8 +65,12 @@ const KINDS = {
     name: () => "A lesson", needs: ({ member, lesson }) => [["member", member], ["project", lesson.project]],
   },
 };
+/** What ran is a record, not something a person edits: it brings nothing back, and nobody is asked which one stays. */
+const record = (kind, check) => ({ read: ({ body }) => JSON.stringify(body), write: (records, id, body) => records.put(kind, id, body, body.project), check, name: (body) => body.title, needs: () => [] });
+Object.assign(KINDS, { run: record("run", cleanRun), miss: record("miss", cleanMiss) });
+const isRecord = (kind) => Object.hasOwn(RECORDS, kind);
 /** What others need is deleted after what needs it, so a place that looks in between sees nothing left alone. */
-const LAST = ["lesson", "flow", "project", "member"];
+const LAST = ["miss", "run", "lesson", "flow", "project", "member"];
 export const isKind = (kind) => Object.hasOwn(KINDS, kind);
 /** What is wrong with a shared text, or nothing. It is asked wherever one arrives, so a broken one never gets in. */
 export function faultIn(kind, text) {
@@ -87,10 +94,16 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
   const nameOf = (kind, id) => { try { return `"${KINDS[kind].name(JSON.parse(current(kind, id)))}"`; } catch { return "Something"; } };
   let problem = "", retry = false, size = 0, arrivals = 0;
 
+  /** What ran in a project goes with it, also when it was not here yet as the project was deleted, or an earlier version deleted it. */
+  function sweep() {
+    for (const kind of Object.keys(RECORDS)) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
+  }
   /** What is different from the last time. `aside` is what could not go up in this run. */
   function changedHere(aside) {
     const changes = [], here = new Set(), waiting = [];
     size = 0;
+    // On the web everything comes from the account, where the place that deleted a project cleans up.
+    if (!passing) sweep();
     for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) {
       const key = `${kind}:${record.id}`, change = { kind, id: record.id, body: KINDS[kind].read(record, records) }, before = records.mark(kind, record.id);
       here.add(key); size += passing ? sizeOf(kind, change.body) : 0;
@@ -124,6 +137,8 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
 
   /** The version from here, beside the shared one that takes its place. */
   function keepCopy(kind, id, body) {
+    // Two places used the same room for different things, so the one from here gets another.
+    if (isRecord(kind)) { KINDS[kind].write(records, freeId(kind, kind), JSON.parse(body)); return; }
     // On the web nothing is kept beside, so the person chooses there and then.
     if (passing) throw new Conflict("This was changed somewhere else at the same time");
     const copy = freeId(kind, kind), value = JSON.parse(body), named = (name) => `${name.slice(0, 170)} (from ${place})`;
@@ -143,10 +158,18 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     known(kind, id, seq, body);
     if (mine === body) return false;
     const edited = markOf(mine) !== (before?.mark ?? ""), first = kind === "flow" && !before;
+    // What ran leaves with its project, or when there is too much of it. While the project is here, it was deleted only elsewhere, and
+    // what ran stays with it. When the project goes too, `sweep` takes the rest.
+    if (body === null && isRecord(kind) && !passing && records.get("project", records.last(kind, id)?.parent) && records.list(kind).length <= RECORDS[kind].most) return false;
     if (edited) {
       // This is what went up from here the last time, and the answer was lost. What was edited since then goes up next.
       if (sent[`${kind}:${id}`]?.includes(markOf(body))) return false;
       if (first && mine !== null && untouched.includes(markOf(mine))) { /* nobody edited it here */ }
+      else if (isRecord(kind) && body !== null) {
+        const here = mine && JSON.parse(mine), other = JSON.parse(body);
+        if (here && RECORDS[kind].same(here, other)) { if (RECORDS[kind].ahead(here, other)) return false; }
+        else if (here) keepCopy(kind, id, mine);
+      } else if (kind === "project" && body === null) { cameBack(id, at); return false; }
       else if (body === null || (first && mine !== null && untouched.includes(markOf(body)))) return false; // edited here, and deleted or never edited there: this one goes up
       else if (mine !== null) keepCopy(kind, id, mine);
     }
@@ -155,11 +178,15 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     return true;
   }
 
+  /** A project that was deleted elsewhere and edited here stays, and so do the lessons that were deleted with it. */
+  function cameBack(project, time) {
+    for (const { id, parent, body } of time ? records.deletedAt("lesson", time) : []) if (body.project === project && records.get("member", parent)) revive("lesson", id);
+  }
   /** Brings something deleted back as it was. */
   function revive(kind, id) {
     const { body, parent, updatedAt } = records.last(kind, id);
     if (kind === "flow") KINDS.flow.write(records, id, { flow: body, agents: [...body.steps.flatMap((step) => step.agents), ...body.bench].map((agent) => records.last("agent", `${id}/${agent}`).body) });
-    else if (kind === "lesson") records.put("lesson", id, body, parent);
+    else if (kind === "lesson") records.put(kind, id, body, parent);
     else KINDS[kind].write(records, id, body);
     return updatedAt;
   }
@@ -203,6 +230,11 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
     if (!link) { problem = ""; retry = false; return; }
     if (isOther(link)) throw Object.assign(new Error("what is here was synced with another account. Run toscanini logout, and then toscanini login to choose"), { final: true });
     if (records.note("account") !== link.account) records.together(() => forget(link.account));
+    // An earlier version on this computer passes by the kinds it does not know, and may enter another account or see that this one
+    // started over. So what this version heard has its own number, which counts only for the same kinds and the same copy.
+    const heardAs = () => `${Object.keys(KINDS).join(" ")}|${records.note("account")}|${records.note("copy") ?? ""}|`;
+    const heard = () => { const note = records.note("heard") ?? ""; return note.startsWith(heardAs()) ? Number(note.slice(heardAs().length)) : 0; };
+    if (!heard() && records.note("heard")) records.together(() => records.forgetRunMarks());
     const aside = new Map();
     for (let round = 0; round < 50; round += 1) {
       const since = Number(records.note("since") ?? 0), before = JSON.parse(records.note("sent") ?? "{}"), changes = records.together(() => {
@@ -210,7 +242,7 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
         if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, [...new Set([...(before[`${kind}:${id}`] ?? []), markOf(body)])].slice(-50)])) }));
         return found;
       });
-      const { done, things, full = [], wrong = [], seq: latest, copy } = await link.exchange(since, changes), same = records.note("copy");
+      const { done, things, full = [], wrong = [], seq: latest, copy } = await link.exchange(Math.min(since, heard()), changes), same = records.note("copy");
       // The shared copy started over, so this place tells it everything again.
       if (latest < since || (since && copy && same && copy !== same)) {
         // On the web what is here came from the shared copy, so it would bring back an account that was deleted.
@@ -230,7 +262,7 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
         const news = things.filter(({ kind }) => isKind(kind)).sort((a, b) => a.seq - b.seq).filter((thing) => settle(thing, before));
         if (news.length) { arrivals += 1; touch(); }
         records.setNote("since", String(Math.max(since, ...things.map(({ seq }) => seq))));
-        records.setNote("sent", "{}");
+        records.setNote("sent", "{}"); records.setNote("heard", `${heardAs()}${records.note("since")}`);
         if (passing && !since) for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) }) && records.list("flow").some(({ id: other, body }) => other !== id && !body.project)) { KINDS.flow.remove(records, id); records.remove("flow", id); }
         if (things.length || changes.some(({ body }) => body === null)) mend();
       });

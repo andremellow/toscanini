@@ -1,9 +1,10 @@
 // What Claude Code and Codex tell Toscanini while they work, and where it says no.
 
+import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 
 function editedFiles(input) {
   const given = input.tool_input ?? {};
@@ -14,6 +15,19 @@ function editedFiles(input) {
 
 const verdictIn = (text) => [...String(text ?? "").matchAll(/^[\s*_`>#-]*VERDICT:\s*\**\s*(APPROVE|REJECT)/gim)].at(-1)?.[1].toLowerCase();
 const flowAgent = (type) => { const id = String(type ?? "").replaceAll("_", "-"); return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null; };
+
+/** What an agent used, from its own transcript in Claude Code: what it read for the first time and what it wrote. What came again from
+    the cache is most of the volume and little of the cost, so it is not counted. Nothing is known when there is no transcript, as in Codex. */
+function tokensIn(path, since) {
+  try {
+    if (!path || statSync(path).size > 100_000_000) return 0;
+    const used = new Map();
+    // One message takes several lines, each with the use of the whole message. What an agent did before this task is not of this task.
+    for (const line of readFileSync(path, "utf8").split("\n")) try { const { message, timestamp } = JSON.parse(line); if (message?.usage && message.id && !(Date.parse(timestamp) < since)) used.set(message.id, message.usage); } catch { /* the last line can still be on its way */ }
+    const total = [...used.values()].reduce((sum, usage) => sum + (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0), 0);
+    return Number.isSafeInteger(total) ? total : 0;
+  } catch { return 0; }
+}
 
 function beforeEdit(root, input, tool) {
   const files = editedFiles(input).map((path) => relative(root, real(isAbsolute(path) ? path : resolve(input.cwd ?? root, path)))).filter((path) => path && !path.startsWith("..") && !isAbsolute(path));
@@ -82,7 +96,7 @@ async function handle(root, input, tool) {
   // Only a call made inside the subagent has its id, so the main agent cannot give a verdict this way.
   const handing = event === "PostToolUse" && input.tool_name === "SubagentHandback" && Boolean(input.agent_id);
   if (handing || event === "SubagentStop") {
-    const id = flowAgent(input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text);
+    const id = flowAgent(input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text), tokens = handing ? 0 : tokensIn(input.agent_transcript_path, Date.parse(task.started));
     return inTurn(root, () => {
       const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
       // The verdict of this ending is already here. The next stop of the same agent is another ending.
@@ -93,7 +107,9 @@ async function handle(root, input, tool) {
       }
       delete fresh.running[key];
       if (!handing) delete fresh.handed?.[key];
-      if (known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true }) && handing) fresh.handed = { ...fresh.handed, [key]: "verdict" };
+      const kept = known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true });
+      if (kept && handing) fresh.handed = { ...fresh.handed, [key]: "verdict" };
+      if (known && (kept || over)) addTokens(fresh, id, key, tokens);
       store(root, fresh);
       return null;
     });

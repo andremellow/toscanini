@@ -6,7 +6,7 @@ import type { Visit } from "./api";
 import { findAgent, type Flow } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
-const { long, outcome, placeVisits, ranIn, stops } = await import("./History");
+const { long, outcome, placeVisits, ranIn, short, stops, whoRan } = await import("./History");
 
 const { Canvas } = await import("./Canvas");
 
@@ -41,6 +41,22 @@ describe("the way a task took", () => {
     expect(agents["code-review"]).toEqual({ text: "approved ×2", tone: "good" });
     expect(agents.qa).toBeUndefined();
     expect([ahead, returns]).toEqual([["qa", "journeys"], [{ from: "review", to: "build" }]]);
+  });
+  it("marks who missed a problem, also over an approval", () => {
+    const { agents } = ranIn(flow, again, null, true, ["p1-hunter", "qa"]);
+    expect([agents["p1-hunter"], agents.qa, agents["code-review"].tone]).toEqual([{ text: "missed it", tone: "bad" }, { text: "did not run", tone: "bad" }, "good"]);
+  });
+  it("tells for every agent how often it ran, its time and tokens, or why it did not run", () => {
+    const visits = again.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, took: 60_000, ...(agent.id === "p1-hunter" ? { tokens: 1500 } : {}) })) }));
+    visits[1].out = [{ id: "designer", why: "no screen changes" }];
+    const all = whoRan(flow, visits, "finished"), of = (id: string) => all.find((agent) => agent.id === id);
+    expect(all).toHaveLength(flow.steps.flatMap((step) => step.agents).length);
+    expect(of("p1-hunter")).toMatchObject({ ran: 2, rejected: 1, took: 120_000, tokens: 3000, why: "" });
+    expect([of("developer")?.tokens, of("designer")?.why, of("qa")?.why]).toEqual([0, "no screen changes", "did not run"]);
+    // A step where everybody stayed out still tells why.
+    expect(whoRan(flow, [...visits, visit("qa", "passed", [], { out: [{ id: "qa", why: "no file of its patterns" }] })], "finished").find(({ id }) => id === "qa")?.why).toBe("no file of its patterns");
+    expect((["open", "waiting", "cancelled"] as const).map((status) => whoRan(flow, visits, status).find(({ id }) => id === "qa")?.why)).toEqual(["not yet", "not yet", "did not run"]);
+    expect([950, 1500, 999_600, 2_340_000].map(short)).toEqual(["950", "2k", "1.0M", "2.3M"]);
   });
   it("says who decided", () => {
     const you = (go: string, to: string) => visit("plan", "back", [["architect", "approve"]], { to, answers: [{ words: "no", go }] });

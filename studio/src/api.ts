@@ -18,11 +18,14 @@ export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now. */
 export type Visit = {
   step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; worked: number; waited: number;
-  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number }[];
+  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string }[];
 };
 export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][] };
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string };
+/** A problem the flow let through: who should have seen it, why nobody did, and what was learned. */
+export type Miss = { id: string; run: string; project: string; task: string; title: string; level: "P1" | "P2" | "P3"; by: string; link: string; at: string; why: string; agents: { id: string; name: string; why: string }[]; learned: { text: string; done: boolean }[] };
+export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
 export type Incoming = { flow: Flow; scripts: string[] };
 
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */
@@ -53,7 +56,8 @@ export const api = {
   news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
   pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
   activity: () => call<Activity>("GET", "/api/activity"),
-  history: () => call<{ tasks: PastTask[] }>("GET", "/api/history"),
+  history: () => call<{ tasks: PastTask[]; misses: Miss[] }>("GET", "/api/history"),
+  eval: (project: string) => call<{ tasks: number; agents: AgentOver[] }>("GET", `/api/eval?project=${encodeURIComponent(project)}`),
   pastTask: ({ id, project }: { id: string; project: string }) => call<PastTaskDetail>("GET", `/api/history/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
