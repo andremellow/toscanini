@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Studio fills the screen it is on. The flow grows until it fits the window, in width and in height, and on a big monitor the whole page is drawn larger. The buttons in the corner of the flow zoom in and out, and so does pinching on a trackpad, or scrolling with ⌘ or Ctrl held. Drag an empty part of the flow to move around, and press Fit to see all of it again.
 - A verdict that a subagent hands back with Claude Code's `SubagentHandback` tool, used in auto mode, is recorded as seen. Before, the task stayed in the same step. A report handed back without a verdict is asked for one. Projects get the new hook with `toscanini update`, or by themselves with the first task after the upgrade.
 - `toscanini task start` warns when Toscanini did not see the conversation start, for example when it is older than `toscanini init`: the agents of the project may not be loaded there. It says how to go on, and stops nothing.
 - When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
