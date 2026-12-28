@@ -21,21 +21,29 @@ The coding agent starts a task with a title and a type of work. From then on Tos
 
 In the first round the agents that check do not read what the others said. After a task comes back they do: the brief of each one says who found what since it last looked, and which files changed since then, with a `git diff` command that shows the difference, new files too. For an agent that joins only now, it counts from the last look of its step, or from the first time the task came back when the step never ran. In a "Pick one" step with an agent for each folder, the brief of the one that changes code separates what it must fix from what was found by who checks the folders of the others. There it still fixes whatever is about its own folders. A finding from an agent that checks none of their folders goes to all. When a rejection goes to a step after Build, the agents of that step read it as something they must answer, and the steps that run again after it only check it.
 
-To compare, Toscanini keeps the changed files at the end of each step as loose objects in the project's Git folder. No branch names them, the files you prepared for a commit stay as they are, and Git deletes the objects by itself after some weeks. Of a changed file over 5 MB it keeps only the size and a fingerprint, so the difference says that it changed and not how. Changes inside another repository in the project cannot be compared, and the brief says so. Outside Git, or with more than 2,000 changed files or 50 MB of them, it keeps nothing, and the brief says that the changes are not known.
+To compare, Toscanini keeps the changed files at the start and at the end of a step as loose objects in the project's Git folder. No branch names them, the files you prepared for a commit stay as they are, and Git deletes the objects by itself after some weeks. Of a changed file over 5 MB it keeps only the size and a fingerprint, so the difference says that it changed and not how. Changes inside another repository in the project cannot be compared, and the brief says so. Outside Git, or with more than 2,000 changed files or 50 MB of them, it keeps nothing, and the brief says that the changes are not known.
+
+With the same copies, Toscanini sees when product code changed during a step where no agent changes code, for example by a shell command. The next `toscanini task next` tells the main agent once, with the files, and the report keeps it with the step. It is a notice and stops nothing: a build, the person or another conversation can change files too, and Toscanini does not say who did it. Documents and tests do not count, as in the edit hook. What changes while the task waits for the person is not counted in the next step. When the files cannot be compared, the report says that it is not known. It says the same, by name, of each repository inside the project, because Toscanini does not compare the files in it. `toscanini task next` does not repeat this at each step.
+
+## The session of a task
+
+A task belongs to one conversation, by its session id, and the hooks look for that id. Without `--session` the commands use the id of the conversation. When a task starts with another one, which no conversation here has, `toscanini task start` warns. When an edit or a command finds no task for its session, the refusal names the tasks open under other sessions. After a finished task, `toscanini task next` and the other commands name them too.
+
+`toscanini task take <id>` gives an open or waiting task to this conversation, with everything that was done. Use it only for the conversation's own work, started under a wrong session or before the conversation was cleared. A task of another conversation that is working stays with it: start a new one. The old session cannot act on the task anymore, the report says who took it from whom, and Toscanini never does this by itself. A conversation with an open task cannot take a second one. `toscanini task list` shows the session of each task.
 
 ## What is enforced, and what is not
 
 With the hooks running:
 
 - the order of the steps, who joins each one, and where a rejection leads;
-- product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can;
+- product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can. When Toscanini cannot read the task of the conversation, the edit is refused with the reason;
 - a verdict is read from the subagent's own last message, so the main agent cannot give it for them;
 - a task that waits for the person goes on only after a message from them;
 - the main agent is sent back to work, up to three times in a row, when it tries to stop in the middle of a task.
 
 Still up to the coding agent, or the person:
 
-- files changed through shell commands are not stopped. The report lists what changed after the last step that edits code;
+- files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
 - how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
 - the type of work, which the main agent chooses and tells the person;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;

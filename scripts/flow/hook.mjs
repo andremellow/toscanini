@@ -2,12 +2,9 @@
 
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { PREFIX, projectRoot } from "./common.mjs";
+import { DOCUMENT, PREFIX, projectRoot, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { currentStep, findAgent, hear, inTurn, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
-
-const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
-const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
+import { currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 
 function editedFiles(input) {
   const given = input.tool_input ?? {};
@@ -28,7 +25,7 @@ function beforeEdit(root, input, tool) {
   const session = input.session_id, known = readSession(root, session), task = inTurn(root, () => sessionTask(root, session));
   if (!task || ["finished", "cancelled"].includes(task.status)) {
     if (known.skip) return null;
-    return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""}. Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
+    return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""} in this conversation, ${session}. ${openElsewhere(root, session)}Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
   }
   if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
   const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
@@ -49,7 +46,11 @@ function answersIn(response) {
 async function handle(root, input, tool) {
   const session = input.session_id, event = input.hook_event_name;
   if (event === "PreToolUse") {
-    const reason = beforeEdit(root, input, tool);
+    let reason;
+    // Without a decision the edit would go through.
+    try { reason = beforeEdit(root, input, tool); } catch (error) {
+      reason = `Toscanini cannot tell which task this conversation, ${session}, works on, so it does not allow the edit. ${error.message} Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
+    }
     return reason && { hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: reason } };
   }
   if (event === "SessionStart") {

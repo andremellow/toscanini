@@ -16,7 +16,7 @@ const folder = (t, id) => {
 const put = (project, id, values) => {
   const dir = join(project.path, ".toscanini/runtime/tasks", id);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "task.json"), JSON.stringify({ id, title: `Task ${id}`, status: "open", answers: [], history: [], flow: { steps: [] }, ...values }));
+  writeFileSync(join(dir, "task.json"), JSON.stringify({ id, title: `Task ${id}`, status: "open", answers: [], history: [], at: 0, flow: { steps: [{ id: "plan", name: "Plan", agents: [] }] }, ...values }));
 };
 const waiting = { status: "waiting", question: { step: "plan" } };
 const watching = () => createWatch(readTask, (line) => assert.fail(line));
