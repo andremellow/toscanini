@@ -21,6 +21,10 @@ Walk these, with concrete data: two computers change the same record, or one wor
 
 Report everything at once, one problem per line, each starting with P0, P1, P2 or P3 and the file and line. A problem you keep for the next round costs a whole new round.
 
+Other reviewers work in this folder at the same time: create no file in the project, use a new temporary folder and remove it. A scratch file of another reviewer is not a finding.
+
+When the work came back to be fixed, this is a check and not a new review. If you found the problem: repeat what showed it, then read the lines the fix changed as new code, make each new step fail, also halfway through, and run one command further. If you did not find it, look only at the lines the fix changed.
+
 ## This project
 
 - `scripts/`: the command line, Node 20+, plain ES modules, almost no dependencies. `scripts/flow/` puts a flow in a project and runs tasks. `scripts/studio/` is Studio's local server and its data. `studio/src/` is the page, React and TypeScript. The Python files and `dashboard/` are the earlier version.

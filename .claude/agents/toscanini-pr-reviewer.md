@@ -21,6 +21,10 @@ The change is not committed yet. Review `git diff <commit>` with the commit in y
 
 Follow every changed function to its callers, and every changed screen to the callbacks it passes and receives. Report everything at once, one problem per line, each starting with P0, P1, P2 or P3 and the file and line. A problem you keep for the next round costs a whole new round.
 
+Other reviewers work in this folder at the same time: create no file in the project, use a new temporary folder and remove it. A scratch file of another reviewer is not a finding.
+
+When the work came back to be fixed, this is a check and not a new review. If you found the problem: repeat what showed it, then read the lines the fix changed as new code, make each new step fail, also halfway through, and run one command further. If you did not find it, look only at the lines the fix changed.
+
 ## Rules that block
 
 Reject when one of these happens or is not respected:

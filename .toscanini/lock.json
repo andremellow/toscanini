@@ -5,8 +5,14 @@
     "claude",
     "codex"
   ],
-  "digest": "c5910c1f765f60c16cdeb8cd1d9ac1dffd4dc185a645cdb789c562347a53bac3",
+  "digest": "68958d972ebf4ae809924f643f11db3cd436cc81575655ab63826e6c9841942e",
   "skills": {
+    "github:addyosmani/agent-skills/skills/spec-driven-development@702dac3bb228": {
+      "title": "Spec driven development",
+      "dir": ".toscanini/skills/spec-driven-development",
+      "repo": "addyosmani/agent-skills",
+      "sha": "702dac3bb2282d8c88c003acb15070e21331cd08"
+    },
     "github:obra/superpowers/skills/systematic-debugging@522986dabe61": {
       "title": "Systematic debugging",
       "dir": ".toscanini/skills/systematic-debugging",
@@ -46,28 +52,32 @@
       "dir": ".toscanini/skills/firebase-security-rules-auditor",
       "repo": "firebase/agent-skills",
       "sha": "0cda37b501bfe644b95e821bbf872de4f6efe820"
+    },
+    "toscanini:toscanini-verification": {
+      "title": "Toscanini verification",
+      "dir": ".toscanini/skills/toscanini-verification"
     }
   },
   "files": {
-    ".claude/agents/toscanini-coach.md": "ae6f82f4d70c98a87f694aa100876c8970e8e36b94a58a879a0e012d2fca6565",
-    ".claude/agents/toscanini-data-guard.md": "8b8f74bdb33ffb87281c9b767ef3180b6254c0f5a06bb2cbb07110ec800ab7ef",
+    ".claude/agents/toscanini-coach.md": "f230f42d7abd487a8e641bb5026fb4fc7d29aaeb27e71efc20635f951975463d",
+    ".claude/agents/toscanini-data-guard.md": "8b6bddb5eb46b0253f08e502b31f76cedba74e9bf4607ad3f44259b485a290ad",
     ".claude/agents/toscanini-detective.md": "2b348c4a5ea0f637095e9f49eb00320f1ac31bbe34dae9af45a2355757f6727c",
     ".claude/agents/toscanini-developer.md": "d6c27874303b97b027bc6398fefbe534882c56e297963f44d33ca1a3bcbb5e7c",
-    ".claude/agents/toscanini-planner.md": "0f9014d2284377a94b77b72c9c36ad458735ffd324881c28812ced04a440bef4",
-    ".claude/agents/toscanini-pr-reviewer.md": "7b2579a2793f1fbae7bd29a672d903250a1f98bc2fb8f0b7928a05c14ceb7ad5",
-    ".claude/agents/toscanini-qa.md": "09cd0a4fc5ab1a2d0300633092f51a213714c2c3be13d74266d9449993c73699",
-    ".claude/agents/toscanini-scenario-hunter.md": "74c2e1263bfdcb680640787f604bbcd95d97b3dcad2846a6de0fcb6d7a4556db",
-    ".claude/agents/toscanini-test-checker.md": "d2cc3896b7a2f08aaebf15180a2c0f05e5edf6c5a51aad21ca41f3cc5ae6e7cd",
-    ".codex/agents/toscanini-coach.toml": "aec95cefee566468eb5c4bc12e9938df2daad82ece10ee027ce9018f64763238",
-    ".codex/agents/toscanini-data-guard.toml": "47d5f2e9ad19f54a156069a8c6c274ec3fbd3ab663bb589244df39711cdc775d",
+    ".claude/agents/toscanini-planner.md": "2a7406f9ebadb6ad457894638ebfa1b7494288ecc21fa27d3acc9345bb921799",
+    ".claude/agents/toscanini-pr-reviewer.md": "77ec23330ff5febe0fddcc13dd93ef4d7f83294ce591ab09ad17679dc5e594bd",
+    ".claude/agents/toscanini-qa.md": "bf706a1a49391085fa78d6698d38825ffe77a9bc4f8b10540c97238edf986966",
+    ".claude/agents/toscanini-scenario-hunter.md": "6dd717b66e793c45af8b4939bedf26394e7f8f628f10f6f7bb827b9156ce4ae1",
+    ".claude/agents/toscanini-test-checker.md": "e7e1a4f3e38d8923e8999ba142c0f9452aaa038ac78b048c37d0781b7a9a45d4",
+    ".codex/agents/toscanini-coach.toml": "2c53f8ee3266dd0d2aa86aa988a1d8005335db8c241028324014ffb9609c4e98",
+    ".codex/agents/toscanini-data-guard.toml": "025ac3c75a2eaa9d46a9c993883aac677d958151b2b00658a2dcd00ac15469f6",
     ".codex/agents/toscanini-detective.toml": "72af5c219fb9e5b4e091280ce10fdc0faaffc37575a19ff3ce73e3b1c12b09d4",
     ".codex/agents/toscanini-developer.toml": "3f24220dc50a5ebf88c7e61a4352c76b75193c31a9f3b86a6f5b7338304fcf82",
-    ".codex/agents/toscanini-planner.toml": "21d4b7087f828ad9753e0976a1753af01d580fba2def385bb1d6deb24c90ed75",
-    ".codex/agents/toscanini-pr-reviewer.toml": "27f5363fabce5e0b592bf112c41d213f85943cb62706e5f261a25196aa157861",
-    ".codex/agents/toscanini-qa.toml": "3f6035de6d48a3514d338361cce5cb3e0b7f8284cc4e49f5900c40a1c62cdfd7",
-    ".codex/agents/toscanini-scenario-hunter.toml": "8a9dbf6bab53470455c1a43d60fbac29afba860afaf062b6a960b785b5c43158",
-    ".codex/agents/toscanini-test-checker.toml": "88634f8d085414aa9d3ce4f41e06fcb72f4577b778a7cc882db1109f724db582",
-    ".toscanini/flow.json": "0a628eba329faa2c62c8c29a8f21d4e4eaa6d09b855960aef886b876d2a59436",
+    ".codex/agents/toscanini-planner.toml": "5ff013884a1cba55048fa222f3bc184a0ba89a5771027992418127b616bddd02",
+    ".codex/agents/toscanini-pr-reviewer.toml": "ec81990a1d7d6c1a6dd1283beeafc82feb5bd49e75998aae9169c0d6664c1450",
+    ".codex/agents/toscanini-qa.toml": "64a5f5fe0845baf8249999901081e0dfe66de8e93a2297feb9b220e1abf478bf",
+    ".codex/agents/toscanini-scenario-hunter.toml": "3f96b0571ad7033bc476cbf6753fdada5fc0c8f8c943bf95f736ebbcec93e20d",
+    ".codex/agents/toscanini-test-checker.toml": "5083398ffa996cf369215e7e1e245b96457160fcf7fbee7bb5b118bf00da26b5",
+    ".toscanini/flow.json": "d0a5a68fc791d1beebbd59d70769c507aff370f45602d8d36ebcd61fdbf74b82",
     ".toscanini/flow.md": "33af77fd2fd65f3463fd717934d92c2f551beb480017ff691c443d25c8c67aa0",
     ".toscanini/skills/firebase-security-rules-auditor/SKILL.md": "9cb0565e1878287e82b3e8a3a660087969a7278897b8bc69adce65d07990c93f",
     ".toscanini/skills/node/rules/assets/graceful-server.test.ts": "6f8b00df094c50a735f5ce8fbe8d95660e5be35c5ddc8517daaebe7f930a13bd",
@@ -167,6 +177,7 @@
     ".toscanini/skills/react-best-practices/SKILL.md": "0d00155e1626c715a89a7d006f46b388df2bbe955cf46f67ca05dce49babeec5",
     ".toscanini/skills/review-agent/agents/openai.yaml": "4d867a46d15e36ac880176484aae160f59855340c6059b2ea6ab9fbc9af084de",
     ".toscanini/skills/review-agent/SKILL.md": "07079efd0dc76f05fade424e5dfb048dce1de2df7626e1a4f56292a4f3f92228",
+    ".toscanini/skills/spec-driven-development/SKILL.md": "fe96f4a4bfe091f82572e8d89c218e02497a6cc0768aa2c1c178206e842ef054",
     ".toscanini/skills/systematic-debugging/condition-based-waiting-example.ts": "40ae5ebe497fdf310200e43fe986552546d0a22837c0d39e855db1cfd33eb88e",
     ".toscanini/skills/systematic-debugging/condition-based-waiting.md": "e8318032f57e4c93727f426a4a54c7ece688b5e5303061f8bf987d0c926918bd",
     ".toscanini/skills/systematic-debugging/defense-in-depth.md": "09859b8ddde6fc68802c82565308403f9e19dbd8014c9760be6160dcf25f6f41",
@@ -175,6 +186,7 @@
     ".toscanini/skills/systematic-debugging/SKILL.md": "4dde5f76c1be1fa303299b7396dfe628ea91ed46e77287886894192647ef7ea8",
     ".toscanini/skills/test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
     ".toscanini/skills/test-driven-development/writing-good-tests.md": "51471c853306ff92ca8bb41dcaea05f31c0e46b03651f8f3c99754b7172f4ae1",
-    ".toscanini/skills/toscanini-scenario-review/SKILL.md": "197ad21c9b78320dbad9459ff1bd957940630c2ca4c787cbb7f6e092c3e78e40"
+    ".toscanini/skills/toscanini-scenario-review/SKILL.md": "cc517cb0d50184d2f8fbcfb01cb481b5a8d33239597cc48b2519dff32dcbf067",
+    ".toscanini/skills/toscanini-verification/SKILL.md": "db931ad6570e5190280dfada0112f551859930709bbb4631d8ce4d0c0bbd9697"
   }
 }

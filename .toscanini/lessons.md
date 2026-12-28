@@ -21,3 +21,27 @@ From pull request 8, P2. The flow was kept, but the project never entered Studio
 After every `await` in a screen, look again at what the person has chosen, typed or closed meanwhile, and at which callback is being called: the one from when the wait started has old values. Test with a slow answer.
 
 From pull request 9, P2. A search that ended late replaced the skill and the name chosen while waiting.
+
+## A fix is new code, and the next bug is often in it
+
+After a fix, checking that the reported point is closed is not enough. Read the lines the fix changed as if they were a new pull request: make each new step fail, also halfway through, run one command further, and ask who else used what was changed. Whoever found the problem does this, before approving.
+
+From pull request 10. Serious problems appeared twice inside the fixes themselves: a connection that dropped stopped the server, and a deleted record came back.
+
+## An operation in several parts can stop between them
+
+When a save, a sync or a sign in happens in more than one part, ask at each boundary: the second part is refused, or its answer is lost. What did the first part already change, what is the person told, and does doing it again repair it or make a duplicate? Never answer that something is saved before the last part is.
+
+From pull request 10, P1. A save that was too large to send answered that everything was fine, and was lost.
+
+## A limit needs an answer for when it is full
+
+For every new limit of size, count, time or tries: what happens at the limit, how the place is given back, and who else is left out when one person fills it. One refused item must not stop the rest of the batch, and a stranger must not be able to use up what others need.
+
+From pull request 10, P2. Deleting did not give the place back, and one item over the limit blocked all the others.
+
+## Reading does not show what is slow or what two windows see
+
+Two things are found only by using the product. Measure with a lot of data, about a thousand of each thing, and with a large text in one of them. Open the same account in two windows and on two computers, change something in one, wait, and look at the other.
+
+Found before the merge of pull request 10. The code reviewers missed that two windows of one account did not follow each other; only QA saw it.

@@ -9,3 +9,4 @@ The copies are unchanged, at the commit in the table. Their text and scripts wer
 | `systematic-debugging`, `test-driven-development` | github.com/obra/superpowers at 522986d | MIT, `superpowers.txt` |
 | `review-agent` | github.com/openai/codex at 966b4b1 | Apache 2.0, `codex.txt` and `codex-notice.txt` |
 | `firebase-security-rules-auditor` | github.com/firebase/agent-skills at 0cda37b | Apache 2.0, `firebase.txt` |
+| `spec-driven-development` | github.com/addyosmani/agent-skills at 702dac3 | MIT, `agent-skills.txt` |

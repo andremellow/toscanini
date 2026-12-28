@@ -34,11 +34,17 @@ For each one, follow the code step by step with concrete values and write what t
 **Time and screens**
 - Something is awaited. Meanwhile the person picks another option, types, changes tab, closes the window or starts it again. When the answer arrives, does it replace a newer choice? Does the callback use values from when the wait started?
 - Two answers arrive in the opposite order. The answer is an error. It never arrives.
-- Two processes or windows save at the same time.
+- Two processes or windows save at the same time. One saves and the other only watches: does it follow, also after being idle?
 
 **Edges**
 - Nothing, one, many. Missing, empty, broken file. No permission, no network.
-- It stops halfway. What is left, and does running it again repair it?
+- It stops halfway. What is left, is what existed before still there, and does running it again repair it?
+- It has several parts and a later one is refused, or its answer is lost. What did the first part already change, and what was the person told?
+- A limit is reached. Who else is left out, does deleting give the place back, and does one refused item stop the others?
+- A thousand of each thing, or one very large text. Measure it; reading does not show it.
+
+**After a fix**
+- The change corrects something a review found. Treat the lines of the fix as new code: repeat what showed the problem, make each new step fail, also halfway through, and ask who else used what changed.
 - Text that comes from outside reaches a shell, a path, HTML or a prompt.
 
 Skip what cannot happen here, and say in one line what you skipped.
