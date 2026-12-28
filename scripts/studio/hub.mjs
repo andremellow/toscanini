@@ -16,9 +16,11 @@ const sizeOf = (thing) => Buffer.byteLength(thing?.body ?? "");
 const alive = (thing) => !!thing && thing.body !== null;
 
 /** One number per account orders everything. `drive` reads and writes documents, all of a write or none of it. */
-export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BYTES, reads = READS, writes: writesADay = WRITES } = {}) {
+export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BYTES, reads = READS, writes: writesADay = WRITES, strangersADay = STRANGERS } = {}) {
   const place = (account) => `accounts/${account}`, thing = (account, { kind, id }) => `${place(account)}/things/${kind}:${id}`;
-  const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), strangers = createLimit(STRANGERS, DAY);
+  const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), strangers = createLimit(strangersADay, DAY);
+  // The page with the computers always opens, also when one of them used up the day.
+  const own = createLimit(300, DAY);
   const enough = () => new Error("This account did too much today. It goes on by itself in a while");
   return {
     /** Takes what changed in one place and answers with all that came after `since`. A change is only taken when it was made
@@ -37,7 +39,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
         let { seq = 0, things = 0, gone = 0, bytes = 0 } = counter ?? {};
         copy = counter?.copy ?? randomBytes(9).toString("base64url");
         changes.forEach((change, at) => {
-          const { kind, id, base, body } = change, saved = now[at];
+          const { kind, id, base, body, at: when } = change, saved = now[at];
           if (saved && saved.body === body) { done.push({ kind, id, seq: saved.seq }); return; }
           if ((saved?.seq ?? 0) !== base) { refused.push(saved ?? { kind, id, seq: 0, body: null }); return; }
           const more = sizeOf(change) - sizeOf(saved), isNew = alive(change) && !alive(saved);
@@ -45,7 +47,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
           if ((more > 0 && bytes + more > mostBytes) || (isNew && things - gone >= mostThings) || (!saved && things >= mostThings * MARKS_PER_THING)) { full.push({ kind, id }); return; }
           seq += 1; bytes += more; things += saved ? 0 : 1;
           gone = Math.max(0, gone + (alive(change) ? 0 : 1) - (saved && !alive(saved) ? 1 : 0));
-          writes.push([thing(account, change), { kind, id, seq, body }]); done.push({ kind, id, seq });
+          writes.push([thing(account, change), { kind, id, seq, body, ...(body === null && when ? { at: when } : {}) }]); done.push({ kind, id, seq });
         });
         if (whole && (refused.length || full.length)) { done.length = writes.length = 0; seq = counter?.seq ?? 0; }
         latest = seq; stored = !!counter?.copy || !!writes.length;
@@ -63,33 +65,31 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
       return { account, done, full, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))], ...(latest === null ? {} : { seq: latest, ...(copy ? { copy } : {}) }) };
     },
     pass: (account) => drive.pass?.(account, place(account)) ?? null,
-    /** Whoever comes with a secret nobody knows costs something too, and those are counted together. */
-    async computer(mark) {
-      if (!strangers("", 0)) throw enough();
+    /** Whoever comes with a secret nobody knows costs something too, and those are counted together. With `known`, this server
+        already saw that computer, so strangers never stand in its way. */
+    async computer(mark, known = false) {
+      if (!known && !strangers("")) throw new Error("Too many computers are knocking today. Try again later");
       const found = (await drive.read([`computers/${mark}`]))[0];
-      if (found?.account) mayRead(found.account); else strangers("");
+      if (found?.account) { mayRead(found.account); if (!known) strangers("", -1); }
       return found?.account ? found : null;
     },
     /** Only once: a link that was used never works again, also after its computer was disconnected. Returns what went wrong. */
     async addComputer(mark, value) {
       const tooMany = "Your account has too many computers. Disconnect one first.", { account } = value;
       if ((await this.computers(account)).length >= MOST_COMPUTERS) return tooMany;
-      if (!mayWrite(account, 1)) throw enough();
-      if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark))?.account === account ? "" : "This link was already used. Run toscanini login again.";
+      if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark, true))?.account === account ? "" : "This link was already used. Run toscanini login again.";
       // Several at the same moment may all have seen the last free place.
       if ((await this.computers(account)).length <= MOST_COMPUTERS) return "";
       await this.removeComputer(mark, account);
       return tooMany;
     },
     async computers(account) {
-      if (!mayRead(account)) throw enough();
-      const found = await drive.where("computers", "account", account);
-      mayRead(account, found.length);
-      return found;
+      if (!own(account)) throw enough();
+      return drive.where("computers", "account", account);
     },
     /** Its mark stays, without anything of the person, so nobody can use the link again. */
     async removeComputer(mark, account) {
-      if (!mayWrite(account)) throw enough();
+      if (!own(account)) throw enough();
       await drive.write([[`computers/${mark}`, { account: "", at: new Date().toISOString() }]]);
     },
     /** A visit someone signed out of. The cookie alone would go on working until its last day. */

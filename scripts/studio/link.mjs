@@ -85,8 +85,14 @@ export async function bringTogether(store, home, email, { ask: question = agreed
   await sync.now();
   return sync.status();
 }
+/** The account of this computer, if the web still knows it. A computer disconnected there can sign in again. */
+export async function stillConnected(home, options) {
+  const link = readLink(home), known = link && await ask(link, "GET", "/auth/computer", undefined, options).then(() => true, (error) => error.status !== 401);
+  if (link && !known) rmSync(fileIn(home), { force: true });
+  return known ? link : null;
+}
 export async function loginCommand(withStudio) {
-  const known = readLink();
+  const known = await stillConnected();
   if (known) { console.log(`This computer is already connected as ${known.email}. To use another account, run toscanini logout first.`); return; }
   const { email } = await login(undefined, { show: (url, words) => { console.log(`Open this page, here or on your phone, and say yes if it shows ${words}:\n\n  ${url}\n`); openBrowser(url); }, note: (trouble) => console.log(`${trouble}. Still trying…`) });
   console.log(`Connected as ${email}. Bringing both sides together…`);

@@ -4,7 +4,7 @@ export type Shared = { id: string; example?: boolean; by: string; technologies: 
 /** What keeps this place equal to the account. `changed` is another number when something arrived from elsewhere. `retry`: trying again may solve the problem. */
 export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean };
 /** A project changed here and somewhere else at the same time. The shared one is in use, and the one from here waits for a choice. */
-export type Kept = { id: string; project: string; name: string };
+export type Kept = { id: string; project: string; name: string; at: string };
 /** What lets this page hear Firestore. The key is public; the token is short and only for this account. */
 export type Pass = { project: string; apiKey: string; path: string; token: string; emulator?: string; signInEmulator?: string };
 export type State = {
@@ -19,6 +19,9 @@ export type Incoming = { flow: Flow; scripts: string[] };
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */
 export class Refused extends Error { constructor(message: string, readonly status: number) { super(message); } }
 
+/** Called with the number the state had before a save of this page, and the one it has now. */
+export const saves = { heard: (_before: number, _now: number) => {} };
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -30,6 +33,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   // The address of the page goes to the login when nobody is signed in.
   if (response.status === 401 && path === "/api/state") location.reload();
   if (!response.ok) throw new Refused(result.error, response.status);
+  const [before, now] = (response.headers.get("Toscanini-Changed") ?? "").split(" ").map(Number);
+  if (now) saves.heard(before, now);
   return result as T;
 }
 

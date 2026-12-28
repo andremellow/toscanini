@@ -48,9 +48,10 @@ export function openRecords(path) {
       save.run(kind, id, parent, rev, now(), 0, text);
       return rev;
     },
-    remove(kind, id) {
+    /** `at` is when it was deleted in the place where the person did it. */
+    remove(kind, id, at = now()) {
       const row = one.get(kind, id);
-      if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, now(), 1, row.body);
+      if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, at, 1, row.body);
     },
     mark: (kind, id) => mark.get(kind, id) ?? null,
     marks: () => marks.all(),

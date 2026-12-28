@@ -32,6 +32,20 @@ export function createTurns(each, all) {
   };
 }
 
+/** The answers on their way out. Whoever is slow to read keeps them in memory, so there is a total for each name and for
+    everyone, and the oldest one is dropped to make room for a new one: nobody can keep the others waiting. */
+export function createOutbox(each, all) {
+  const items = new Set();
+  const drop = (item) => { items.delete(item); item.drop(); };
+  const room = (most, size, mine) => { let sum = size; for (const item of items) if (mine(item)) sum += item.size; for (const item of items) { if (sum <= most) return; if (mine(item)) { sum -= item.size; drop(item); } } };
+  return (name, size, dropIt) => {
+    room(each, size, (item) => item.name === name); room(all, size, () => true);
+    const item = { name, size, drop: dropIt };
+    items.add(item);
+    return () => { items.delete(item); };
+  };
+}
+
 /** Reads what was sent, and stops as soon as it is too much or takes too long. */
 export async function readBody(request, most, message, wait = 20_000) {
   const chunks = [], late = setTimeout(() => request.destroy(new Error("This took too long to arrive")), wait);

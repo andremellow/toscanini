@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { createStudio } from "../scripts/studio.mjs";
 import { firestoreDrive, readCredentials } from "../scripts/studio/firestore.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bringTogether, connectWith, login, logout, readLink } from "../scripts/studio/link.mjs";
+import { bringTogether, connectWith, login, logout, readLink, stillConnected } from "../scripts/studio/link.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
@@ -291,7 +291,7 @@ test("a project changed in both places waits for a choice, and on the web the sa
   for (const { sync } of [mac, pro, web]) await sync.now();
   name(pro, "Theirs"); name(mac, "Mine"); name(web, "Web");
   await pro.sync.now(); await mac.sync.now();
-  assert.deepEqual([shown(mac), mac.store.kept()], ["Theirs", [{ id: mac.store.kept()[0].id, project: project.id, name: "Theirs" }]]);
+  assert.deepEqual([shown(mac), mac.store.kept()], ["Theirs", [{ ...mac.store.kept()[0], project: project.id, name: "Theirs" }]]);
   await assert.rejects(web.sync.now(), /somewhere else/);
   // A second time, before the choice: both versions from here are still there.
   name(pro, "Theirs 2"); name(mac, "Mine 2"); await pro.sync.now(); await mac.sync.now();
@@ -354,6 +354,53 @@ test("on the web a request is kept whole or not at all, and a computer never del
   const two = other(); await two.sync.now(); rename(one.store, used.id, "Edited again"); await one.sync.now();
   two.store.removeMember(bia.id); await two.sync.now(); await one.sync.now();
   for (const { store } of [one, two]) assert.deepEqual([store.team().items.map(({ name }) => name), store.lessons().map(({ text }) => text)], [["Bia"], ["Keep me"]]);
+});
+
+test("one thing that cannot go up holds only what it needs, and room can always be made", async () => {
+  const drive = newDrive(), hub = createHub(drive, { mostThings: 5 }), store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  closing.push(() => store.close());
+  const team = Array.from({ length: 8 }, (_, at) => store.createMember({ name: `M${at}` })), there = async () => (await hub.exchange("user_1", 0, [])).things.filter(({ kind, body }) => kind === "member" && body).length;
+  await sync.now(); assert.match(sync.status().problem, /does not fit/);
+  const kept = new Set((await hub.exchange("user_1", 0, [])).things.map(({ id }) => id)), gone = team.filter(({ id }) => kept.has(id)).slice(0, 3);
+  for (const { id } of gone) store.removeMember(id);
+  await sync.now(); await sync.now();
+  assert.deepEqual([store.team().items.length, await there()], [5, 5]);
+  store.removeMember(store.team().items[0].id); await sync.now(); await sync.now();
+  assert.deepEqual([sync.status().problem, await there()], ["", 4]);
+
+  const place = account(), mac = place(), flow = mac.store.flows().items[0], other = mac.store.createMember({ name: "Other" }); await mac.sync.now();
+  mac.store.createFlow({ ...flow, name: "Big one", bench: Array.from({ length: 5 }, (_, at) => ({ ...flow.steps[0].agents[0], id: `big-${at}`, instructions: "x".repeat(190_000) })) });
+  mac.store.removeMember(other.id); await mac.sync.now();
+  const pro = place(); await pro.sync.now();
+  assert.deepEqual([mac.sync.status().problem, pro.store.team().items.length], ['"Big one" is too big to keep in your account', 0]);
+});
+
+test("what was deleted for another reason stays deleted when a teammate comes back", async () => {
+  const place = account(), mac = place(), pro = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" }), old = mac.store.useProject({ path: temporary("old") });
+  const flow = mac.store.createFlow({ ...base, name: "Uses", bench: [{ id: "ana", name: "Ana", member: ana.id }] }), [wrong] = ["Wrong", "Good"].map((text) => mac.store.addLesson({ member: ana.id, text }));
+  mac.store.addLesson({ member: ana.id, text: "Of the project", project: old.id });
+  await mac.sync.now(); await pro.sync.now(); const wait = () => new Promise((done) => setTimeout(done, 5));
+  pro.store.removeLesson(wrong.id); await pro.sync.now(); await wait();
+  pro.store.removeProject(old.id); await pro.sync.now(); await wait();
+  pro.store.removeMember(ana.id); await pro.sync.now();
+  rename(mac.store, flow.id, "Edited"); await mac.sync.now(); await pro.sync.now(); await mac.sync.now();
+  for (const { store } of [mac, pro]) assert.deepEqual([store.team().items.map(({ name }) => name), store.lessons().map(({ text }) => text), store.projects().items.length], [["Ana"], ["Good"], 0]);
+});
+
+test("on the web a teammate with very many lessons can be removed", async () => {
+  const place = account(), mac = place(), web = place({ passing: true, whole: true }), ana = mac.store.createMember({ name: "Ana" });
+  for (let at = 0; at < 1000; at += 1) mac.store.addLesson({ member: ana.id, text: `L${at}` });
+  await mac.sync.now(); await web.sync.now();
+  web.store.removeMember(ana.id); await web.sync.now(); await mac.sync.now();
+  assert.deepEqual([mac.store.team().items.length, mac.store.lessons().length], [0, 0]);
+});
+
+test("a computer that was disconnected on the web can connect again", async () => {
+  const home = temporary("home"), link = (secret) => writeFileSync(join(home, "account.json"), JSON.stringify({ url: "https://studio.example", secret, account: "user_1", email: "me@example.com" }));
+  const answer = (status) => async () => ({ ok: status === 200, status, json: async () => ({}) });
+  link("a"); assert.equal((await stillConnected(home, { fetcher: answer(200) })).email, "me@example.com");
+  assert.equal(await stillConnected(home, { fetcher: answer(401) }), null); assert.equal(readLink(home), null);
+  link("a"); assert.ok(await stillConnected(home, { fetcher: answer(503) }), "a bad moment disconnects nobody");
 });
 
 test("a big deletion stays a deletion, also for a place that looks in the middle of it", async () => {

@@ -9,7 +9,8 @@ import { after, test } from "node:test";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { createLimit, createTurns, placeOf } from "../scripts/studio/limits.mjs";
+import { createLimit, createOutbox, createTurns, placeOf } from "../scripts/studio/limits.mjs";
+import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { faultIn } from "../scripts/studio/sync.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { addresses, createWeb } from "../scripts/web.mjs";
@@ -363,17 +364,62 @@ test("a computer and a page each listen only to their own account", async () => 
   assert.equal((await call("GET", "/api/listen", { headers: { authorization: `Bearer ${secret}` } })).body.pass.account, "user_2");
 });
 
-test("whoever does not read the answers cannot ask for more, and signing out counts even without the database", async () => {
-  const drive = memoryDrive(), given = await web(undefined, { drive }), cookie = await given.session();
-  await createHub(drive).exchange("user_1", 0, Array.from({ length: 50 }, (_, at) => ({ kind: "member", id: `m${at}`, base: 0, body: JSON.stringify({ name: "M", instructions: "x".repeat(195_000) }) })));
-  const port = given.port(), sockets = Array.from({ length: 5 }, () => { const socket = connect(port, "127.0.0.1"); socket.pause(); socket.on("error", () => {}); socket.write(`GET /api/state HTTP/1.1\r\nHost: ${HOST}\r\nCookie: ${cookie}\r\n\r\n`); return socket; });
-  const status = async () => (await given.call("GET", "/api/state", { cookie })).status, until = async (wanted) => { for (let at = 0; at < 100; at += 1) { if (await status() === wanted) return true; await new Promise((done) => setTimeout(done, 20)); } return false; };
-  assert.ok(await until(429));
+test("answers nobody reads are dropped, and never keep anyone waiting", async () => {
+  const out = [], hold = createOutbox(100, 150), item = (name, size) => hold(name, size, () => out.push(`${name}${size}`));
+  item("a", 60); const read = item("a", 30); item("a", 50); assert.deepEqual(out, ["a60"]);
+  read(); item("b", 90); assert.deepEqual(out, ["a60"]);
+  item("c", 40); assert.deepEqual(out, ["a60", "a50"]);
+
+  const drive = memoryDrive(), given = await web(undefined, { drive }), cookie = await given.session(), big = Array.from({ length: 50 }, (_, at) => ({ kind: "member", id: `m${at}`, base: 0, body: JSON.stringify({ name: "M", instructions: "x".repeat(195_000) }) }));
+  await createHub(drive).exchange("user_1", 0, big);
+  let closed = 0;
+  const sockets = Array.from({ length: 8 }, () => { const socket = connect(given.port(), "127.0.0.1"); socket.pause(); socket.on("error", () => {}); socket.on("close", () => { closed += 1; }); return socket; });
+  for (const socket of sockets) { socket.write(`GET /api/state HTTP/1.1\r\nHost: ${HOST}\r\nCookie: ${cookie}\r\n\r\n`); await new Promise((done) => setTimeout(done, 150)); }
+  assert.equal((await given.call("GET", "/api/news?seq=0", { cookie })).status, 200);
+  assert.equal((await given.call("GET", "/api/state", { cookie })).status, 200);
   for (const socket of sockets) socket.destroy();
-  assert.ok(await until(200), "the turns come back");
-  const { write } = drive; drive.write = async () => { throw new Error("down"); };
-  const left = await given.call("GET", "/auth/logout", { cookie });
+});
+
+test("signing out counts even without the database", async () => {
+  const drive = memoryDrive(), { call, session } = await web(undefined, { drive }), cookie = await session(), { write } = drive;
+  drive.write = async () => { throw new Error("down"); };
+  const left = await call("GET", "/auth/logout", { cookie });
   drive.write = write;
-  assert.deepEqual([left.status, await status()], [302, 401]);
+  assert.deepEqual([left.status, (await call("GET", "/api/state", { cookie })).status], [302, 401]);
   assert.match(left.cookies[0], /Max-Age=0/);
+});
+
+test("a save says which number is its own, and says nothing when someone else saved meanwhile", async () => {
+  const drive = memoryDrive(), { call, session } = await web(undefined, { drive }), cookie = await session(), add = (name) => call("POST", "/api/members", { cookie, body: { member: { name } } }), mark = ({ headers }) => (headers["toscanini-changed"] ?? "").split(" ").map(Number);
+  const state = async () => JSON.parse((await call("GET", "/api/state", { cookie })).text).sync.changed, start = await state();
+  // Two windows: the first saves, and the second one sees another number than it has.
+  const first = mark(await add("Ana"));
+  assert.deepEqual([first[0], await state()], [start, first[1]]);
+  assert.notEqual(first[1], start);
+  assert.equal(mark(await add("Bia"))[0], first[1]);
+  const together = await Promise.all([add("C"), add("D")]), now = await state();
+  for (const answer of together) { const [before, after] = mark(answer); assert.ok(!before || after !== now || before !== first[1] + 1 || after === before + 1, `${before} ${after}`); }
+});
+
+test("strangers share an amount for the day, and never stand in the way of a computer this server knows", async () => {
+  const drive = memoryDrive(), hub = createHub(drive, { strangersADay: 5 });
+  await hub.addComputer("mine", { account: "user_1", email: "", name: "", at: "" });
+  assert.equal((await hub.computer("mine")).account, "user_1");
+  for (let at = 0; at < 5; at += 1) assert.equal(await hub.computer(`x${at}`), null);
+  await assert.rejects(hub.computer("x9"), /Try again later/);
+  assert.equal((await hub.computer("mine", true)).account, "user_1");
+  // The page with the computers opens also when the day of the account is over.
+  const spent = createHub(drive, { reads: 1, writes: 1 }); await spent.exchange("user_1", 0, []).catch(() => {});
+  await assert.rejects(spent.exchange("user_1", 0, []), /too much today/);
+  assert.equal((await spent.computers("user_1")).length, 1);
+  await spent.removeComputer("mine", "user_1"); assert.equal((await spent.computers("user_1")).length, 0);
+});
+
+test("what only looks like a list is not one", () => {
+  const steps = [...Array.from({ length: 199 }, (_, at) => ({ id: `s${at}`, name: "S", agents: Array(199).fill({ id: "a", name: "A" }) }))], base = { name: "x", steps, bench: [] };
+  for (const agents of [{ length: -1_000_000 }, { length: "x" }]) for (const flow of [{ ...base, steps: [...steps, { id: "last", name: "S", agents }] }, { ...base, bench: agents }]) {
+    const began = Date.now();
+    assert.throws(() => cleanFlow(flow), /must be a list/);
+    assert.ok(Date.now() - began < 100);
+  }
 });

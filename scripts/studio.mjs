@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { mapAgents } from "./studio/changes.mjs";
 import { cleanFlow } from "./studio/flow.mjs";
 import { connectWith } from "./studio/link.mjs";
-import { createLimit, createTurns, readBody } from "./studio/limits.mjs";
+import { createLimit, createOutbox, createTurns, readBody } from "./studio/limits.mjs";
 import { check, linkKey, localAddresses } from "./studio/network.mjs";
 import { activity, inspectFolder, installedIn, resolveFolder } from "./studio/projects.mjs";
 import { flowOnGitHub, localSkills, skillsOnGitHub, skillText } from "./studio/skills.mjs";
@@ -30,7 +30,7 @@ const inside = (error) => !!error.code || !!error.errno || (error.constructor !=
 /** On the web, `gate` answers for whoever is not signed in, each person has their own Studio, and nothing that looks at this computer's folders exists. */
 export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
   // One person cannot hold the server for the others: so many requests at once, and fewer that ask GitHub.
-  const rooms = new Map(), turn = createTurns(8, 60), large = createTurns(3, 12), links = createTurns(1, 4), texts = createTurns(4, 20), effort = createLimit(400_000_000);
+  const rooms = new Map(), turn = createTurns(8, 60), large = createTurns(3, 12), links = createTurns(1, 4), texts = createTurns(4, 20), effort = createLimit(400_000_000), outbox = createOutbox(25_000_000, 150_000_000);
   const leave = (room) => { if (room.gone && !room.busy) { room.store.close(); if (room.folder !== home) rmSync(room.folder, { recursive: true, force: true }); } };
   const forget = (name) => { const room = rooms.get(name); if (room) { rooms.delete(name); room.gone = true; leave(room); } };
   const roomOf = (person) => {
@@ -38,7 +38,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const name = person?.account ?? "", time = Date.now();
     // On the web everything comes back from the shared copy, so a room nobody used for a while can go.
     if (web) for (const [other, { busy, used }] of rooms) if (!busy && other !== name && (time - used > 10 * 60_000 || rooms.size > 200)) forget(other);
-    if (!rooms.has(name)) rooms.set(name, { ...openRoom(person), busy: 0, gone: false });
+    if (!rooms.has(name)) rooms.set(name, { ...openRoom(person), busy: 0, writes: 0, gone: false });
     return Object.assign(rooms.get(name), { used: time });
   };
 
@@ -109,21 +109,27 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
 
   const server = createServer(async (request, response) => {
     let room;
-    // A turn ends when the answer left, so whoever does not read it cannot ask for more. Nobody may take forever.
-    const over = [], late = web ? setTimeout(() => response.destroy(), 120_000) : null;
-    let working = true, open = true;
-    const free = () => { if (!working && !open) for (const end of over) end(); };
-    response.on("close", () => { clearTimeout(late); open = false; free(); });
+    const over = [], { socket } = request;
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("Content-Security-Policy", `default-src 'self'; connect-src 'self' ${LISTENING}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
     if (secure) response.setHeader("Strict-Transport-Security", "max-age=31536000");
+    // An answer that is not read is dropped after a while, or before that when the room is needed for others.
+    const reply = (status, headers, body, name = "") => {
+      const bytes = Buffer.from(body ?? "");
+      if (web) {
+        const drop = () => { clearTimeout(late); socket.destroy(); }, late = setTimeout(() => { gone(); drop(); }, 120_000).unref(), gone = outbox(name, bytes.length, drop);
+        const end = () => { clearTimeout(late); gone(); socket.off("close", end); };
+        response.on("close", end); socket.on("close", end);
+      }
+      response.writeHead(status, { "Cache-Control": "no-store", ...headers }); response.end(bytes);
+    };
     // The text first: when it cannot be made, there is still an answer to give.
-    const send = (status, value) => { const text = JSON.stringify(value); response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(text); };
+    let who = "";
+    const send = (status, value, headers = {}) => reply(status, { "Content-Type": TYPES[".json"], ...headers }, JSON.stringify(value), who);
     try {
       const answer = await gate?.(request);
-      if (answer?.over) over.push(answer.over);
-      if (answer?.status) { response.writeHead(answer.status, { "Cache-Control": "no-store", ...answer.headers }); return response.end(answer.body); }
+      if (answer?.status) return reply(answer.status, answer.headers, answer.body, answer.account);
       const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
       if (cookie) { response.writeHead(302, { "Set-Cookie": cookie, Location: "/", "Cache-Control": "no-store" }); return response.end(); }
@@ -134,7 +140,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       }
       if (request.method !== "GET" && !/^application\/json\b/.test(request.headers["content-type"] ?? "")) return send(415, { error: "Send JSON" });
       const [, , group, id] = url.pathname.split("/");
-      const who = answer?.person?.account ?? "", kind = url.pathname === "/api/state" ? large : url.pathname.startsWith("/api/github/") ? links : url.pathname === "/api/skill-text" ? texts : null;
+      who = answer?.person?.account ?? "";
+      const kind = url.pathname === "/api/state" ? large : url.pathname.startsWith("/api/github/") ? links : url.pathname === "/api/skill-text" ? texts : null;
       if (web && !effort(who, 0)) return send(429, { error: "Too many requests. Wait a minute and try again." });
       if (web) for (const next of [turn, kind].filter(Boolean)) {
         const end = next(who);
@@ -149,20 +156,23 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       if (!route) return send(404, { error: "Not found" });
       // On the web the shared copy is the only one that lasts, so nothing is shown or called saved without it.
       if (web && (url.pathname === "/api/state" || STORED.includes(group))) await sync.now();
+      const before = sync.status().changed, mine = () => room.writes + sync.arrivals(), alone = mine() + 1, writing = STORED.includes(group) && request.method !== "GET";
       const result = await route({ query: url.searchParams, id, input: request.method === "GET" ? null : JSON.parse(await readBody(request, web ? 2_000_000 : 5 * 1024 * 1024, NOT_SAVED) || "{}") });
-      if (STORED.includes(group) && request.method !== "GET") {
+      if (writing) {
+        room.writes += 1; sync.touch();
         const sent = sync.now();
         // What could not be kept is not left here either, or it would get in the way of the next request.
         if (web) await sent.catch((error) => { if (rooms.get(answer.person.account) === room) forget(answer.person.account); throw error; });
         else sent.catch(() => {});
       }
-      return send(200, result);
+      // Tells the page which number is its own save, so it only looks again for what others did.
+      return send(200, result, writing && mine() === alone ? { "Toscanini-Changed": `${before} ${sync.status().changed}` } : {});
     } catch (error) {
       if (web && inside(error)) console.error(error);
       if (response.headersSent) return response.destroy();
       return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: web && inside(error) ? "Studio could not do this. Reload the page and try again" : error.message });
     } finally {
-      working = false; free();
+      for (const end of over) end();
       if (room) { room.busy -= 1; leave(room); }
     }
   });

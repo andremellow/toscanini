@@ -44,11 +44,12 @@ function show({ changes, conflicts, problems = [] }) {
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
+const syncNow = (store) => store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
 /** The same project may already be in Studio, from another computer of this account. Then it only needs its folder here. */
 async function fromElsewhere(store, root, values, talk) {
   // What the other computer did a moment ago counts too. Without a connection, what is here has to do.
-  await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
-  const others = store.unplaced(), name = basename(root), alike = others.filter((item) => item.name === name);
+  await syncNow(store);
+  const others = store.unplaced(), name = basename(root), alike = others.filter((item) => item.name.toLowerCase() === name.toLowerCase());
   const asked = values.project && values.project !== "new" ? others.filter((item) => item.id === values.project || item.name.toLowerCase() === values.project.toLowerCase()) : [];
   if (values.project && values.project !== "new" && asked.length !== 1) throw new Error(asked.length ? `There is more than one project called "${values.project}". Use its id: ${asked.map(({ id }) => id).join(", ")}` : `No project from another computer is called "${values.project}".${others.length ? ` There is: ${others.map((item) => item.name).join(", ")}` : ""}`);
   if (!others.length || values.project === "new") return null;
@@ -58,6 +59,7 @@ async function fromElsewhere(store, root, values, talk) {
     const options = [...alike, null, ...others.filter((item) => !alike.includes(item))];
     found = options[await choose("Is this one of your projects from another computer?", options.map((item) => item?.name ?? "No, it is a new one"))];
   } else if (!found && alike.length) throw new Error(`Studio already has "${name}", from another computer.\nIf this is the same project, run: toscanini init --project ${alike.length > 1 ? alike[0].id : `"${name}"`}\nIf it is another one, run: toscanini init --project new`);
+  else if (!found) console.log(`Note: Studio also has ${others.map((item) => `"${item.name}"`).join(", ")}, from another computer. If this folder is one of them, remove it in Studio and run: toscanini init --project NAME`);
   if (!found) return null;
   if (values["dry-run"]) { console.log(`This folder would be connected to "${found.name}".`); return null; }
   return store.placeProject(found.id, root);
@@ -72,6 +74,7 @@ export async function initCommand(args) {
     const old = classic(root) ? retireClassic(root) : null;
     let project = studioProject(store, root);
     const here = existsSync(join(root, ".toscanini", "flow.json"));
+    if (project && values.project && ![project.id, project.name.toLowerCase()].includes(values.project.toLowerCase())) throw new Error(`This folder is already the project "${project.name}" in Studio. To connect it to another one, remove that project in Studio first.`);
     if (!project) project = await fromElsewhere(store, root, values, talk);
     let config;
     if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
@@ -100,6 +103,8 @@ export async function initCommand(args) {
     // The earlier version had its part in files the flow also uses, so what is left is read again.
     apply(root, old ? await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force }) : next, studioConfig(store, project));
     installShim();
+    // The web, and the other computers, know about it from now on.
+    await syncNow(store);
     const out = ignored(root, next.changes.map((change) => change.path));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
     console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);

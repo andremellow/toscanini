@@ -17,8 +17,8 @@ function cleanChanges(value) {
   if (!Number.isInteger(since) || since < 0 || !Array.isArray(changes) || changes.length > 200) throw new Error("This is not a list of changes");
   const seen = new Set(), wrong = [];
   const good = changes.filter((change) => {
-    const { kind, id, base, body } = change ?? {};
-    if (!isKind(kind) || !isId(id) || !Number.isInteger(base) || !(body === null || typeof body === "string")) throw new Error("This is not a list of changes");
+    const { kind, id, base, body, at } = change ?? {};
+    if (!isKind(kind) || !isId(id) || !Number.isInteger(base) || !(at === undefined || (typeof at === "string" && /^[\d:.TZ-]{10,30}$/.test(at))) || !(body === null || typeof body === "string")) throw new Error("This is not a list of changes");
     // Twice the same one would be counted twice, and only one of them kept.
     if (seen.has(`${kind}:${id}`)) throw new Error("This list has the same thing twice");
     seen.add(`${kind}:${id}`);
@@ -26,7 +26,7 @@ function cleanChanges(value) {
     if (fault) wrong.push({ kind, id, fault });
     return !fault;
   });
-  return { since, account, wrong, changes: good.map(({ kind, id, base, body }) => ({ kind, id, base, body })) };
+  return { since, account, wrong, changes: good.map(({ kind, id, base, body, at }) => ({ kind, id, base, body, at })) };
 }
 
 export function createComputers({ hub, origin, mayEnter, within, strangers, arriving, turn, page }) {
@@ -61,11 +61,11 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       if (request.method !== "GET") {
         if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
         const mark = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("id");
-        if (isMark(mark) && (await hub.computer(mark))?.account === person.account) await hub.removeComputer(mark, person.account);
+        if (isMark(mark) && (await hub.computer(mark, true))?.account === person.account) await hub.removeComputer(mark, person.account);
         return { status: 303, headers: { Location: "/auth/computers" } };
       }
       const items = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at));
-      const rows = items.map(({ id, name, at }) => `<form method="post" action="/auth/computers" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .8rem 0"><span><strong>${safe(name || "A computer")}</strong><br><small>Connected on ${safe(at.slice(0, 10))}</small></span><input type="hidden" name="id" value="${id}"><button aria-label="Disconnect ${safe(name || "a computer")}" style="font: inherit; padding: .4rem 1rem; border: 1px solid #1a1a1a; border-radius: 2rem; background: none">Disconnect</button></form>`).join("");
+      const rows = items.map(({ id, name, at }) => `<form method="post" action="/auth/computers" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .8rem 0"><span><strong>${safe(name || "A computer")}</strong><br><small>Connected on ${safe(at.slice(0, 16).replace("T", " at "))} UTC, with the code ${wordsOf(id)}</small></span><input type="hidden" name="id" value="${id}"><button aria-label="Disconnect ${safe(name || "a computer")}" style="font: inherit; padding: .4rem 1rem; border: 1px solid #1a1a1a; border-radius: 2rem; background: none">Disconnect</button></form>`).join("");
       return html(200, "Your computers", `${items.length ? "They keep their Studio equal to this account. A disconnected one keeps what it already has." : "None yet. Run <code>toscanini login</code> on a computer to connect it."}</p>${rows}<p>`, "/", "Open Studio");
     },
     /** What a computer asks, with its secret. */
@@ -74,7 +74,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       const wait = () => json(429, { error: "Too many requests. Wait a minute and try again" });
       // Looking costs something, so whoever keeps coming with a secret nobody knows has to wait.
       if (mark && !(known.has(mark) ? within(known.get(mark)) : strangers(request))) return wait();
-      const computer = mark && await hub.computer(mark);
+      const computer = mark && await hub.computer(mark, known.has(mark));
       if (known.size > 20_000) known.clear();
       if (computer) known.set(mark, computer.account); else known.delete(mark);
       if (!computer || !mayEnter(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
@@ -93,9 +93,9 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       try {
         const answer = { ...await hub.exchange(computer.account, asked.since, asked.changes), wrong: asked.wrong }, [left] = [...answer.wrong, ...answer.full];
         // The first version does not know these answers, and would send the same again and again.
-        if (left && asked.account === undefined) { over(); return json(400, { error: `${left.kind} ${left.id} ${left.fault ? `could not be kept: ${left.fault}` : "does not fit in your account"}. Run toscanini upgrade` }); }
-        return { ...json(200, answer), over };
-      } catch (error) { over(); throw error; }
+        if (left && asked.account === undefined) return json(400, { error: `${left.kind} ${left.id} ${left.fault ? `could not be kept: ${left.fault}` : "does not fit in your account"}. Run toscanini upgrade` });
+        return { ...json(200, answer), account: computer.account };
+      } finally { over(); }
     },
   };
 }

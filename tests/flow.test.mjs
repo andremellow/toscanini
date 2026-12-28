@@ -365,6 +365,7 @@ test("a clone on another computer connects to the project that came from the fir
   assert.match(here.no("init", "--yes", "--project", "nothing"), /There is: shop/);
   assert.match(here.ok("init", "--dry-run", "--project", "shop"), /would be connected/);
   here.ok("init", "--yes", "--project", "Shop"); here.ok("init", "--yes");
+  assert.match(here.no("init", "--yes", "--project", "other"), /already the project "shop"/);
   here.studio((store) => assert.deepEqual([store.projects().items.length, store.projectAt(here.root).id], [1, other]));
   const apart = place(); apart.studio((store) => store.useProject({ path: mkdtempSync(join(apart.top, "first-")), name: "shop" }));
   const again = new Database(join(apart.env.TOSCANINI_HOME, "toscanini.db")); again.exec("DELETE FROM records WHERE kind = 'folder'"); again.close();

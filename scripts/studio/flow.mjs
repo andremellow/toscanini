@@ -73,7 +73,7 @@ function cleanReject(value) {
 /** Flows saved by the first version said "build", which meant the step where files are edited. */
 export function rejectFrom(value, steps) {
   if (value !== "build") return value;
-  const build = steps.find((step) => step.agents.some((agent) => agent.edits));
+  const build = steps.find((step) => step.agents.some((agent) => agent?.edits));
   return build ? BACK + build.id : "ask";
 }
 
@@ -113,8 +113,8 @@ export function cleanFlow(value) {
   if (!value || typeof value !== "object") throw new Error("This is not a flow");
   const given = list(value.steps, "steps");
   // Counted before anything is done with them: a small text can name the same agents again and again.
-  if (given.reduce((count, step) => count + (step?.agents?.length ?? 0), value.bench?.length ?? 0) > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
-  const agentIn = (agent) => cleanAgent({ ...agent, onReject: rejectFrom(agent.onReject, given) });
+  if (given.reduce((count, step) => count + list(step?.agents, "step agents").length, list(value.bench ?? [], "bench").length) > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
+  const build = rejectFrom("build", given), agentIn = (agent) => cleanAgent({ ...agent, onReject: agent.onReject === "build" ? build : agent.onReject });
   const steps = given.map((step) => ({
     id: id(step.id, "step id"),
     name: text(step.name, "step name"),

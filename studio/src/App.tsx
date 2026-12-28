@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddAgent } from "./AddAgent";
 import { AgentPanel } from "./AgentPanel";
-import { api, Refused, type State } from "./api";
+import { api, Refused, saves, type State } from "./api";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
@@ -63,11 +63,15 @@ export function App() {
   }, []);
   useEffect(() => { load(); }, [load]);
   // Something may arrive from the web, or from the computer. What is being edited here is not touched by it.
-  const arrived = useRef(false);
+  const arrived = useRef<number | null>(null);
+  // What this page saved is on screen already. If anything else came in between, the numbers do not meet, and it looks again.
+  useEffect(() => { saves.heard = (before, now) => put((state) => (state.sync.changed === before ? { ...state, sync: { ...state.sync, changed: now } } : state)); }, [put]);
   const showNews = useCallback(async () => {
     const { dirty, busy } = queue.current;
-    if (!arrived.current || dirty.size || busy) return;
-    arrived.current = false;
+    if (arrived.current === null || dirty.size || busy) return;
+    const news = arrived.current !== latest.current?.sync.changed;
+    arrived.current = null;
+    if (!news) return;
     const before = latest.current;
     await load();
     // Undo only knows what was on screen, so it would take back what just arrived. Windows and texts that are open stay.
@@ -76,7 +80,7 @@ export function App() {
   const look = useCallback(async (seq?: number) => {
     if (!latest.current) return;
     const sync = await api.news(seq);
-    if (sync.changed !== latest.current.sync.changed) arrived.current = true;
+    if (sync.changed !== latest.current.sync.changed) arrived.current = sync.changed;
     put((now) => ({ ...now, sync: { ...sync, changed: now.sync.changed } }));
     await showNews();
   }, [put, showNews]);
@@ -195,7 +199,7 @@ export function App() {
       {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
       {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}
       {problem && <div className="bar bad" role="alert"><span>{problem}</span>{clash ? <><button type="button" className="outline" onClick={keepMine}>Keep mine</button><button type="button" className="outline" onClick={discard}>Use the other one</button></> : <><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></>}</div>}
-      {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
+      {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
         : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : <Projects state={state} reload={load} onProject={saveProject} />}
