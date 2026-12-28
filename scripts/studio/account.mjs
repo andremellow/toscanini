@@ -1,25 +1,36 @@
-// Who may open Studio on the web. WorkOS says who the person is, and the list of emails says who may come in:
-// other products use the same WorkOS users, so having an account there is not enough.
+// Who may open Studio on the web. WorkOS says who the person is, and anyone with a confirmed email may come in and only sees
+// what is theirs. With a list of emails, only they come in.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createComputers } from "./computers.mjs";
 
 const WORKOS = "https://api.workos.com/user_management";
 const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60;
+/** So many per minute for each name, saved up to one minute. A heavier request counts as more. */
+export function createLimit(perMinute) {
+  const left = new Map();
+  return (name, cost = 1) => {
+    const time = Date.now(), before = left.get(name) ?? { amount: perMinute, time };
+    const amount = Math.min(perMinute, before.amount + ((time - before.time) / 60_000) * perMinute);
+    if (left.size > 10_000) for (const [other, { time: then }] of left) if (time - then > 60_000) left.delete(other);
+    left.set(name, { amount: amount < cost ? amount : amount - cost, time });
+    return amount >= cost;
+  };
+}
 const now = () => Math.floor(Date.now() / 1000);
 
 const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
 <body style="font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 20vh auto; padding: 0 1.5rem"><h1 style="font-size: 1.4rem">${title}</h1><p>${text}</p><p><a href="${link}">${action}</a></p></body></html>`;
 
 /** Answers for every request before Studio sees it, or says which `person` is signed in and may go on. */
-export function createAccount({ url, clientId, emails, secret, hub, fetcher = fetch }) {
+export function createAccount({ url, clientId, emails = [], secret, hub, perMinute = 300, fetcher = fetch }) {
   const { origin, host, protocol } = new URL(url), secure = protocol === "https:";
   const allowed = new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean));
   if (!clientId) throw new Error("The WorkOS client id is missing");
-  if (!allowed.size) throw new Error("Say which emails may come in");
   if ((secret ?? "").length < 32) throw new Error("The secret needs at least 32 characters");
   if (!secure && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) throw new Error("Studio on the web needs an https address");
-  const computers = createComputers({ hub, origin, allowed, page });
+  const mayEnter = (email) => !allowed.size || allowed.has(email), within = createLimit(perMinute);
+  const computers = createComputers({ hub, origin, mayEnter, within, strangers: createLimit(120), page });
 
   const sign = (use, text) => createHmac("sha256", secret).update(`${use}:${text}`).digest("base64url");
   // `__Host-` makes the browser refuse the cookie from any other address or without https.
@@ -63,8 +74,9 @@ export function createAccount({ url, clientId, emails, secret, hub, fetcher = fe
     const email = String(answer.user?.email ?? "").toLowerCase();
     let session = "";
     try { session = JSON.parse(Buffer.from(answer.access_token.split(".")[1], "base64url").toString("utf8")).sid ?? ""; } catch { /* signing out then only ends the visit here */ }
-    if (answer.user?.email_verified !== true || !allowed.has(email)) {
-      return { ...show(403, "This account cannot open Studio", "Studio on the web is not open to everyone yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
+    const verified = answer.user?.email_verified === true;
+    if (!verified || !mayEnter(email)) {
+      return { ...show(403, "This account cannot open Studio", verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
     }
     if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
     return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session }, SESSION)]);
@@ -78,8 +90,10 @@ export function createAccount({ url, clientId, emails, secret, hub, fetcher = fe
     if (reading && pathname === "/auth/login") return signIn();
     if (reading && pathname === "/auth/callback") return arrive(request, searchParams);
     if (request.headers.authorization) return computers.ask(request, pathname);
-    const person = open(request, "session"), welcome = person && allowed.has(person.email);
+    const person = open(request, "session"), welcome = person && mayEnter(person.email);
     if (reading && pathname === "/auth/logout") return go(leaving(person?.session), [cookie("session", "", 0)]);
+    // Asking GitHub is what costs the most here.
+    if (welcome && !within(person.account, /^\/api\/(github\/|skill-text)/.test(pathname) ? 15 : 1)) return refuse(429, "Too many requests. Wait a minute and try again.");
     // The list counts on every request, so an old visit does not outlive it.
     if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
     if (welcome) return { person };

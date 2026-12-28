@@ -34,7 +34,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const drive = env.FIREBASE_CREDENTIALS_BASE64 ? firestoreDrive({ ...readCredentials(env.FIREBASE_CREDENTIALS_BASE64), apiKey: env.FIREBASE_API_KEY }) : undefined;
   if (!drive) console.warn("FIREBASE_CREDENTIALS_BASE64 is missing: nothing is kept after this server stops");
   else if (!env.FIREBASE_API_KEY) console.warn("FIREBASE_API_KEY is missing: a change from elsewhere only shows when the person comes back to the page");
-  const server = createWeb({ site, drive, url, clientId: env.WORKOS_CLIENT_ID, emails: (env.TOSCANINI_EMAILS ?? "").split(","), secret });
+  const server = createWeb({ site, drive, url, clientId: env.WORKOS_CLIENT_ID, emails: (env.TOSCANINI_EMAILS ?? "").split(",").filter(Boolean), secret });
   // No address here: Laravel Cloud also reaches it over IPv6.
   server.listen(port, () => console.log(`Toscanini Studio is on the web at ${url}`));
   process.on("SIGTERM", () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(1), 25_000).unref(); });

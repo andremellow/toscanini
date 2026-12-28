@@ -56,7 +56,17 @@ export function parseLink(link) {
   return { repo: `${match[1]}/${match[2]}`, ref: match[3] || "HEAD", path: (match[4] || "").replace(/\/?(SKILL\.md|flow\.json)$/i, "").replace(/\/$/, "") };
 }
 
-async function get(url, fetcher) {
+/** Stops as soon as it is too much, so a huge file never fits in memory first. */
+async function textOf(response, most) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body ?? [Buffer.from(await response.text())]) {
+    if ((size += chunk.length) > most) throw new Error("This is too large to open here");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function get(url, fetcher, most = 20 * MAX) {
   let response;
   try {
     response = await fetcher(url, { headers: { "User-Agent": "toscanini-studio", Accept: "application/vnd.github+json, text/plain" }, signal: AbortSignal.timeout(15_000) });
@@ -64,12 +74,10 @@ async function get(url, fetcher) {
   if (response.status === 404) throw new Error("GitHub did not find it. Private repositories do not work here yet.");
   if (response.status === 403 || response.status === 429) throw new Error("GitHub is limiting requests right now. Try again in a few minutes.");
   if (!response.ok) throw new Error(`GitHub answered with an error (${response.status})`);
-  const body = await response.text();
-  if (body.length > 20 * MAX) throw new Error("This is too large to open here");
-  return body;
+  return textOf(response, most);
 }
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
-const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher);
+const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher, MAX);
 
 async function tree(link, fetcher) {
   const at = parseLink(link);
@@ -105,6 +113,7 @@ export async function flowOnGitHub(link, fetcher = fetch) {
   const at = (name) => (path ? `${path}/${name}` : name);
   if (!files.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
   const flow = JSON.parse(await raw(repo, sha, at("flow.json"), fetcher));
+  if ([...(flow.steps ?? []).flatMap((step) => step.agents ?? []), ...(flow.bench ?? [])].length > 200) throw new Error("This flow has too many agents");
   const fill = async (agent) => {
     const file = at(`agents/${agent.id}.md`);
     return { ...agent, instructions: files.includes(file) ? (await raw(repo, sha, file, fetcher)).trim() : agent.instructions ?? "" };

@@ -8,7 +8,7 @@
 //   lesson   one thing a member learned, for every project or only for one
 //   folder   where a project is on this computer. The one kind that means nothing on another computer
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -26,7 +26,7 @@ const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flo
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
 
-export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8"))) {
+export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8")), { passing = false } = {}) {
   const root = join(resolve(home), "studio");
   mkdirSync(root, { recursive: true });
   const database = join(resolve(home), "toscanini.db");
@@ -40,6 +40,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (!records.known(kind, id)) return id;
     }
   };
+  // The server on the web starts empty again and again, so a count would start over and an old window could write over something
+  // newer. There the version of a thing comes from what is in it.
+  const revOf = (count, ...parts) => (passing ? parseInt(createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12), 16) : count);
   const checkRev = (current, rev) => {
     if (rev !== current) throw new Conflict("This was changed in another window. Reload to see the latest version.");
   };
@@ -54,10 +57,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   function readMember(id) {
     const saved = records.get("member", id);
     if (!saved) throw new NotFound("Unknown teammate");
-    return { id, rev: saved.rev, ...cleanMember(saved.body) };
+    return { id, rev: revOf(saved.rev, saved.body), ...cleanMember(saved.body) };
   }
   const team = () => readAll("member", readMember).items;
-  const lessonFrom = ({ id, rev, parent, body }) => ({ id, rev, member: parent, text: body.text, project: body.project, addedAt: body.addedAt });
+  const lessonFrom = ({ id, rev, parent, body }) => ({ id, rev: revOf(rev, parent, body), member: parent, text: body.text, project: body.project, addedAt: body.addedAt });
   function readLesson(id) {
     const saved = records.get("lesson", id);
     if (!saved) throw new NotFound("Unknown lesson");
@@ -72,6 +75,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
 
   const lessons = () => records.list("lesson").map(lessonFrom).sort((a, b) => a.addedAt.localeCompare(b.addedAt));
 
+  function flowRev(id) {
+    const { rev, ...flow } = records.get("flow", id).body;
+    return revOf(rev, flow, records.list("agent", id).map(({ body }) => body));
+  }
   function readFlow(id) {
     const saved = records.get("flow", id);
     if (!saved) throw new NotFound("Unknown flow");
@@ -79,7 +86,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     const pick = (ids) => ids.flatMap((agent) => agents.get(agent) ?? []);
     const { project = "", ...body } = saved.body;
     const flow = cleanFlow({ ...body, steps: body.steps.map((step) => ({ ...step, agents: pick(step.agents) })), bench: pick(body.bench) });
-    return { id, rev: body.rev, project, ...dress(flow, team()) };
+    return { id, rev: flowRev(id), project, ...dress(flow, team()) };
   }
   const withIds = (flow) => { const ids = (list) => list.map((agent) => agent.id); return { ...flow, steps: flow.steps.map((step) => ({ ...step, agents: ids(step.agents) })), bench: ids(flow.bench) }; };
   /** `rev` counts every save of the flow or of any agent in it. */
@@ -88,7 +95,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     records.put("flow", id, { ...withIds(flow), rev, ...(project ? { project } : {}) });
     for (const agent of agents) records.put("agent", agentKey(id, agent.id), agent, id);
     for (const { body } of records.list("agent", id)) if (!agents.some((agent) => agent.id === body.id)) records.remove("agent", agentKey(id, body.id));
-    return { id, rev, project, ...flow };
+    return { id, rev: flowRev(id), project, ...flow };
   }
   function dropFlow(id) {
     for (const agent of records.list("agent", id)) records.remove("agent", agent.id);
@@ -119,7 +126,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     // A flow made only for this project is the project's flow: there is no other version to follow or to differ from.
     const flow = records.get("flow", project.flow);
     if (flow?.body.project === id) Object.assign(project, { base: bareFlow(readFlow(project.flow)), changes: NO_CHANGES });
-    return dressProject({ id, rev: saved.rev, path: records.get("folder", id)?.body.path ?? "", ...project }, team());
+    return dressProject({ id, rev: revOf(saved.rev, saved.body), path: records.get("folder", id)?.body.path ?? "", ...project }, team());
   }
   function writeProject(id, value) {
     records.put("project", id, cleanProject(value));
@@ -251,7 +258,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
       const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);
-      return createSync({ records, freeId, untouched: flowBody(withIds(flow), agentsOf(flow).sort(byId)), ...options });
+      return createSync({ records, freeId, passing, untouched: flowBody(withIds(flow), agentsOf(flow).sort(byId)), ...options });
     },
     close: () => records.close(),
   };

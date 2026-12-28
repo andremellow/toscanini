@@ -15,12 +15,16 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 
 `toscanini logout` disconnects the computer and leaves everything there.
 
+## Accounts
+
+Each person only sees and changes what is theirs. An account holds up to 5,000 things and 20 MB, and answers up to 300 requests a minute. Without a paid Firebase plan everyone shares its free daily amount, and when it ends nobody can save on the web until the next day. Computers go on working.
+
 ## The server
 
 | Variable | What it is |
 |---|---|
 | `WORKOS_CLIENT_ID` | The client id of the AuthKit application. It is public. No API key is used |
-| `TOSCANINI_EMAILS` | Who may come in, separated by commas. The email has to be confirmed in WorkOS. An account there is not enough, because other products may share the same users |
+| `TOSCANINI_EMAILS` | Optional. Without it anyone can make an account in WorkOS and come in, with a confirmed email. With it only these emails come in, separated by commas |
 | `TOSCANINI_SECRET` | At least 32 random characters. It signs the visits. A new one signs everyone out |
 | `FIREBASE_CREDENTIALS_BASE64` | The JSON of a Firebase service account, in base64. Only the server has it |
 | `FIREBASE_API_KEY` | The public `apiKey` of a web app in the same Firebase project. With it an open page hears changes at once. Without it, it looks when the person comes back to it |
@@ -30,7 +34,7 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 
 The website is open to everyone and comes from the folder `site/`. Without that folder there is only Studio. The two need different addresses, and nothing of Studio answers at the one of the site.
 
-The server does not start when something is missing, so it is never open by mistake.
+The server does not start without the client id or the secret, so Studio never answers without a login.
 
 In WorkOS, the application needs the redirect URI `<address>/auth/callback` and the sign-out redirect `<address>`.
 

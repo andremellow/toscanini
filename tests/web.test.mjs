@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createAccount } from "../scripts/studio/account.mjs";
+import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { addresses, createWeb } from "../scripts/web.mjs";
 
 const URL_HERE = "https://studio.example", HOST = "studio.example", secret = "s".repeat(32);
@@ -27,7 +28,7 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
   servers.push(server);
   await new Promise((done) => server.listen(0, done));
   const call = (method, path, { cookie, headers = {}, body } = {}) => new Promise((done, fail) => {
-    const sent = request({ port: server.address().port, host: "127.0.0.1", method, path, headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json" } : {}), ...headers } }, (response) => {
+    const sent = request({ port: server.address().port, host: "127.0.0.1", method, path, headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) } : {}), ...headers } }, (response) => {
       let text = "";
       response.on("data", (chunk) => (text += chunk)).on("end", () => done({ status: response.statusCode, headers: response.headers, cookies: response.headers["set-cookie"] ?? [], text }));
     });
@@ -40,7 +41,8 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
     return { to, state: to.searchParams.get("state"), cookie: answer.cookies[0].split(";")[0], given: answer.cookies[0] };
   };
   const signIn = async () => { const { state, cookie } = await start(); return call("GET", `/auth/callback?code=good&state=${state}`, { cookie }); };
-  return { call, start, signIn, asked, session: async () => (await signIn()).cookies.find((item) => item.includes("toscanini_session")).split(";")[0] };
+  const json = async (...given) => { const { status, text } = await call(...given); return { status, body: JSON.parse(text) }; };
+  return { call, json, start, signIn, asked, session: async () => (await signIn()).cookies.find((item) => item.includes("toscanini_session")).split(";")[0] };
 }
 
 test("nobody sees Studio on the web before signing in", async () => {
@@ -96,7 +98,7 @@ test("a sign-in only finishes in the window where it started, and in time", asyn
 
 test("the server does not start open by mistake", () => {
   const right = { url: URL_HERE, clientId: "client_1", emails: ["me@example.com"], secret };
-  for (const [wrong, why] of [[{ clientId: "" }, /client id/], [{ emails: ["", " "] }, /emails/], [{ secret: "short" }, /32/], [{ secret: undefined }, /32/], [{ url: "http://studio.example" }, /https/]]) assert.throws(() => createAccount({ ...right, ...wrong }), why);
+  for (const [wrong, why] of [[{ clientId: "" }, /client id/], [{ secret: "short" }, /32/], [{ secret: undefined }, /32/], [{ url: "http://studio.example" }, /https/]]) assert.throws(() => createAccount({ ...right, ...wrong }), why);
   assert.ok(createAccount({ ...right, url: "http://localhost:3000" }));
 });
 
@@ -118,4 +120,53 @@ test("the addresses come from web.json, and the environment can replace them", (
   assert.deepEqual(addresses({}, folder), { url: "https://studio.toscanini.dev", site: { url: "https://toscanini.dev", folder } });
   assert.deepEqual(addresses({ TOSCANINI_URL: "http://localhost:3000", TOSCANINI_SITE_URL: "https://site.example" }, folder), { url: "http://localhost:3000", site: { url: "https://site.example", folder } });
   assert.equal(addresses({}, join(folder, "none")).site, undefined);
+});
+
+test("anyone with a confirmed email comes in, and no route reaches what is of someone else", async () => {
+  const drive = memoryDrive(), people = [];
+  // One server for both, so they really share everything it shares.
+  const user = {}, { json: call, session, signIn } = await web(user, { drive, emails: [] });
+  for (const id of ["user_1", "user_2"]) { Object.assign(user, { id, email: `${id}@example.com`, email_verified: true }); people.push(await session()); }
+  Object.assign(user, { id: "user_3", email: "three@example.com", email_verified: false });
+  assert.equal((await signIn()).status, 403);
+  const [mine, other] = people, make = async (path, body) => (await call("POST", path, { cookie: mine, body })).body;
+  const [first] = (await call("GET", "/api/state", { cookie: mine })).body.flows;
+  const flow = await make("/api/flows", { flow: { ...first, name: "Secret plan" } }), member = await make("/api/members", { member: { name: "Ana" } });
+  const lesson = await make("/api/lessons", { lesson: { member: member.id, text: "Secret lesson" } });
+  const things = [["flows", flow, { flow }], ["members", member, { member }], ["lessons", lesson, { lesson }]];
+  for (const [group, { id, rev }, body] of things) for (const method of ["PUT", "DELETE"]) assert.equal((await call(method, `/api/${group}/${id}`, { cookie: other, body: { rev, ...body } })).status, 404, `${method} ${group}`);
+  assert.equal((await call("POST", "/api/lessons", { cookie: other, body: { lesson: { member: member.id, text: "x" } } })).status, 404);
+  assert.doesNotMatch(JSON.stringify((await call("GET", "/api/state", { cookie: other })).body), /Secret|"Ana"/);
+  const { body: still } = await call("GET", "/api/state", { cookie: mine });
+  assert.deepEqual([still.flows.some(({ name }) => name === "Secret plan"), still.members[0].name, still.lessons[0].text], [true, "Ana", "Secret lesson"]);
+});
+
+test("when the server starts again an open window goes on, but never over something newer", async () => {
+  const drive = memoryDrive(), before = await web(undefined, { drive }), cookie = await before.session();
+  const [flow] = (await before.json("GET", "/api/state", { cookie })).body.flows;
+  const save = async (server, rev, name) => server.json("PUT", `/api/flows/${flow.id}`, { cookie, body: { rev, flow: { ...flow, name } } });
+  const { body: { rev } } = await save(before, flow.rev, "One");
+  const again = await web(undefined, { drive }), two = await save(again, rev, "Two");
+  assert.equal(two.status, 200);
+  const last = await web(undefined, { drive });
+  assert.equal((await save(last, rev, "From the old window")).status, 409);
+  assert.equal((await save(last, two.body.rev, "Three")).status, 200);
+});
+
+test("each account has a size and a pace, and a refusal leaves the rest working", async () => {
+  const hub = createHub(memoryDrive(), { mostThings: 2, mostBytes: 100 }), put = (id, body, base = 0) => hub.exchange("user_1", 0, [{ kind: "member", id, base, body }]);
+  await put("a", "1".repeat(50)); await put("b", "2".repeat(50));
+  await assert.rejects(put("c", "3"), /full/); await assert.rejects(put("a", "1".repeat(60), 1), /full/);
+  await put("a", null, 1); await put("b", "2".repeat(100), 2);
+
+  const drive = memoryDrive(), { json: call, session } = await web(undefined, { drive, perMinute: 40 }), cookie = await session();
+  const write = drive.write;
+  drive.write = async () => { throw new Error("Your account is full. Remove something first"); };
+  assert.equal((await call("POST", "/api/members", { cookie, body: { member: { name: "Ana" } } })).status, 400);
+  drive.write = write;
+  const { status, body } = await call("GET", "/api/state", { cookie });
+  assert.deepEqual([status, body.members.length], [200, 0]);
+  const answers = [];
+  for (let at = 0; at < 45; at += 1) answers.push((await call("GET", "/api/news?seq=0", { cookie })).status);
+  assert.deepEqual([answers[0], answers.at(-1)], [200, 429]);
 });

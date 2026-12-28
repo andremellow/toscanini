@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,11 +36,20 @@ async function body(request) {
 /** On the web, `gate` answers for whoever is not signed in, each person has their own Studio, and nothing that looks at this computer's folders exists. */
 export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
   const rooms = new Map();
-  const roomOf = (person) => { const name = person?.account ?? ""; if (!rooms.has(name)) rooms.set(name, openRoom(person)); return rooms.get(name); };
+  const leave = (room) => { if (room.gone && !room.busy) { room.store.close(); if (room.folder !== home) rmSync(room.folder, { recursive: true, force: true }); } };
+  const forget = (name) => { const room = rooms.get(name); if (room) { rooms.delete(name); room.gone = true; leave(room); } };
+  const roomOf = (person) => {
+    if (web && !person) throw new Error("Nobody is signed in");
+    const name = person?.account ?? "", time = Date.now();
+    // On the web everything comes back from the shared copy, so a room nobody used for a while can go.
+    if (web) for (const [other, { busy, used }] of rooms) if (!busy && other !== name && (time - used > 10 * 60_000 || rooms.size > 200)) forget(other);
+    if (!rooms.has(name)) rooms.set(name, { ...openRoom(person), busy: 0, gone: false });
+    return Object.assign(rooms.get(name), { used: time });
+  };
 
   function openRoom(person) {
-    const store = openStore(person ? join(home, person.account) : home, data("default-flow.json"));
-    const sync = store.sync(web ? { connect: () => web.connect(person), passing: true, place: "the web" } : { connect: connectWith(home, { fetcher }) });
+    const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, data("default-flow.json"), { passing: !!web });
+    const sync = store.sync(web ? { connect: () => web.connect(person), place: "the web" } : { connect: connectWith(home, { fetcher }) });
     const folders = () => store.projects().items.filter(hasFolder).map(({ path }) => path);
     const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items.filter(hasFolder), userHome));
     // In a flow from someone else, nobody is from this team.
@@ -79,7 +88,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     };
 
     if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
-    return { store, sync, routes };
+    return { folder, store, sync, routes };
   }
 
   const key = lan ? linkKey(roomOf().store.root) : null;
@@ -97,6 +106,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
   }
 
   const server = createServer(async (request, response) => {
+    let room;
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("Content-Security-Policy", `default-src 'self'; connect-src 'self' ${LISTENING}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
@@ -115,19 +125,28 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       }
       if (request.method !== "GET" && !/^application\/json\b/.test(request.headers["content-type"] ?? "")) return send(415, { error: "Send JSON" });
       const [, , group, id] = url.pathname.split("/");
-      const { routes, sync } = roomOf(answer?.person);
+      room = roomOf(answer?.person);
+      room.busy += 1;
+      const { routes, sync } = room;
       const route = routes[`${request.method} ${url.pathname}`] ?? (id && url.pathname.split("/").length === 4 ? routes[`${request.method} /api/${group}/:id`] : undefined);
       if (!route) return send(404, { error: "Not found" });
       // On the web the shared copy is the only one that lasts, so nothing is shown or called saved without it.
       if (web && (url.pathname === "/api/state" || STORED.includes(group))) await sync.now();
       const result = await route({ query: url.searchParams, id, input: request.method === "GET" ? null : await body(request) });
-      if (STORED.includes(group) && request.method !== "GET") { const sent = sync.now(); if (web) await sent; else sent.catch(() => {}); }
+      if (STORED.includes(group) && request.method !== "GET") {
+        const sent = sync.now();
+        // What could not be kept is not left here either, or it would get in the way of the next request.
+        if (web) await sent.catch((error) => { if (rooms.get(answer.person.account) === room) forget(answer.person.account); throw error; });
+        else sent.catch(() => {});
+      }
       return send(200, result);
     } catch (error) {
       return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: error.message });
+    } finally {
+      if (room) { room.busy -= 1; leave(room); }
     }
   });
-  server.on("close", () => { for (const { store } of rooms.values()) store.close(); });
+  server.on("close", () => { for (const name of [...rooms.keys()]) forget(name); });
   return Object.assign(server, { key });
 }
 

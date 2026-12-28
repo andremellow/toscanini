@@ -27,7 +27,8 @@ function cleanChanges(value) {
   }) };
 }
 
-export function createComputers({ hub, origin, allowed, page }) {
+export function createComputers({ hub, origin, mayEnter, within, strangers, page }) {
+  const known = new Set();
   const json = (status, value) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(value) });
   const html = (status, ...words) => ({
     status,
@@ -55,10 +56,15 @@ export function createComputers({ hub, origin, allowed, page }) {
     /** What a computer asks, with its secret. */
     async ask(request, path) {
       const [, secret] = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? "") ?? [], mark = secret && fingerprint(secret);
+      const wait = () => json(429, { error: "Too many requests. Wait a minute and try again" });
+      // Looking costs something, so whoever keeps coming with a secret nobody knows has to wait.
+      if (mark && !known.has(mark) && !strangers("")) return wait();
       const computer = mark && await hub.computer(mark);
-      if (!computer || !allowed.has(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
+      if (computer) known.add(mark);
+      if (computer && !within(computer.account)) return wait();
+      if (!computer || !mayEnter(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
       if (path === "/auth/computer" && request.method === "GET") return json(200, { account: computer.account, email: computer.email });
-      if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); return json(200, {}); }
+      if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); known.delete(mark); return json(200, {}); }
       if (path === "/api/listen" && request.method === "GET") return json(200, { pass: hub.pass(computer.account) });
       if (path !== "/api/sync" || request.method !== "POST") return json(404, { error: "Not found" });
       let asked;
