@@ -1,0 +1,114 @@
+// The copy every place shares. It keeps one document per thing, and hands out one growing number per account,
+// so a place only has to ask "what came after this number?". Only the server on the web writes it or reads what is in it.
+// A page can listen to the number of its own account, and nothing else: that is how it knows, without asking, that there is news.
+
+import { randomBytes } from "node:crypto";
+import { createLimit } from "./limits.mjs";
+
+// Anyone can make an account, so each one has a size. Nobody working normally gets near it.
+const MOST_THINGS = 2000, MOST_BYTES = 10 * 1024 * 1024;
+// What was deleted leaves a small mark, so every place hears about it. Those are counted too, much more loosely.
+const MARKS_PER_THING = 10;
+// Everyone shares what Firebase gives in a day, so one account cannot use it all.
+const DAY = 24 * 60 * 60_000, READS = 15_000, WRITES = 5000, STRANGERS = 10_000;
+const MOST_COMPUTERS = 20;
+const sizeOf = (thing) => Buffer.byteLength(thing?.body ?? "");
+const alive = (thing) => !!thing && thing.body !== null;
+
+/** One number per account orders everything. `drive` reads and writes documents, all of a write or none of it. */
+export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BYTES, reads = READS, writes: writesADay = WRITES, strangersADay = STRANGERS } = {}) {
+  const place = (account) => `accounts/${account}`, thing = (account, { kind, id }) => `${place(account)}/things/${kind}:${id}`;
+  const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), strangers = createLimit(strangersADay, DAY);
+  // The page with the computers always opens, also when one of them used up the day.
+  const own = createLimit(300, DAY);
+  const enough = () => new Error("This account did too much today. It goes on by itself in a while");
+  return {
+    /** Takes what changed in one place and answers with all that came after `since`. A change is only taken when it was made
+        on the version that is here (`base`): the others come back in the answer, for that place to settle. What does not fit
+        comes back in `full`, and does not hold the others. With `whole`, all of it goes in or nothing does. */
+    async exchange(account, since, changes, { whole = false } = {}) {
+      const done = [], refused = [], full = [];
+      let latest = null, copy, stored = false;
+      for (let attempt = 0; changes.length; attempt += 1) {
+        done.length = refused.length = full.length = 0;
+        if (!mayRead(account, 1 + changes.length)) throw enough();
+        const [counter, ...now] = await drive.read([place(account), ...changes.map((change) => thing(account, change))]);
+        const writes = [];
+        // `things` counts every document, and `gone` the ones that are only the mark of something deleted.
+        // `copy` tells this shared copy from another one that starts over with the same numbers.
+        let { seq = 0, things = 0, gone = 0, bytes = 0 } = counter ?? {};
+        copy = counter?.copy ?? randomBytes(9).toString("base64url");
+        changes.forEach((change, at) => {
+          const { kind, id, base, body, at: when } = change, saved = now[at];
+          if (saved && saved.body === body) { done.push({ kind, id, seq: saved.seq }); return; }
+          if ((saved?.seq ?? 0) !== base) { refused.push(saved ?? { kind, id, seq: 0, body: null }); return; }
+          const more = sizeOf(change) - sizeOf(saved), isNew = alive(change) && !alive(saved);
+          // Making room always works, also in an account that is already over.
+          if ((more > 0 && bytes + more > mostBytes) || (isNew && things - gone >= mostThings) || (!saved && things >= mostThings * MARKS_PER_THING)) { full.push({ kind, id }); return; }
+          seq += 1; bytes += more; things += saved ? 0 : 1;
+          gone = Math.max(0, gone + (alive(change) ? 0 : 1) - (saved && !alive(saved) ? 1 : 0));
+          writes.push([thing(account, change), { kind, id, seq, body, ...(body === null && when ? { at: when } : {}) }]); done.push({ kind, id, seq });
+        });
+        if (whole && (refused.length || full.length)) { done.length = writes.length = 0; seq = counter?.seq ?? 0; }
+        latest = seq; stored = !!counter?.copy || !!writes.length;
+        if (!writes.length) break;
+        if (!mayWrite(account, 1 + writes.length)) throw enough();
+        // The counter is written with the rest, and only if nobody else wrote it meanwhile. So two places never get the same number.
+        if (await drive.write([[place(account), { seq, things, gone, bytes, copy }, counter], ...writes])) break;
+        if (attempt === 5) throw new Error("Too many changes at the same time. Try again");
+      }
+      if (latest !== null && copy !== undefined && !stored) copy = undefined;
+      if (!mayRead(account)) throw enough();
+      const news = await drive.after(`${place(account)}/things`, since), known = new Set(news.map(({ kind, id }) => `${kind}:${id}`));
+      mayRead(account, news.length);
+      if (latest === null && since) { mayRead(account); const counter = (await drive.read([place(account)]))[0]; latest = counter?.seq ?? 0; copy = counter?.copy; }
+      return { account, done, full, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))], ...(latest === null ? {} : { seq: latest, ...(copy ? { copy } : {}) }) };
+    },
+    pass: (account) => drive.pass?.(account, place(account)) ?? null,
+    /** Whoever comes with a secret nobody knows costs something too, and those are counted together. With `known`, this server
+        already saw that computer, so strangers never stand in its way. */
+    async computer(mark, known = false) {
+      if (!known && !strangers("")) throw new Error("Too many computers are knocking today. Try again later");
+      const found = (await drive.read([`computers/${mark}`]))[0];
+      if (found?.account) { mayRead(found.account); if (!known) strangers("", -1); }
+      return found?.account ? found : null;
+    },
+    /** Only once: a link that was used never works again, also after its computer was disconnected. Returns what went wrong. */
+    async addComputer(mark, value) {
+      const tooMany = "Your account has too many computers. Disconnect one first.", { account } = value;
+      if ((await this.computers(account)).length >= MOST_COMPUTERS) return tooMany;
+      if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark, true))?.account === account ? "" : "This link was already used. Run toscanini login again.";
+      // Several at the same moment may all have seen the last free place.
+      if ((await this.computers(account)).length <= MOST_COMPUTERS) return "";
+      await this.removeComputer(mark, account);
+      return tooMany;
+    },
+    async computers(account) {
+      if (!own(account)) throw enough();
+      return drive.where("computers", "account", account);
+    },
+    /** Its mark stays, without anything of the person, so nobody can use the link again. */
+    async removeComputer(mark, account) {
+      if (!own(account)) throw enough();
+      await drive.write([[`computers/${mark}`, { account: "", at: new Date().toISOString() }]]);
+    },
+    /** A visit someone signed out of. The cookie alone would go on working until its last day. */
+    endVisit: (visit, until) => drive.write([[`ended/${visit}`, { until }]]),
+    visitEnded: async (visit) => !!(await drive.read([`ended/${visit}`]))[0],
+  };
+}
+
+/** Only in memory: for a trial without Firebase, and for the tests. */
+export function memoryDrive() {
+  const documents = new Map();
+  return {
+    read: async (paths) => paths.map((path) => documents.get(path) ?? null),
+    async write(writes) {
+      if (writes.some(([path, , before]) => before !== undefined && (documents.get(path) ?? null) !== before)) return false;
+      for (const [path, value] of writes) if (value) documents.set(path, value); else documents.delete(path);
+      return true;
+    },
+    after: async (folder, since) => [...documents].filter(([path, { seq }]) => path.startsWith(`${folder}/`) && seq > since).map(([, value]) => value).sort((a, b) => a.seq - b.seq),
+    where: async (folder, field, value) => [...documents].filter(([path, item]) => path.startsWith(`${folder}/`) && item[field] === value).map(([path, item]) => ({ ...item, id: path.slice(folder.length + 1) })),
+  };
+}

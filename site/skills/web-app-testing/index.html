@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web app testing | Toscanini</title>
+<meta name="description" content="Opens a local web app in a real browser, checks how it behaves and takes screenshots.">
+<link rel="canonical" href="https://toscanini.dev/skills/web-app-testing/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Web app testing | Toscanini"><meta property="og:description" content="Opens a local web app in a real browser, checks how it behaves and takes screenshots."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#DBECC4" stroke="none"/><path d="M10 9L6.500 13L10 17M16 9L19.500 13L16 17"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Web app testing</h1><p class="quiet">by Anthropic, in <a href="https://github.com/anthropics/skills" target="_blank" rel="noopener">anthropics/skills</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Opens a local web app in a real browser, checks how it behaves and takes screenshots.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Anthropic, Apache-2.0 license.</p><p class="p">To test local web applications, write native Python Playwright scripts.</p><p class="p">Helper Scripts Available:</p><p class="l">&bull; scripts/with_server.py - Manages server lifecycle (supports multiple servers)</p><p class="p">Always run scripts with --help first to see usage. DO NOT read the source until you try running the script first and find that a customized solution is abslutely necessary. These scripts can be very large and thus pollute your context window. They exist to be called directly as black-box scripts rather than ingested into your context window.</p><p class="h">Decision Tree: Choosing Your Approach</p><p class="c">User task → Is it static HTML?
+    ├─ Yes → Read HTML file directly to identify selectors
+    │         ├─ Success → Write Playwright script using selectors
+    │         └─ Fails/Incomplete → Treat as dynamic (below)
+    │
+    └─ No (dynamic webapp) → Is the server already running?
+        ├─ No → Run: python scripts/with_server.py --help
+        │        Then use the helper + write simplified Playwright script
+        │
+        └─ Yes → Reconnaissance-then-action:
+            1. Navigate and wait for networkidle
+            2. Take screenshot or inspect DOM</p><p class="h">Example: Using with_server.py</p><p class="p">To start a server, run --help first, then use the helper:</p><p class="p">Single server:</p><p class="c">python scripts/with_server.py --server &quot;npm run dev&quot; --port 5173 -- python your_automation.py</p><p class="p">Multiple servers (e.g., backend + frontend):</p><p class="c">python scripts/with_server.py \
+  --server &quot;cd backend &amp;&amp; python server.py&quot; --port 3000 \
+  --server &quot;cd frontend &amp;&amp; npm run dev&quot; --port 5173 \
+  -- python your_automation.py</p></div><p style="margin-top: 14px"><a href="https://github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/webapp-testing" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #DBECC4; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">212k stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 20 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Any technology</dd><dt>For</dt><dd>Playwright</dd><dt>Helps with</dt><dd>Testing, Debugging</dd><dt>Updated</dt><dd>Dec 22, 2026</dd><dt>Version</dt><dd><code>719bc4d</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>Apache-2.0</dd><dt>Brings</dt><dd>6 files, with 4 scripts</dd></dl>
+<p class="note" style="background: #FFD8CA; border-color: #FFD8CA">This skill brings 4 scripts your agent may run. Read before you accept.</p>
+<p class="note"><strong style="font-weight: 600">Good to know.</strong> Needs Python and Playwright installed.</p>
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/webapp-testing" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/webapp-testing</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/anthropics/skills/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Web%20app%20testing&amp;body=Skill%3A%20https%3A//github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/webapp-testing%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

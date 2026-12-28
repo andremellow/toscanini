@@ -5,7 +5,7 @@ import { FacePicker } from "./Face";
 import { agentsOf, asMember, COLORS, listed, newAgent, patchAgent, sharedFlows, worksIn, type Agent, type Flow, type Member, type SavedFlow, type Skill } from "./model";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Chosen, SkillPicker } from "./SkillPicker";
-import { Choices, Confirm, Dialog, Face, messageOf, Problem, SaveState, type Saving } from "./ui";
+import { Choices, Confirm, Dialog, Face, messageOf, Problem, SaveState, showPicked, type Saving } from "./ui";
 
 export type { TeamActions };
 type Props = { state: State; id: string; team: TeamActions; saving: Saving; onFlow: (id: string, flow: Flow) => void; go: (hash: string) => void };
@@ -25,7 +25,7 @@ export function Team({ state, id, team, saving, onFlow, go }: Props) {
       <section>
         <div className="title"><h1>Team</h1><button type="button" className="solid" onClick={() => setAdding(true)}>Add a teammate</button></div>
         <p className="lead">The same teammate in every project. What you teach them once, they know everywhere.</p>
-        <div className="cards">{state.members.map((member) => <button key={member.id} type="button" className="card flow-card" aria-pressed={member === shown} onClick={() => go(`#/team/${member.id}`)}><Face face={member.face} color={member.color} size={36} /><span><strong>{member.name}</strong><span className="quiet">{summary(member)}</span></span></button>)}</div>
+        <div className="cards">{state.members.map((member) => <button key={member.id} type="button" className="card flow-card" aria-pressed={member === shown} onClick={() => { go(`#/team/${member.id}`); showPicked(); }}><Face face={member.face} color={member.color} size={36} /><span><strong>{member.name}</strong><span className="quiet">{summary(member)}</span></span></button>)}</div>
         {!state.members.length && <div className="well first"><h2>Your team is empty</h2><p>Add a teammate, like a Laravel specialist or a designer, and put it in as many flows as you want. Each project gives it other work, and its skills and memory come along.</p></div>}
       </section>
       {shown && <Teammate key={shown.id} state={state} member={shown} team={team} saving={saving} go={go} />}

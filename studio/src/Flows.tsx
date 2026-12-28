@@ -3,7 +3,7 @@ import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
 import { agentsOf, bare, condition, listed, mapAgents, runs, sharedFlows, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
-import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
+import { Confirm, Dialog, Face, messageOf, Problem, showPicked } from "./ui";
 
 const count = (many: number, word: string) => `${many} ${word}${many === 1 ? "" : "s"}`;
 
@@ -105,7 +105,7 @@ export function Flows({ state, reload, go }: { state: State; reload: () => Promi
   const flow = saved ?? community?.flow, where = (item: SavedFlow) => (item.project ? `#/project/${item.project}` : `#/flow/${item.id}`);
   const usedBy = (item: SavedFlow) => { const users = state.projects.filter((project) => project.flow === item.id).map((project) => project.name); return item.project ? `Only for ${users.join("") || "one project"}` : users.length ? `Used by ${listed(users)}` : "No project uses it yet"; };
   const card = (kind: Shown["kind"], id: string, item: Flow, note: string) => (
-    <button key={id} type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => setShown({ kind, id })}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button>);
+    <button key={id} type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => { setShown({ kind, id }); showPicked(); }}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button>);
   return (
     <main className="page two">
       <section>

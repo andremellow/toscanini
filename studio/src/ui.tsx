@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
@@ -7,6 +7,13 @@ const ICONS = { check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", close: "M1 1L9
 export function Icon({ name, size = 10 }: { name: keyof typeof ICONS; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 }
+
+// The same width as the phone part of styles.css.
+const phone = matchMedia("(max-width: 700px)");
+const onTurn = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
+export const usePhone = () => useSyncExternalStore(onTurn, () => phone.matches);
+/** On a phone what was picked in a list opens below it, out of sight. */
+export const showPicked = () => { if (phone.matches) setTimeout(() => document.querySelector(".reader, .teammate")?.scrollIntoView({ behavior: "smooth" }), 50); };
 
 /** Asks before something is thrown away. */
 export function Confirm({ title, action, onYes, onClose, children }: { title: string; action: string; onYes: () => void; onClose: () => void; children: ReactNode }) {

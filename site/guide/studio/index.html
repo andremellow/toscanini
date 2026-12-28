@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The visual interface | Toscanini</title>
+<meta name="description" content="Open Toscanini Studio and design your flow in the browser.">
+<link rel="canonical" href="https://toscanini.dev/guide/studio/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="The visual interface | Toscanini"><meta property="og:description" content="Open Toscanini Studio and design your flow in the browser."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/" aria-current=page>Guide</a><a href="/skills/">Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap guide"><nav aria-label="Guide"><a href="/guide/">Install</a><a href="/guide/first-task/">Your first task</a><a href="/guide/studio/" aria-current=page>The visual interface</a><a href="/guide/agents/">The agents</a><a href="/guide/checks/">What it enforces</a><a href="/guide/skills/">Skills</a><a href="/guide/help/">When something looks wrong</a></nav><article><h1 class="h2">The visual interface</h1>
+<p>Studio is where you see and change everything. Run this from any folder and it opens in your browser:</p><div class="code"><pre>toscanini studio</pre><button type="button" data-copy="" aria-label="Copy the Studio command" hidden>Copy</button></div>
+<p>It runs on your computer, without an account, and one window shows all your projects.</p>
+<h2>Flows</h2><p>The agents, from task to pull request.</p><img class="shot" src="/assets/studio-flow.webp" width="2160" height="1290" loading="lazy" alt="Toscanini Studio, a flow: agents connected from task to pull request, with the settings of Code review open">
+<ul><li>Press + between two steps to add an agent there, or under an agent to add one beside it.</li><li>Agents in one step can work together, or only the one that fits can join.</li><li>Open an agent to change its skill, instructions and rules, and when it joins.</li><li>Use Simulate a task to see who takes part before you run one.</li></ul>
+<h2>Projects</h2><p>Every project shares a flow and keeps only its own changes, or has a flow of its own.</p><img class="shot" src="/assets/studio-projects.webp" width="2049" height="1180" loading="lazy" alt="Toscanini Studio, Projects: three projects, each with its flow, types of work, technologies and last step">
+<h2>Team</h2><p>A teammate is the same agent in every project. Teach it something once, and it remembers everywhere, or only in the project you choose.</p>
+<h2>Does every agent need a skill?</h2><p>No. You can write its instructions and leave it at that. We suggest a skill, because it brings practices that someone has already put to work.</p>
+<h2>From another computer</h2><p>Run <code>toscanini studio --lan</code> and open the link it prints, on the same network. There is no login: whoever has that link can use Studio.</p></article></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

@@ -7,28 +7,40 @@
 
 import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { slugify } from "../studio/flow.mjs";
+import { isId, slugify } from "../studio/flow.mjs";
 import { agentsIn, canBlock, joining, technologiesOf, whyOut } from "./join.mjs";
-import { digest, git, json, locked, PREFIX, readJson, write } from "./common.mjs";
-import { flowDigest, readFlow, typesOf } from "./project.mjs";
+import { digest, git, inside, json, locked, PREFIX, readJson, write } from "./common.mjs";
+import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName } from "./render.mjs";
 
 const ROUNDS = 3;
-const runtime = (root) => join(root, ".toscanini", "runtime");
-const folder = (root, id) => join(runtime(root), "tasks", id);
-const relative = (id, name) => `.toscanini/runtime/tasks/${id}/${name}`;
+const runtime = (root, name) => inside(root, `${RUNTIME}/${name}`);
+const relative = (id, name) => `${RUNTIME}/tasks/${id}/${name}`;
+const fileOf = (root, id, name) => inside(root, relative(id, name));
 const now = () => new Date().toISOString();
 const safe = (value) => String(value).replace(/[^\w.-]/g, "_").slice(0, 120);
 
-export const readTask = (root, id) => readJson(join(folder(root, id), "task.json"));
-const save = (root, task) => write(join(folder(root, task.id), "task.json"), json(task));
-const sessionFile = (root, id) => join(runtime(root), "sessions", `${safe(id)}.json`);
+/** A task can come with the repository too, so its ids and its commit are checked like the ones of a flow. */
+export function readTask(root, id) {
+  if (!isId(id)) return null;
+  for (const name of ["briefs", "report.md"]) fileOf(root, id, name);
+  const task = readJson(fileOf(root, id, "task.json"));
+  if (!task) return null;
+  const agents = (task.flow?.steps ?? []).flatMap((step) => step.agents);
+  if (task.id !== id || !agents.every((agent) => isId(agent.id)) || !(task.base == null || /^[0-9a-f]{40,64}$/.test(task.base))) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Delete that folder and start the task again.`);
+  return task;
+}
+export const save = (root, task) => write(fileOf(root, task.id, "task.json"), json(task));
+const sessionFile = (root, id) => runtime(root, `sessions/${safe(id)}.json`);
 export const readSession = (root, id) => (id ? readJson(sessionFile(root, id), {}) : {});
 export const saveSession = (root, id, value) => write(sessionFile(root, id), json(value));
-export const inTurn = (root, work) => locked(runtime(root), work);
+export function inTurn(root, work) {
+  checkRuntime(root);
+  return locked(join(root, RUNTIME), work);
+}
 
 export function openTasks(root) {
-  const dir = join(runtime(root), "tasks");
+  const dir = runtime(root, "tasks");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).map((id) => readTask(root, id)).filter((task) => task && ["open", "waiting"].includes(task.status));
 }
@@ -48,7 +60,7 @@ export function sessionTask(root, session) {
 
 function log(root, task, agent, state, summary) {
   const event = { timestamp: now(), runId: task.id, agent, role: agent, event: state === "active" ? "started" : "completed", state, summary: summary.replace(/\s+/g, " ").slice(0, 240) };
-  appendFileSync(join(runtime(root), "events.jsonl"), `${JSON.stringify(event)}\n`);
+  appendFileSync(runtime(root, "events.jsonl"), `${JSON.stringify(event)}\n`);
 }
 
 // ---- what changed in the project
@@ -160,7 +172,7 @@ function finish(root, task) {
   }
   if (!task.git) notes.push("This project is not in Git, so Toscanini could not see which files changed.");
   task.notes = notes;
-  write(join(folder(root, task.id), "report.md"), report(task));
+  write(fileOf(root, task.id, "report.md"), report(task));
   log(root, task, "toscanini", "completed", `Finished: ${task.title}`);
 }
 
@@ -177,7 +189,7 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
   const base = inGit ? git(root, ["rev-parse", "--verify", "HEAD"])?.trim() ?? null : null;
   const stamp = now().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
   let id = `${stamp}-${slugify(title, "task").slice(0, 32).replace(/-+$/, "")}`;
-  while (existsSync(folder(root, id))) id += "x";
+  while (existsSync(runtime(root, `tasks/${id}`))) id += "x";
   const task = {
     schemaVersion: 1, id, title: title.trim(), type: types.length ? type : null, status: "open", started: now(), session: session ?? null, tool: known.tool ?? tool ?? null, lessons,
     flowDigest: flowDigest(saved), flow: saved.flow, areas: saved.areas, git: inGit, base, before: (inGit && dirty(root, base)) || {},
@@ -271,7 +283,7 @@ export function skip(root, session, reason) {
   if (!reason?.trim()) throw new Error("Write the person's reason to work without the flow");
   if (!session) throw new Error("Say which session this is, with --session");
   saveSession(root, session, { ...readSession(root, session), task: null, skip: { reason: reason.trim(), at: now() } });
-  appendFileSync(join(runtime(root), "events.jsonl"), `${JSON.stringify({ timestamp: now(), runId: safe(session), agent: "toscanini", role: "toscanini", event: "progress", state: "waiting", summary: `Without the flow: ${reason}`.slice(0, 240) })}\n`);
+  appendFileSync(runtime(root, "events.jsonl"), `${JSON.stringify({ timestamp: now(), runId: safe(session), agent: "toscanini", role: "toscanini", event: "progress", state: "waiting", summary: `Without the flow: ${reason}`.slice(0, 240) })}\n`);
 }
 
 // ---- words for the coding agent and the person
@@ -328,7 +340,7 @@ Ask the person, with these findings in simple words, and end your turn. Do not d
 Look at the project, without changing anything, and name the files or folders you expect to change, existing or new:
   toscanini task files <path> [<path>...]${flag}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
-  for (const agent of agents) write(join(folder(root, task.id), "briefs", `${agent.id}.md`), brief(root, task, agent));
+  for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];
   return `${where}. Task: ${task.title}
 ${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}
@@ -356,8 +368,9 @@ export function report(task) {
 
 /** Old tasks and sessions are only useful for a while. */
 export function sweep(root, days = 30) {
+  checkRuntime(root);
   for (const name of ["sessions", "tasks"]) {
-    const dir = join(runtime(root), name);
+    const dir = runtime(root, name);
     if (!existsSync(dir)) continue;
     for (const item of readdirSync(dir)) {
       try { if (Date.now() - statSync(join(dir, item)).mtimeMs > days * 86_400_000) rmSync(join(dir, item), { recursive: true, force: true }); } catch {}

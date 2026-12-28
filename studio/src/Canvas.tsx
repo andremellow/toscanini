@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { backTo, condition, findAgent, fits, joining, skillsFor, techName, typesOf, type Agent, type Flow, type Place, type Project, type Step, type Task, type WorkType } from "./model";
+import { labelsOf, modeOf, type View } from "./labels";
+import { backTo, findAgent, joining, type Agent, type Place, type Step } from "./model";
 import { Face, Icon } from "./ui";
 
 const NODE_H = 50, ROW_GAP = 22, TOP = 52, EDGE = 7, RAIL = 24; // EDGE: how far a step's box reaches past its agents
 const STEP = "step:"; // what is being dragged: a step, or else an agent
-type Props = {
-  flow: Flow; project: Project | null; task: Task; running: number; selected: string | null;
+export type FlowView = View & {
+  selected: string | null;
   /** While one type of work is shown, every agent gets a switch for it. */
-  type: WorkType | null; onSwitch: (id: string, on: boolean) => void;
+  onSwitch: (id: string, on: boolean) => void;
   onSelect: (id: string | null) => void; onAdd: (where: Place) => void; onMove: (id: string, where: Place) => void; onMode: (step: Step) => void;
   onStep: (id: string) => void; onMoveStep: (id: string, gap: number) => void;
 };
 
-export function Canvas({ flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: Props) {
+export function Canvas({ flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
   const box = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(1200);
   const [over, setOver] = useState("");
@@ -70,15 +71,7 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
   };
 
   function agentNode(step: Step, at: number, agent: Agent, row: number) {
-    const joins = joining(step, task).includes(agent);
-    const mine = project?.changes.agents[agent.id], added = project?.changes.added.some((other) => other.id === agent.id);
-    const when = condition(agent), types = typesOf(flow, agent), on = !type || !agent.when.skips?.includes(type.id), pickOne = step.mode === "pick-one" && step.agents.length > 1;
-    const technologies = Object.keys(agent.skills);
-    const skills = skillsFor(agent, task.technologies ?? []);
-    const tag = added ? "only here" : mine ? "changed here" : pickOne ? (when ? `if ${when}` : types || "otherwise") : when ? `if ${when}` : types && !type ? types : !project && technologies.length ? technologies.slice(0, 2).map(techName).join(", ") + (technologies.length > 2 ? ` +${technologies.length - 2}` : "") : "";
-    const now = running < 0 ? "" : at < running ? "done" : at === running ? "working" : "";
-    const sub = !joins ? (!on ? `off for ${type!.name}` : fits(agent, task) ? "another one fits" : fits(agent, { ...task, technologies: null }) ? "not this technology" : "not this task")
-      : now || (skills.length ? skills.map((skill) => skill.title).join(", ") : technologies.length ? "skill by technology" : agent.member ? "from your team" : agent.instructions.trim() ? "instruction only" : "nothing to follow yet");
+    const { joins, on, here, tag, sub, now, all } = labelsOf({ flow, project, task, running, type }, step, agent);
     const isSelected = selected === agent.id;
     return (
       <div key={agent.id} className="spot" style={{ left: left(at), top: ys(step)[row] - NODE_H / 2, width: nodeW, height: NODE_H }}>
@@ -90,7 +83,7 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
           onDragOver={allow(agent.id)} onDrop={drop({ beside: agent.id })}>
           <Face face={agent.face} color={joins ? agent.color : "#77777C"} size={selected ? 24 : 28} />
           <span className="words"><strong>{agent.name}</strong><span className={now === "done" && joins ? "sub good" : "sub"}>{sub}</span></span>
-          {tag && <span className={["tag", (mine || added) && "here", type && "short"].filter(Boolean).join(" ")} title={[when && `if ${when}`, types].filter(Boolean).join(", ") || undefined}>{tag}</span>}
+          {tag && <span className={["tag", here && "here", type && "short"].filter(Boolean).join(" ")} title={all || undefined}>{tag}</span>}
         </button>
         {type && <label className="switch joins" title={`${on ? "On" : "Off"} for ${type.name}`}><input type="checkbox" role="switch" aria-label={`${agent.name} joins in ${type.name}`} checked={on} onChange={(event) => onSwitch(agent.id, event.target.checked)} /></label>}
         <button type="button" className={isSelected ? "under on" : "under"} aria-label={`Add an agent beside ${agent.name}`} title={`Add an agent beside ${agent.name}`} onClick={() => onAdd({ beside: agent.id })}><Icon name="plus" /></button>
@@ -112,7 +105,7 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
           {steps.map((step, at) => {
             const many = step.agents.length > 1, h = stackH(step.agents.length), top = middle - h / 2;
             const empty = !step.agents.length, skipped = !empty && !joining(step, task).length, writers = step.agents.filter((agent) => agent.edits).length;
-            const mode = step.mode === "pick-one" ? "Pick one" : writers > 1 ? "In turn" : "Together";
+            const mode = modeOf(step);
             const explain = step.mode === "pick-one" ? "Only the one that fits runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits.`;
             return (
               <div key={step.id}>

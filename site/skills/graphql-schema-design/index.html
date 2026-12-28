@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GraphQL schema design | Toscanini</title>
+<meta name="description" content="Designs GraphQL schemas that serve clients well and can change without breaking them.">
+<link rel="canonical" href="https://toscanini.dev/skills/graphql-schema-design/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="GraphQL schema design | Toscanini"><meta property="og:description" content="Designs GraphQL schemas that serve clients well and can change without breaking them."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#C9EBDB" stroke="none"/><path d="M8 16L13 9L18 16M10 16H16"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">GraphQL schema design</h1><p class="quiet">by Apollo GraphQL, in <a href="https://github.com/apollographql/skills" target="_blank" rel="noopener">apollographql/skills</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Designs GraphQL schemas that serve clients well and can change without breaking them.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Apollo GraphQL, MIT license.</p><p class="p">This guide covers best practices for designing GraphQL schemas that are intuitive, performant, and maintainable. Schema design is primarily a server-side concern that directly impacts API usability.</p><p class="h">Schema Design Principles</p><p class="h">1. Design for Client Needs</p><p class="l">&bull; Think about what queries clients will write</p><p class="l">&bull; Organize types around use cases, not database tables</p><p class="l">&bull; Expose capabilities, not implementation details</p><p class="h">2. Be Explicit</p><p class="l">&bull; Use clear, descriptive names</p><p class="l">&bull; Make nullability intentional</p><p class="l">&bull; Document with descriptions</p><p class="h">3. Design for Evolution</p><p class="l">&bull; Plan for backwards compatibility</p><p class="l">&bull; Use deprecation before removal</p><p class="l">&bull; Avoid breaking changes</p><p class="l">&bull; Give every new argument or input field a default value, or make it nullable. Existing clients don&#x27;t send it, so a required field without a default makes their requests fail validation.</p><p class="h">Quick Reference</p><p class="h">Type Definition Syntax</p><p class="c">&quot;&quot;&quot;
+A user in the system.
+&quot;&quot;&quot;
+type User {
+  id: ID!
+  email: String!
+  name: String
+  posts(first: Int = 10, after: String): PostConnection!
+  createdAt: DateTime!
+}</p><p class="h">Nullability Rules</p><p class="p">Best Practice: Use [Type!]! for lists - empty list over null, no null items.</p><p class="h">Input vs Output Types</p><p class="c"># Output type - what clients receive
+type User {
+  id: ID!
+  email: String!
+  createdAt: DateTime!
+}
+
+# Input type - what clients send
+input CreateUserInput {
+  email: String!
+  name: String
+}</p><p class="h">Interface Pattern</p><p class="c">interface Node {
+  id: ID!
+}
+
+type User implements Node {
+  id: ID!
+  email: String!
+}
+
+type Post implements Node {
+  id: ID!
+  title: String!</p><p class="h">Union Pattern</p><p class="c">union SearchResult = User | Post | Comment
+
+type Query {
+  search(query: String!): [SearchResult!]!
+}</p></div><p style="margin-top: 14px"><a href="https://github.com/apollographql/skills/tree/7bb6475737811c4e20d6cee177d582b091ad44e0/skills/graphql-schema" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #C9EBDB; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">123 stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 15 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Any technology</dd><dt>For</dt><dd>GraphQL</dd><dt>Helps with</dt><dd>Architecture, Design</dd><dt>Updated</dt><dd>Dec 14, 2026</dd><dt>Version</dt><dd><code>7bb6475</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>6 files, no scripts</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/apollographql/skills/tree/7bb6475737811c4e20d6cee177d582b091ad44e0/skills/graphql-schema" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/apollographql/skills/tree/7bb6475737811c4e20d6cee177d582b091ad44e0/skills/graphql-schema</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/apollographql/skills/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20GraphQL%20schema%20design&amp;body=Skill%3A%20https%3A//github.com/apollographql/skills/tree/7bb6475737811c4e20d6cee177d582b091ad44e0/skills/graphql-schema%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

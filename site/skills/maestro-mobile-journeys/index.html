@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maestro mobile journeys | Toscanini</title>
+<meta name="description" content="Mobile journeys for React Native and Expo, written in YAML.">
+<link rel="canonical" href="https://toscanini.dev/skills/maestro-mobile-journeys/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Maestro mobile journeys | Toscanini"><meta property="og:description" content="Mobile journeys for React Native and Expo, written in YAML."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#DBECC4" stroke="none"/><path d="M10 9L6.500 13L10 17M16 9L19.500 13L16 17"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Maestro mobile journeys</h1><p class="quiet">by tovimx, in <a href="https://github.com/tovimx/maestro-mobile-testing-skill" target="_blank" rel="noopener">tovimx/maestro-mobile-testing-skill</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Mobile journeys for React Native and Expo, written in YAML.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By tovimx, MIT license.</p><p class="h">Overview</p><p class="p">Maestro is a declarative YAML-based mobile E2E testing framework. It provides automatic waiting, built-in retry logic, and fast execution without boilerplate. It&#x27;s more stable than Detox or Appium for React Native apps.</p><p class="h">Key Features</p><p class="l">&bull; Declarative YAML — no imperative test code, just steps</p><p class="l">&bull; Automatic waiting — no manual sleep() or flaky waits</p><p class="l">&bull; Built-in retry — reduces test flakiness</p><p class="l">&bull; Fast execution — runs quickly without setup overhead</p><p class="l">&bull; Maestro Studio — interactive test builder (maestro studio)</p><p class="l">&bull; Sub-flows — reusable YAML sequences for DRY tests</p><p class="l">&bull; JavaScript scripting — GraalJS runtime for HTTP calls and data manipulation</p><p class="l">&bull; Maestro Cloud — real device testing in CI without local simulators</p><p class="h">Quick Start</p><p class="h">Install</p><p class="c">curl -Ls &quot;https://get.maestro.mobile.dev&quot; | bash
+brew install openjdk@17
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home</p><p class="h">Minimal test</p><p class="c">appId: com.myapp
+---
+- launchApp
+- tapOn:
+    id: &quot;my-button&quot;
+- assertVisible: &quot;Expected Text&quot;</p><p class="h">Run</p><p class="c">maestro test .maestro/smoke-test.yaml
+maestro test --debug .maestro/smoke-test.yaml  # step through
+maestro studio                                  # interactive builder</p><p class="h">Core Patterns</p><p class="h">1. Selector Strategy: testID vs Text</p><p class="p">Choose your selector approach based on project context. Both are valid — the right choice depends on whether your app is localized and your team&#x27;s testing philosophy.</p><p class="c"># testID selector — stable across translations
+- tapOn:
+    id: &quot;submit-button&quot;
+
+# Text selector — human-readable, self-documenting
+- tapOn: &quot;Submit&quot;</p></div><p style="margin-top: 14px"><a href="https://github.com/tovimx/maestro-mobile-testing-skill/tree/0233c6b7f38dceede83d23f6b43c7c2bf3cb1329" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #DBECC4; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">27 stars</p><p class="small" style="margin-top: 2px">On GitHub</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>React Native</dd><dt>For</dt><dd>Maestro</dd><dt>Helps with</dt><dd>Testing</dd><dt>Updated</dt><dd>Dec 11, 2026</dd><dt>Version</dt><dd><code>0233c6b</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>33 files, no scripts</dd></dl>
+
+<p class="note"><strong style="font-weight: 600">Good to know.</strong> Needs the maestro command.</p>
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/tovimx/maestro-mobile-testing-skill/tree/0233c6b7f38dceede83d23f6b43c7c2bf3cb1329" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/tovimx/maestro-mobile-testing-skill/tree/0233c6b7f38dceede83d23f6b43c7c2bf3cb1329</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/tovimx/maestro-mobile-testing-skill/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Maestro%20mobile%20journeys&amp;body=Skill%3A%20https%3A//github.com/tovimx/maestro-mobile-testing-skill/tree/0233c6b7f38dceede83d23f6b43c7c2bf3cb1329%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

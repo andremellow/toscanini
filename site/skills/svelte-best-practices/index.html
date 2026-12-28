@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Svelte best practices | Toscanini</title>
+<meta name="description" content="Writes modern Svelte with runes, and says when an effect is the wrong tool.">
+<link rel="canonical" href="https://toscanini.dev/skills/svelte-best-practices/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Svelte best practices | Toscanini"><meta property="og:description" content="Writes modern Svelte with runes, and says when an effect is the wrong tool."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#E4E4EA" stroke="none"/><path d="M8 10L11 13L8 16M14 16H18"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Svelte best practices</h1><p class="quiet">by The Svelte team, in <a href="https://github.com/sveltejs/ai-tools" target="_blank" rel="noopener">sveltejs/ai-tools</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Writes modern Svelte with runes, and says when an effect is the wrong tool.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By The Svelte team, MIT license.</p><p class="p">Only use the $state rune for variables that should be reactive — in other words, variables that cause an $effect, $derived or template expression to update. Everything else can be a normal variable.</p><p class="p">Objects and arrays ($state({...}) or $state([...])) are made deeply reactive, meaning mutation will trigger updates. This has a trade-off: in exchange for fine-grained reactivity, the objects must be proxied, which has performance overhead. In cases where you&#x27;re dealing with large objects that are only ever reassigned (rather than mutated), use $state.raw instead. This is often the case with API responses, for example.</p><p class="h">$derived</p><p class="p">To compute something from state, use $derived rather than $effect:</p><p class="c">// do this
+let square = $derived(num * num);
+
+// don&#x27;t do this
+let square;
+
+$effect(() =&gt; {
+	square = num * num;
+});</p><p class="p">[!NOTE] $derived is given an expression, not a function. If you need to use a function (because the expression is complex, for example) use $derived.by.</p><p class="p">Deriveds are writable — you can assign to them, just like $state, except that they will re-evaluate when their expression changes.</p><p class="p">If the derived expression is an object or array, it will be returned as-is — it is not made deeply reactive. You can, however, use $state inside $derived.by in the rare cases that you need this.</p><p class="h">$effect</p><p class="p">Effects are an escape hatch and should mostly be avoided. In particular, avoid updating state inside effects.</p><p class="l">&bull; If you need to sync state to an external library such as D3, it is often neater to use {@attach ...}</p></div><p style="margin-top: 14px"><a href="https://github.com/sveltejs/ai-tools/tree/0b1b4fca5d3000b15ca0c05ae6528b419f3f108b/tools/skills/svelte-core-bestpractices" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #E4E4EA; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">337 stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 13 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Svelte</dd><dt>Helps with</dt><dd>Writing code, Code review</dd><dt>Updated</dt><dd>Dec 26, 2026</dd><dt>Version</dt><dd><code>0b1b4fc</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>10 files, no scripts</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/sveltejs/ai-tools/tree/0b1b4fca5d3000b15ca0c05ae6528b419f3f108b/tools/skills/svelte-core-bestpractices" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/sveltejs/ai-tools/tree/0b1b4fca5d3000b15ca0c05ae6528b419f3f108b/tools/skills/svelte-core-bestpractices</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/sveltejs/ai-tools/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Svelte%20best%20practices&amp;body=Skill%3A%20https%3A//github.com/sveltejs/ai-tools/tree/0b1b4fca5d3000b15ca0c05ae6528b419f3f108b/tools/skills/svelte-core-bestpractices%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

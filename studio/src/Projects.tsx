@@ -14,19 +14,21 @@ export function Projects({ state, reload, onProject }: { state: State; reload: (
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
+    if (state.web) return;
     const look = () => { if (!document.hidden) api.activity().then(setActivity, () => {}); };
     look();
     const timer = setInterval(look, 5000);
     return () => clearInterval(timer);
-  }, [state.projects.length]);
+  }, [state.web, state.projects.length]);
   useEffect(() => {
+    if (state.web) return;
     // A project started in a terminal shows up when the person comes back to this window.
     const look = () => { if (!document.hidden) api.found().then((result) => setFound(result.folders), () => {}); };
     const back = () => { if (!document.hidden) { reload(); look(); } };
     look();
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
-  }, [state.projects.length, reload]);
+  }, [state.web, state.projects.length, reload]);
   const bring = async (folder: FoundFolder) => {
     setBusy(true); setProblem("");
     try { const { areas, name, path } = await api.inspect(folder.path); await api.createProject({ name, path, areas }); await reload(); } catch (error) { setProblem(messageOf(error)); }
@@ -35,12 +37,13 @@ export function Projects({ state, reload, onProject }: { state: State; reload: (
   return (
     <main className="page">
       <h1>Projects</h1>
-      <p className="lead">The projects on this computer that use Toscanini. To start one, run <code>toscanini init</code> inside its folder and it shows up here. What you change here counts from the next task on.</p>
+      {state.web ? <p className="lead">{state.projects.length ? "The projects of your computers. What you change here counts there from the next task on." : <>To see your projects here, run <code>toscanini login</code> on your computer.</>}</p> : <p className="lead">The projects on this computer that use Toscanini. To start one, run <code>toscanini init</code> inside its folder and it shows up here. What you change here counts from the next task on.</p>}
       <Problem>{problem}</Problem>
       <ul className="projects">{state.projects.map((project) => <Row key={project.id} state={state} project={project} now={activity[project.id]} reload={reload} onProject={onProject} />)}</ul>
       {found.length > 0 && <section className="well found"><h3>Toscanini is installed here too</h3><p className="quiet">Bring them in to choose their flow. Nothing changes in the folder.</p>
         <ul>{found.map((folder) => <li key={folder.path}><span><strong>{folder.name}</strong> <span className="quiet path">{folder.path}</span></span><button type="button" className="outline" disabled={busy} aria-label={`Bring in ${folder.name}`} onClick={() => bring(folder)}>Bring in</button></li>)}</ul></section>}
-      <p className="quiet foot-note">Studio keeps everything in {state.folder}, on this computer.</p>
+      {state.web && state.sync.kept && <p className="quiet foot-note"><a href="/auth/computers">Your computers</a> that are connected to this account.</p>}
+      {!state.web && <p className="quiet foot-note">Studio keeps everything in {state.folder}, on this computer{state.sync.on ? <>, and the same in the account of {state.sync.email}: <a href={state.sync.address}>{state.sync.address?.replace("https://", "")}</a></> : <>. To use it on the web too, run <code>toscanini login</code></>}.</p>}
     </main>
   );
 }
@@ -57,7 +60,7 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
   const toggle = (id: string) => { const next = running.types.map((type) => type.id).filter((other) => (other === id ? !types.includes(id) : types.includes(other))); onProject({ ...project, types: next.length === running.types.length ? null : next }); };
   return (
     <li>
-      <div><strong>{project.name}</strong><span className="quiet path">{project.path}</span>
+      <div><strong>{project.name}</strong><span className="quiet path">{project.path || (state.web ? "" : "On another computer")}</span>
         {!now ? null : now.missing ? <span className="problem">The folder is not there anymore</span> : now.last ? <span>{now.last.role.replace(/[-_]/g, " ")}: {now.last.state} <span className="quiet">{ago(now.last.at)}</span></span> : <span className="quiet">{now.installed ? "No tasks yet" : "Toscanini is not installed here"}</span>}
         <button type="button" className="link" aria-label={`Edit ${project.name}`} onClick={() => setOpen("edit")}>Name and folders</button></div>
       <div className="uses">

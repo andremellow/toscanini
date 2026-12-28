@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { inside } from "./flow/common.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflow = resolve(root, "scripts", "workflow.py");
@@ -27,14 +28,15 @@ function usage() {
   console.log(`Toscanini
 
 Usage:
-  toscanini init [--flow NAME] [--for claude,codex] [--replace] [--dry-run]
+  toscanini init [--flow NAME] [--project NAME] [--for claude,codex] [--replace] [--dry-run]
                                        use one of your flows in this project
   toscanini studio [--port PORT] [--lan] [--no-open]
                                        design flows and see your projects
+  toscanini login | logout             keep Studio here equal to studio.toscanini.dev
   toscanini update [--from studio|project] [--dry-run]
                                        bring the project's files up to date
   toscanini doctor                     check the project's files
-  toscanini remove [--dry-run]         take Toscanini out of this project
+  toscanini remove [--dry-run] [--yes] take Toscanini out of this project
   toscanini task --help                what your coding agent runs during a task
   toscanini setup                      prepare this computer
   toscanini upgrade [--from github|FILE]  install a new version of Toscanini
@@ -63,6 +65,7 @@ function parse(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--target") options.target = argv[++index];
+    else if (value.startsWith("--target=")) options.target = value.slice("--target=".length);
     else if (value === "--run-id") options.runId = argv[++index];
     else if (value === "--dry-run") options.dryRun = true;
     else if (value === "--classic") continue;
@@ -92,9 +95,8 @@ function inspect(target) {
 }
 
 function manifest(target) {
-  const path = resolve(target, ".toscanini", "manifest.json");
-  if (!existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, "utf8"));
+  if (!existsSync(resolve(target, ".toscanini", "manifest.json"))) return null;
+  return JSON.parse(readFileSync(inside(target, ".toscanini/manifest.json"), "utf8"));
 }
 
 function showVersion(target, short = false) {
@@ -170,14 +172,14 @@ function roleKey(value = "") {
 }
 
 function localTelemetry(target) {
-  const runtime = resolve(target, ".toscanini", "runtime");
+  const [stateFile, eventsFile] = ["state.json", "events.jsonl"].map((name) => inside(target, `.toscanini/runtime/${name}`));
   let state = { agents: {} };
   let events = [];
   try {
-    state = JSON.parse(readFileSync(resolve(runtime, "state.json"), "utf8"));
+    state = JSON.parse(readFileSync(stateFile, "utf8"));
   } catch {}
   try {
-    events = readFileSync(resolve(runtime, "events.jsonl"), "utf8")
+    events = readFileSync(eventsFile, "utf8")
       .trim().split("\n").filter(Boolean).slice(-6).map((line) => JSON.parse(line));
   } catch {}
   return { agents: state.agents ?? {}, events };
@@ -448,16 +450,19 @@ async function flowCommands([command, ...args]) {
   if (command === "upgrade") return (await flow()).upgradeCommand(args);
   if (command === "init" && !args.includes("--classic") && !args.includes("--help") && !args.includes("-h")) return (await flow()).initCommand(args);
   if (["update", "doctor", "remove"].includes(command) && !args.includes("--help") && !args.includes("-h")) {
-    const at = args.indexOf("--target"), { projectRoot } = await import("./flow/common.mjs");
-    const root = projectRoot(at >= 0 ? args[at + 1] : ".");
-    if (!root && command === "remove") throw new Error("There is no Toscanini flow in this project.");
+    const { projectRoot } = await import("./flow/common.mjs");
+    const config = { args, options: { target: { type: "string", default: "." }, "dry-run": { type: "boolean", default: false }, from: { type: "string" }, force: { type: "boolean", default: false }, ...(command === "remove" ? { yes: { type: "boolean", short: "y", default: false } } : {}) } };
+    // Not strict yet: without a flow there, the options may be the earlier version's.
+    const { target } = parseArgs({ ...config, strict: false }).values, root = projectRoot(target);
+    // The earlier version's update would install itself where there is nothing to update.
+    if (!root && (command === "remove" || (command === "update" && !manifest(resolve(target))))) throw new Error("There is no Toscanini flow in this project.");
     if (!root) return false;
-    const { values } = parseArgs({ args, options: { target: { type: "string" }, "dry-run": { type: "boolean", default: false }, from: { type: "string" }, force: { type: "boolean", default: false } }, strict: true });
-    const options = { dryRun: values["dry-run"], from: values.from, force: values.force };
+    const { values } = parseArgs({ ...config, strict: true });
+    const options = { dryRun: values["dry-run"], from: values.from, force: values.force, yes: values.yes };
     const commands = await flow();
     if (command === "update") await commands.updateCommand(root, options);
     else if (command === "doctor") commands.doctorCommand(root);
-    else commands.removeCommand(root, options);
+    else await commands.removeCommand(root, options);
     return true;
   }
   return false;
@@ -472,6 +477,10 @@ async function main() {
   if (process.argv[2] === "studio") {
     const { studioCommand } = await import("./studio.mjs");
     return studioCommand(process.argv.slice(3));
+  }
+  if (["login", "logout"].includes(process.argv[2])) {
+    const { loginCommand, logoutCommand } = await import("./studio/link.mjs");
+    return process.argv[2] === "login" ? loginCommand((await import("./flow/studio.mjs")).withStudio) : logoutCommand();
   }
   const { positional, options } = parse(process.argv.slice(2));
   if (options.version) return showVersion(options.target, true);

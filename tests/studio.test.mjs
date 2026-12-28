@@ -42,7 +42,9 @@ test("a flow is saved with its agents, and an old version cannot overwrite a new
   flow.steps[0].agents[0].instructions = "Só pergunte uma vez.";
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).body.rev, 2);
   assert.equal((await call("GET", "/api/state")).body.flows[0].steps[0].agents[0].instructions, "Só pergunte uma vez.");
-  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 409);
+  // The answer of a save may be lost. Sending the same again is fine, and something else on an old version is not.
+  assert.deepEqual([await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })].map(({ status, body }) => [status, body.rev]), [[200, 2]]);
+  assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow: { ...flow, name: "Old window" } })).status, 409);
   const [gone] = flow.steps.shift().agents;
   await call("PUT", `/api/flows/${flow.id}`, { rev: 2, flow });
   const records = openRecords(join(home, "toscanini.db"));
@@ -273,4 +275,17 @@ test("links to GitHub", async () => {
   assert.equal(shared.flow.steps[4].agents[0].instructions, "From the file");
   assert.deepEqual(shared.scripts, ["run.sh"]);
   assert.ok(asked.every((url) => /^https:\/\/(api\.github|raw\.githubusercontent)\.com\//.test(url)));
+});
+
+test("a big repository on GitHub comes a few files at a time, and stops when it is too much", async () => {
+  let now = 0, most = 0;
+  const agents = Array.from({ length: 40 }, (_, at) => ({ id: `a${at}`, name: "A" })), github = (size) => async (url) => {
+    now += 1; most = Math.max(most, now); await new Promise((done) => setTimeout(done, 1)); now -= 1;
+    const value = url.includes("/commits/") ? { sha: "c".repeat(40), commit: { tree: { sha: "t" } } } : url.includes("/git/trees/") ? { tree: [{ type: "blob", path: "flow.json" }, ...agents.map(({ id }) => ({ type: "blob", path: `agents/${id}.md` }))] } : url.endsWith("flow.json") ? { name: "Big", steps: [{ id: "s", name: "S", agents }] } : null;
+    return { ok: true, status: 200, text: async () => (value ? JSON.stringify(value) : "x".repeat(size)) };
+  };
+  const { flow } = await flowOnGitHub("github.com/a/b", github(1000));
+  assert.deepEqual([flow.steps[0].agents.map(({ id }) => id), flow.steps[0].agents[39].instructions.length], [agents.map(({ id }) => id), 1000]);
+  assert.ok(most <= 6, `${most} at once`);
+  await assert.rejects(flowOnGitHub("github.com/a/b", github(200_000)), /too large/);
 });

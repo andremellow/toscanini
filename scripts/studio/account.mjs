@@ -1,0 +1,119 @@
+// Who may open Studio on the web. WorkOS says who the person is, and anyone with a confirmed email may come in and only sees
+// what is theirs. With a list of emails, only they come in.
+
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createComputers } from "./computers.mjs";
+import { createLimit, createTurns, placeOf } from "./limits.mjs";
+
+const WORKOS = "https://api.workos.com/user_management";
+const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60, HOUR = 60 * 60_000;
+/** Where a request comes from. Laravel Cloud is behind Cloudflare, which writes the first one itself and takes out what a visitor made up. */
+const addressOf = (request) => placeOf(request.headers["cf-connecting-ip"] ?? request.headers["x-forwarded-for"]?.split(",").at(-1) ?? request.socket?.remoteAddress);
+const now = () => Math.floor(Date.now() / 1000);
+
+const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
+<body style="font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 20vh auto; padding: 0 1.5rem"><h1 style="font-size: 1.4rem">${title}</h1><p>${text}</p><p><a href="${link}">${action}</a></p></body></html>`;
+
+/** Answers for every request before Studio sees it, or says which `person` is signed in and may go on. */
+export function createAccount({ url, clientId, emails = [], secret, hub, perMinute = 300, fetcher = fetch }) {
+  const { origin, host, protocol } = new URL(url), secure = protocol === "https:";
+  const allowed = new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean));
+  if (!clientId) throw new Error("The WorkOS client id is missing");
+  if ((secret ?? "").length < 32) throw new Error("The secret needs at least 32 characters");
+  if (!secure && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) throw new Error("Studio on the web needs an https address");
+  const mayEnter = (email) => !allowed.size || allowed.has(email), within = createLimit(perMinute);
+  // Each address has its own share, so a stranger who keeps trying does not keep others out.
+  const tries = createLimit(120), triesADay = createLimit(3000, 24 * HOUR), signIns = createLimit(30), looks = createLimit(12, HOUR);
+  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)) && triesADay(addressOf(request)), arriving: createTurns(2, 40), turn: createTurns(2, 12), page });
+  // Which sign-ins and visits ended. A sign-in counts once. A visit that ended is also kept in the shared copy, for the next server.
+  const used = new Map(), visits = new Map();
+  const remember = (map, name, value, until) => { if (map.size > 20_000) for (const [other, item] of map) if (item.until < now()) map.delete(other); map.set(name, { value, until }); };
+  async function ended({ visit, until }) {
+    if (visits.has(visit)) return visits.get(visit).value;
+    const over = await hub.visitEnded(visit);
+    // Someone may have signed out while this was looking.
+    if (!visits.has(visit)) remember(visits, visit, over, until);
+    return visits.get(visit).value;
+  }
+
+  const sign = (use, text) => createHmac("sha256", secret).update(`${use}:${text}`).digest("base64url");
+  // `__Host-` makes the browser refuse the cookie from any other address or without https.
+  const cookieName = (use) => `${secure ? "__Host-" : ""}toscanini_${use}`;
+  const cookie = (use, value, age) => `${cookieName(use)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? "; Secure" : ""}`;
+  const seal = (use, value, age) => { const text = Buffer.from(JSON.stringify({ ...value, until: now() + age })).toString("base64url"); return cookie(use, `${text}.${sign(use, text)}`, age); };
+  function open(request, use) {
+    for (const item of (request.headers.cookie ?? "").split(/;\s*/)) {
+      if (!item.startsWith(`${cookieName(use)}=`)) continue;
+      const [text, mark = ""] = item.slice(cookieName(use).length + 1).split("."), right = Buffer.from(sign(use, text)), given = Buffer.from(mark);
+      if (right.length !== given.length || !timingSafeEqual(right, given)) continue;
+      const value = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+      if (value.until > now()) return value;
+    }
+    return null;
+  }
+
+  /** Here it ends at once. The shared copy hears it too, and again later if it could not now. */
+  function endVisit({ visit, until }, tries = 5) {
+    remember(visits, visit, true, until);
+    return hub.endVisit(visit, until).catch((error) => { console.error(`A visit could not be ended yet: ${error.message}`); if (tries) setTimeout(() => endVisit({ visit, until }, tries - 1), 30_000).unref(); });
+  }
+
+  const go = (location, cookies = []) => ({ status: 302, headers: { Location: location, "Set-Cookie": cookies } });
+  const show = (status, ...words) => ({ status, headers: { "Content-Type": "text/html; charset=utf-8" }, body: page(...words) });
+  const refuse = (status, error) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ error }) });
+  const failed = () => show(400, "You are not signed in", "Signing in did not finish. It may have taken too long, or started in another window.", "/auth/login", "Try again");
+  const leaving = (session) => (session ? `${WORKOS}/sessions/logout?${new URLSearchParams({ session_id: session, return_to: origin })}` : "/auth/login");
+  // It comes from the state, so it does not have to be kept anywhere.
+  const verifierOf = (state) => sign("verifier", state);
+
+  function signIn(next = "") {
+    const state = randomBytes(24).toString("base64url");
+    const ask = { client_id: clientId, redirect_uri: `${origin}/auth/callback`, response_type: "code", provider: "authkit", state, code_challenge: createHash("sha256").update(verifierOf(state)).digest("base64url"), code_challenge_method: "S256" };
+    return go(`${WORKOS}/authorize?${new URLSearchParams(ask)}`, [seal("sign_in", { state, next }, SIGN_IN)]);
+  }
+
+  async function arrive(request, query) {
+    const started = open(request, "sign_in"), code = query.get("code");
+    if (!started || !code || query.get("state") !== started.state || used.has(started.state)) return failed();
+    remember(used, started.state, true, started.until);
+    let answer;
+    try {
+      const response = await fetcher(`${WORKOS}/authenticate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: clientId, grant_type: "authorization_code", code, code_verifier: verifierOf(started.state) }), signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) { console.error(`WorkOS refused a sign-in (${response.status})`); return failed(); }
+      answer = await response.json();
+    } catch (error) { console.error(`WorkOS could not be reached: ${error.message}`); return failed(); }
+    const email = String(answer.user?.email ?? "").toLowerCase();
+    let session = "";
+    try { session = JSON.parse(Buffer.from(answer.access_token.split(".")[1], "base64url").toString("utf8")).sid ?? ""; } catch { /* signing out then only ends the visit here */ }
+    const verified = answer.user?.email_verified === true;
+    if (!verified || !mayEnter(email)) {
+      return { ...show(403, "This account cannot open Studio", verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
+    }
+    if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
+    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session, visit: randomBytes(18).toString("base64url") }, SESSION)]);
+  }
+
+  return async function account(request) {
+    const { pathname, searchParams } = new URL(request.url, origin), reading = request.method === "GET";
+    if (reading && pathname === "/up") return { status: 200, headers: { "Content-Type": "text/plain" }, body: "ok" };
+    if ((request.headers.host ?? "").toLowerCase() !== host) return refuse(403, "Open Studio at its own address");
+    if (request.headers.origin && request.headers.origin !== origin) return refuse(403, "Requests from other sites are refused");
+    if (reading && pathname === "/auth/login") return signIn();
+    if (reading && pathname === "/auth/callback") return signIns(addressOf(request)) ? arrive(request, searchParams) : show(429, "Too many tries", "Wait a minute and try again.", "/auth/login", "Try again");
+    if (request.headers.authorization) return computers.ask(request, pathname);
+    // The list counts on every request, so an old visit does not outlive it.
+    const person = open(request, "session");
+    if (reading && pathname === "/auth/logout") {
+      if (person?.visit && !visits.get(person.visit)?.value) await endVisit(person);
+      return go(leaving(person?.session), [cookie("session", "", 0)]);
+    }
+    const welcome = person?.visit && mayEnter(person.email) && !(await ended(person));
+    if (welcome && !within(person.account, pathname === "/api/skill-text" ? 5 : 1)) return refuse(429, "Too many requests. Wait a minute and try again.");
+    // GitHub gives this server so many answers an hour, for everyone together.
+    if (welcome && pathname.startsWith("/api/github/") && !looks(person.account)) return refuse(429, "You opened many links to GitHub. Wait a few minutes and try again.");
+    if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
+    if (pathname === "/auth/computers" && (reading || welcome)) return welcome ? computers.mine(request, person) : signIn("/auth/computers");
+    if (welcome) return { person };
+    return reading && !/^\/(api|assets)\//.test(pathname) ? go("/auth/login") : refuse(401, "Your visit has ended. Reload the page to sign in again.");
+  };
+}
