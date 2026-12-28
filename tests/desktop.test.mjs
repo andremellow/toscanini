@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -111,4 +111,25 @@ test("the Mac app is not part of what is installed on a computer", () => {
   const out = execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   assert.match(out, /scripts\/studio\.mjs/);
   assert.doesNotMatch(out, /"desktop\//);
+});
+
+test("a made app is tried before a release: signed, with its licenses, and it answers with this version", { skip: process.platform === "win32" }, (t) => {
+  const { path } = folder(t, "made"), app = join(path, "Toscanini Studio.app"), bin = join(path, "bin");
+  for (const dir of [bin, join(app, "Contents/MacOS"), join(app, "Contents/Resources")]) mkdirSync(dir, { recursive: true });
+  const program = (file, text) => writeFileSync(file, `#!${process.execPath}\n${text}`, { mode: 0o755 });
+  const opens = (text) => program(join(app, "Contents/MacOS/Toscanini Studio"), text);
+  const check = () => spawnSync(process.execPath, [fileURLToPath(new URL("../desktop/check.mjs", import.meta.url)), app], { encoding: "utf8", env: { ...process.env, TMPDIR: path, PATH: `${bin}:${process.env.PATH}` } });
+  const refused = (why) => { const out = check(); assert.equal(out.status, 1, out.stdout); assert.match(out.stderr, why); };
+  const answering = (version) => `require("node:fs").writeFileSync(${JSON.stringify(join(path, "ran"))}, String(process.pid)); require("node:http").createServer((_, answer) => answer.end(JSON.stringify({ version: ${JSON.stringify(version)} }))).listen(process.env.TOSCANINI_APP_PORT, "127.0.0.1");`;
+  program(join(bin, "codesign"), "");
+  opens(answering(readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim()));
+  writeFileSync(join(app, "Contents/Resources/LICENSE.electron"), "");
+  refused(/LICENSES\.chromium\.html is not in the app/);
+  writeFileSync(join(app, "Contents/Resources/LICENSES.chromium.html"), "");
+  const out = check();
+  assert.equal(out.status, 0, out.stderr);
+  assert.throws(() => process.kill(Number(readFileSync(join(path, "ran"), "utf8")), 0), { code: "ESRCH" }, "the app was left open");
+  opens(answering("0.0.1")); refused(/says it is version 0\.0\.1/);
+  opens("process.exit(3)"); refused(/stopped by itself \(code 3\)/);
+  program(join(bin, "codesign"), "process.exit(1)"); refused(/codesign/);
 });

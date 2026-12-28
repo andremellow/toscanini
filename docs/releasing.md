@@ -35,11 +35,34 @@ To merge only what passed, require the check `Tests passed` in the rules of `mai
    npm version <new version> --no-git-tag-version
    ```
 
-2. Give the version its own section in `CHANGELOG.md`, commit, and merge to `main`. The Publish workflow does the rest.
+2. Give the version its own section in `CHANGELOG.md`, commit, and merge to `main`. The Publish workflow does the rest. The section is also the text of the release on GitHub.
 
 A merge that does not change the version publishes nothing, and neither does a version lower than the newest on npm. When the workflow fails, its error says why. When npm or GitHub did not answer, or after you change the setting on npmjs.com, run it again: Actions, Publish, Run workflow, on `main`.
 
 A version can be published only once. To correct one, publish the next.
+
+## The Mac app
+
+After npm has a new version, the same workflow makes the Mac app, opens it to see that it works, and puts it in the release `v<version>` on GitHub, with its tag. It makes one only for the commit that npm has as that version, so a merge without a new version makes no release.
+
+When a job whose name starts with Mac app fails, the whole run is red, but the package on npm is fine. To repair it, open that run and use Re-run failed jobs: it goes on from what is there, and never makes a second release. Run workflow works too, but only while `main` is still at the commit of that version.
+
+Three cases need something else:
+
+- **The app itself does not work.** Running again makes the same app. Correct it and publish a new version.
+- **GitHub refuses to make the release, with 403 or 404.** The likely cause is that a file in `.github/workflows/` changed on `main` after that version, and then GitHub does not let a workflow make the tag. Make it yourself, on the commit the error names, and then use Re-run failed jobs:
+
+  ```sh
+  git fetch origin
+  git tag v<version> <commit>
+  git push origin v<version>
+  ```
+
+- **npm took more than 10 minutes to show the version.** The run is green, with a warning, and there is no Mac app. When `npm view maestro-toscanini version` shows the version, open that run and use Re-run all jobs: no job failed, so there is no failed one to run again.
+
+A release you made by hand for the version gets the app and keeps its text. When the tag `v<version>` is on another commit, the job stops, names both commits and changes nothing: correct the tag and use Re-run failed jobs.
+
+The app is not notarized by Apple. After the first release, download it on another Mac and follow the text of the release, to see that it is enough.
 
 ## By hand
 
@@ -53,6 +76,8 @@ npm publish
 
 Before sending, npm runs `scripts/check-release.mjs`. It refuses when the versions disagree, when a file is not committed, or when `studio/dist` was not built from the current `studio/src`, and says what to do. It builds the page again, so it takes a while and needs internet. On GitHub the same check runs with the tests.
 
+Publishing by hand does not make the Mac app. When npm shows the version, and while `main` is still at that commit, use Actions, Publish, Run workflow, on `main`.
+
 ## See that it arrived
 
 ```sh
@@ -60,5 +85,7 @@ npm view maestro-toscanini version
 toscanini upgrade
 toscanini --version
 ```
+
+The Mac app is in [Releases](https://github.com/andremellow/toscanini/releases), some minutes later.
 
 A computer that chose GitHub or a file with `--from` stays there. So does one that ran any `toscanini upgrade` before 0.10.6: GitHub was remembered even without `--from`. Run `toscanini upgrade --from npm` there once, or install from npm by hand; after that a plain `toscanini upgrade` uses npm.
