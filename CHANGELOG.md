@@ -25,6 +25,7 @@
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
+- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
 
 ## 0.10.8
 

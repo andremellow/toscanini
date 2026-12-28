@@ -1,5 +1,7 @@
 # Architecture authoring, owner approval and conformance
 
+> This page is about [the earlier version](earlier-version.md), installed with `toscanini init --classic`. A flow from Studio works differently: see [Using a flow in a project](flows.md).
+
 The default flow is specification/clarification when applicable → planning → applicable architecture authoring → product-owner approval of architecture and execution contract → tasks → one Worker for code and tests → deterministic verification → Code Review and Test Analyst together → executable QA → one Architect conformance check when an architecture artifact exists → completion gate. There is no second architecture-document reviewer or mandatory second Code Review after QA.
 
 The Architect owns its implementation-ready artifact using `.toscanini/templates/architecture.md` (also available to Spec Kit as `.specify/templates/architecture.md`). It defines evidenced conventions, architectural style, directories, responsibilities/non-use, invocation/naming, query placement, dependency direction, cross-cutting ownership, concrete flows and test seams. Only unresolved decisions materially changing architecture block authoring readiness; tasks, operational dependencies and spikes remain classified conditions. APPROVED_WITH_CONDITIONS is compatible with owner approval when those conditions do not leave a material architecture decision unresolved.
