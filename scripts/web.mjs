@@ -27,7 +27,7 @@ export function createWeb({ home = mkdtempSync(join(tmpdir(), "toscanini-web-"))
   // What a stopped server, or a bad hour of Firestore, left of a deleted account.
   const clear = () => hub.clearAll().catch((error) => console.error(`Accounts that were being deleted have to wait: ${error.message}`)), hourly = setInterval(clear, 60 * 60_000).unref();
   clear();
-  const server = createStudio({ home, fetcher: account.fetcher, web: { connect }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
+  const server = createStudio({ home, fetcher: account.fetcher, web: { connect, wasClosed: ({ account: id, born }) => hub.wasClosed(id, born) }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
   server.on("close", () => clearInterval(hourly));
   return server;
 }

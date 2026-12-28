@@ -309,6 +309,17 @@ test("a save that was still arriving stays out of the account that started after
   for (const { json } of [one, two]) assert.deepEqual((await json("GET", "/api/state", { cookie })).body.members.map(({ name }) => name), ["New"]);
 });
 
+test("a save that waited for Firestore while its account was deleted stays out of the new one", async () => {
+  const real = memoryDrive(); let slow = null;
+  const drive = { ...real, async after(...asked) { if (slow) { const wait = slow; slow = null; await wait; } return real.after(...asked); } }, { call, json, session } = await web(undefined, { drive }), old = await session();
+  assert.equal((await call("GET", "/api/state", { cookie: old })).status, 200);
+  let go; slow = new Promise((done) => { go = done; });
+  const late = call("POST", "/api/members", { cookie: old, body: { member: { name: "Old" } } }); while (slow) await new Promise((done) => setTimeout(done, 5));
+  await call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": 11 }, raw: "sure=delete" });
+  const cookie = await session(), members = async () => (await json("GET", "/api/state", { cookie })).body.members.length;
+  assert.equal(await members(), 0); go(); assert.equal((await late).status, 401); assert.equal(await members(), 0);
+});
+
 test("a deletion that was still arriving takes nothing of the account that started after it", async () => {
   const drive = memoryDrive(), { port, call, json, session } = await web(undefined, { drive }), old = await session(), late = connect(port(), "127.0.0.1"), text = "sure=delete";
   let heard = ""; late.on("data", (part) => { heard += part; });

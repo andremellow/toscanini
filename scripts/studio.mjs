@@ -157,6 +157,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         if (!error.stale) throw error;
         // What this room had is of an account that was deleted since. The person may have a new one already.
         if (rooms.get(who) === room) forget(who);
+        // Only for a visit that started after it: an older one has no place in the new account.
+        if (web.wasClosed(answer.person)) throw error;
         room.busy -= 1; leave(room); enter();
         return room.sync.now();
       });

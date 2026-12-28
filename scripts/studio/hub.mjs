@@ -159,8 +159,9 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
       if (drive.forget) for (const { id, closed } of await drive.where("accounts", "heard", "yes")) if (Date.now() - closed > PASS) await this.unhear(id).catch((error) => console.error(`A listener could not be deleted yet: ${error.message}`));
     },
     async unhear(account) {
-      await drive.forget(account);
+      // Read before, so the mark stays when the account was deleted again meanwhile.
       const counter = await counterOf(account), { heard, ...rest } = counter;
+      await drive.forget(account);
       await drive.write([[place(account), rest, counter]]);
     },
     closed: async (account) => (await counterOf(account))?.closed ?? 0,
