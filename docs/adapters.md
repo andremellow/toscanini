@@ -1,5 +1,7 @@
 # Adapters and extensions
 
+> This page is about [the earlier version](earlier-version.md), installed with `toscanini init --classic`. A flow from Studio works differently: see [Using a flow in a project](flows.md).
+
 Toscanini core is framework- and specification-tool agnostic. Adapters add context and artifacts for a particular ecosystem; they never replace the orchestrator, independent reviewers, or verification gate.
 
 `toscanini analyze` loads only enabled adapter analyzers and consolidates their read-only results. Adapter definitions live under `templates/adapters/`, keeping Laravel and Spec Kit knowledge outside the generic command. This is the same extension point intended for future Flutter, Django, Rails, and other adapters.
