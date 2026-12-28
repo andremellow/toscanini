@@ -42,6 +42,16 @@ Still up to the coding agent, or the person:
 
 Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps its steps and who joins them. Its agents always read their newest text, and an agent that the flow does not have anymore stays in the project, with its skill, until no open task needs it: the next task or update after that removes it. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
 
+## Finding a skill
+
+Ask your coding agent for a skill for one of the agents, like "is there a skill for our Swift tests?". It runs `toscanini skills search`, compares what each skill of the community list does, its license and its scripts, and suggests one with a reason. Nothing is added until you do it in Studio: open the agent, press "Pick a skill" or "Add another skill", find it in Community and press "Use this skill". It reaches the project with the next task or `toscanini update`.
+
+- `toscanini skills search [words]` uses the technologies of the project, or the ones named in the words. `--for swift,kotlin` chooses them and `--for all` hides nothing. The list is in English.
+- `toscanini skills show <name>` also gets the text of the skill from GitHub, at the version of the list.
+- `toscanini skills list` gives the whole list. It is also at https://toscanini.dev/skills.txt, for a coding agent on a computer without Toscanini.
+
+These commands only read, and search and list need no connection. A project that already has Toscanini tells its coding agent about them after the next `toscanini update` or task.
+
 ## The earlier version
 
 Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.

@@ -208,6 +208,8 @@ It runs only on this computer, at `http://localhost:4400`, without a login. Desi
 
 To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
 
+On a Mac, Studio can also be an app, with notices when a task waits for you. See [`desktop/`](desktop/README.md).
+
 The built page is kept in `studio/dist`, so installing from GitHub needs no build. After changing `studio/src`, run `npm run studio:build` and commit the result.
 
 ## Optional terminal UI
@@ -227,6 +229,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini init --classic` | Install the earlier version, with fixed agents. |
 | `toscanini update` | Bring the project up to date with its flow. |
 | `toscanini remove` | Take a flow out of the project. In a terminal it asks first; `--yes` skips the question. |
+| `toscanini skills search [words]` | Find skills that fit the project, for your coding agent to compare and suggest. You add the one you want in Studio. `show <name>` gives the text of one, `list` gives all. |
 | `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
 | `toscanini upgrade` | Install a new version of Toscanini, from npm or the place given with `--from`. |
 | `toscanini inspect` | Show detected stack and verification information without changing files. |
