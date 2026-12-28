@@ -410,6 +410,8 @@ test("the community list and the ready-made flow only have complete skills, at a
     assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
     assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
     assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
+    assert.match(skill.updated, /^20\d\d-\d\d-\d\d$/, skill.id);
+    assert.ok(skill.files > skill.scripts && skill.inRepo >= 1, skill.id);
     assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
   }
   for (const agent of [...flow.steps.flatMap((step) => step.agents), ...flow.bench]) {

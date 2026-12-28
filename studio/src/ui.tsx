@@ -34,11 +34,11 @@ export function Confirm({ title, action, onYes, onClose, children }: { title: st
 /** The browser's own dialog: it traps focus, closes with Escape and gives focus back. It lives outside the page's boxes, so
     it looks the same no matter where it was opened from, like the colored top of an agent. React also
     tells a dialog about the ones opened from inside it, and Escape only closes the last one. */
-export function Dialog({ title, wide = false, full = false, onClose, children }: { title: string; wide?: boolean; full?: boolean; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, wide = false, browse = false, full = false, onClose, children }: { title: string; wide?: boolean; browse?: boolean; full?: boolean; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = box.current; dialog?.showModal(); return () => dialog?.close(); }, []);
   return createPortal(
-    <dialog ref={box} className={full ? "dialog full" : wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); onClose(); }}>
+    <dialog ref={box} className={full ? "dialog full" : browse ? "dialog browse" : wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); onClose(); }}>
       <header><h2>{title}</h2><button type="button" className="round" aria-label="Close" onClick={onClose}><Icon name="close" size={12} /></button></header>
       {children}
     </dialog>, document.body);

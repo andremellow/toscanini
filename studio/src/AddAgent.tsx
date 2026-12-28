@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { State } from "./api";
-import { asMember, findAgent, newAgent, patchAgent, place, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
+import { asMember, findAgent, newAgent, patchAgent, place, skillKey, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type SkillRef, type WorkType } from "./model";
 import { Chosen, SkillPicker } from "./SkillPicker";
 import { Choices, Dialog, Face } from "./ui";
 
@@ -49,7 +49,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
   }
   const offered = [...new Set([...technologies, ...only])];
   return (
-    <Dialog title={beside ? `Beside ${beside.name}` : into ? `Put an agent in ${into.name}` : "New step here"} onClose={onClose}>
+    <Dialog title={beside ? `Beside ${beside.name}` : into ? `Put an agent in ${into.name}` : "New step here"} browse onClose={onClose}>
       {"gap" in where && <form className="row" onSubmit={(event) => { event.preventDefault(); onEmpty(where.gap, stepName); }}><label htmlFor="step-name">Step</label><input id="step-name" maxLength={40} value={stepName} onFocus={(event) => event.target.select()} onChange={(event) => setStepName(event.target.value)} /><button className="outline" disabled={!stepName.trim()}>Create it empty</button></form>}
       {beside && (
         <div className="ways" role="group" aria-label="How they run">
@@ -70,7 +70,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       <div className="pane">{kind === "skill"
         ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
         : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
-      {kind === "skill" && <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />}
+      {kind === "skill" && <Chosen skill={skill} onClear={() => setSkill(null)} />}
       {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
       <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>{kind === "skill" && !skill ? "Add without a skill" : "Add to flow"}</button></form>
     </Dialog>
@@ -81,13 +81,13 @@ export function TechSelect({ label, taken, onPick }: { label: string; taken: str
   return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 
-/** `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
-export function ChangeSkill({ state, agent, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
-  const [skill, setSkill] = useState<Skill | null>(null), there = !!skill && !fits(skill);
+/** It opens on the `current` one, if this is to change it. `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
+export function ChangeSkill({ state, agent, current = null, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; current?: SkillRef | null; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
+  const [skill, setSkill] = useState<Skill | null>(current && { ...current, about: "" }), there = !!skill && ((!!current && skillKey(current) === skillKey(skill)) || !fits(skill));
   return (
-    <Dialog title={`Pick a skill for ${agent.name}`} onClose={onClose}>
+    <Dialog title={`Pick a skill for ${agent.name}`} browse onClose={onClose}>
       <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
-      <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
+      <Chosen skill={skill} onClear={() => setSkill(null)} />
       <div className="row foot end-row"><span className="quiet" role="status">{there && `${agent.name} already has this skill.`}</span><button type="button" className="solid" disabled={!skill || there} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
     </Dialog>
   );
