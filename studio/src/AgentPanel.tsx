@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { TechSelect } from "./AddAgent";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
 import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
-import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving } from "./ui";
+import { Choices, Confirm, Dialog, Face, Icon, messageOf, pageScale, SaveState, type Saving } from "./ui";
 
 type Props = { team: TeamActions; home: Project | null; saving: Saving; state: State; flow: Flow; project: Project | null; technologies: string[]; agent: Agent; onEdit: (change: (flow: Flow) => Flow) => void; onReset: () => void; onClose: () => void };
 export function AgentPanel({ team, home, saving, state, flow, project, technologies, agent, onEdit, onReset, onClose }: Props) {
@@ -120,15 +120,19 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
   );
 }
 
+const onResize = (tell: () => void) => { addEventListener("resize", tell); return () => removeEventListener("resize", tell); };
+/** The same limit as in styles.css. */
+const limit = () => Math.round((innerWidth * 0.6) / pageScale(document.body));
 /** The panel's width, dragged by its edge or moved with the arrow keys. The browser remembers it. */
 function useWidth(): [number, React.ReactNode] {
   const NARROW = 352, KEY = "toscanini.panel";
   const [width, setWidth] = useState(() => Number(localStorage.getItem(KEY)) || NARROW);
   const start = useRef<{ x: number; width: number } | null>(null);
-  const resize = (to: number) => { const next = Math.round(Math.max(NARROW, Math.min(innerWidth * 0.6, to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
-  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={width} aria-valuemin={NARROW} aria-valuemax={Math.round(innerWidth * 0.6)} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
-    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width }; }}
-    onPointerMove={(event) => { if (start.current) resize(start.current.width + start.current.x - event.clientX); }}
+  const widest = useSyncExternalStore(onResize, limit);
+  const resize = (to: number) => { const next = Math.max(NARROW, Math.min(widest, Math.round(to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
+  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={Math.min(width, widest)} aria-valuemin={NARROW} aria-valuemax={widest} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
+    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width: Math.min(width, widest) }; }}
+    onPointerMove={(event) => { if (start.current) resize(start.current.width + (start.current.x - event.clientX) / pageScale(event.currentTarget)); }}
     onPointerUp={() => { start.current = null; }} onPointerCancel={() => { start.current = null; }} onDoubleClick={() => resize(NARROW)}
-    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(width + by); } }} />];
+    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(Math.min(width, widest) + by); } }} />];
 }

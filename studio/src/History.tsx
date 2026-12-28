@@ -3,7 +3,7 @@ import { api, type PastTask, type PastTaskDetail, type State, type TaskStatus, t
 import { Canvas, type Ran } from "./Canvas";
 import { findAgent, listed, type Flow } from "./model";
 import { ago } from "./Projects";
-import { Face, Icon, messageOf, Problem, usePhone } from "./ui";
+import { Face, Icon, messageOf, Problem, pageScale, usePhone } from "./ui";
 
 const STATUS: Record<TaskStatus, string> = { open: "Open", waiting: "Waiting for you", finished: "Finished", cancelled: "Cancelled" };
 const nothing = () => {};
@@ -109,7 +109,7 @@ function Past({ task, where }: { task: PastTask; where: string }) {
     const box = drawing.current, lit = [...(box?.querySelectorAll(".touched, .way") ?? [])].map((part) => part.getBoundingClientRect());
     if (!box || !lit.length) return;
     const { left, right } = box.getBoundingClientRect(), from = Math.min(...lit.map((part) => part.left)), to = Math.max(...lit.map((part) => part.right));
-    if (from < left || to > right) box.scrollTo({ left: box.scrollLeft + (from + to - left - right) / 2, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (from < left || to > right) box.scrollTo({ left: box.scrollLeft + (from + to - left - right) / 2 / pageScale(box), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [shown, opened]);
   if (!detail) return <section>{problem ? <Problem>{problem}</Problem> : <p className="quiet">Opening…</p>}</section>;
 

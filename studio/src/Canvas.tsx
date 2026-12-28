@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { labelsOf, modeOf, type View } from "./labels";
 import { backTo, findAgent, joining, type Agent, type Place, type Step } from "./model";
-import { Face, Icon } from "./ui";
+import { Face, Icon, pageScale } from "./ui";
 
 const NODE_H = 50, ROW_GAP = 22, TOP = 52, EDGE = 7, RAIL = 24; // EDGE: how far a step's box reaches past its agents
 const STEP = "step:"; // what is being dragged: a step, or else an agent
@@ -15,6 +15,8 @@ export type Ran = {
 };
 export type FlowView = View & {
   ran?: Ran;
+  /** The flow being edited takes all the room there is, and can be zoomed. Elsewhere it is a picture as wide as its place. */
+  zoomable?: boolean;
   selected: string | null;
   /** While one type of work is shown, every agent gets a switch for it. */
   onSwitch: (id: string, on: boolean) => void;
@@ -22,14 +24,22 @@ export type FlowView = View & {
   onStep: (id: string) => void; onMoveStep: (id: string, gap: number) => void;
 };
 
-export function Canvas({ ran, flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
+const SMALLEST = 0.4, LARGEST = 3;
+/** How big the drawing is: all of it in the room there is, but not too small to read, nor huge because it is short. */
+export const fitting = (room: { width: number; height: number }, width: number, height: number, least = 0.7) => Math.max(least, Math.min(1.5, room.width / width, room.height / height));
+/** A step of the buttons: the next round number, 10% apart. */
+export const zoomStep = (scale: number, way: 1 | -1) => Math.max(SMALLEST, Math.min(LARGEST, (way > 0 ? Math.floor(scale * 10 + 1.01) : Math.ceil(scale * 10 - 1.01)) / 10));
+
+export function Canvas({ ran, zoomable = false, flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
   const box = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState(1200);
+  const stage = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ width: 1200, height: Infinity, outer: 0 });
+  const [zoom, setZoom] = useState<number | "fit" | null>(null); // nothing: as big as fits and can be read
   const [over, setOver] = useState("");
   const dragged = useRef<string | null>(null);
   useEffect(() => {
     const element = box.current!;
-    const watch = new ResizeObserver(() => setRoom(element.clientWidth - 32));
+    const watch = new ResizeObserver(() => setRoom({ width: element.clientWidth - 32, height: zoomable ? element.clientHeight - 28 : Infinity, outer: element.offsetWidth }));
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
@@ -39,7 +49,6 @@ export function Canvas({ ran, flow, project, task, running, selected, type, onSw
   const rows = Math.max(3, ...steps.map((step) => step.agents.length));
   const bodyH = rows * NODE_H + (rows - 1) * ROW_GAP, middle = TOP + bodyH / 2;
   const width = endW * 2 + steps.length * nodeW + (steps.length + 1) * gapW;
-  const scale = Math.max(0.7, Math.min(1.12, room / width));
   const left = (at: number) => endW + gapW + at * (nodeW + gapW);
   const gapLeft = (at: number) => endW + at * (nodeW + gapW);
   const stackH = (count: number) => Math.max(1, count) * NODE_H + (Math.max(1, count) - 1) * ROW_GAP; // an empty step keeps the room of one agent
@@ -79,6 +88,49 @@ export function Canvas({ ran, flow, project, task, running, selected, type, onSw
     }).join("");
   })();
   const height = TOP + bodyH + 58 + Math.max(0, backs.length - 1) * RAIL;
+  const whole = fitting(room, width, height, SMALLEST), scale = zoom === "fit" ? whole : zoom ?? fitting(room, width, height);
+
+  // What is under the pointer stays there when the size changes. With the buttons, it is the middle of what is in sight.
+  const held = useRef<{ x: number; y: number; across: number; down: number } | null>(null);
+  const zoomTo = (next: number | "fit", x?: number, y?: number) => {
+    const seen = box.current!.getBoundingClientRect(), all = stage.current!.getBoundingClientRect();
+    x ??= seen.left + seen.width / 2; y ??= seen.top + seen.height / 2;
+    held.current = next === "fit" ? null : { x, y, across: (x - all.left) / all.width, down: (y - all.top) / all.height };
+    setZoom(next);
+  };
+  useLayoutEffect(() => {
+    if (!held.current) return;
+    const { x, y, across, down } = held.current, element = box.current!, all = stage.current!.getBoundingClientRect(), page = pageScale(element);
+    held.current = null;
+    element.scrollLeft += (all.left + across * all.width - x) / page; element.scrollTop += (all.top + down * all.height - y) / page;
+  }, [scale]);
+  // The panel of an agent takes room, so in a flow zoomed by hand the agent may end behind it.
+  useLayoutEffect(() => {
+    const node = selected && zoomable && box.current!.querySelector('.node[aria-pressed="true"]');
+    if (!node) return;
+    const seen = box.current!.getBoundingClientRect(), it = node.getBoundingClientRect(), page = pageScale(box.current!), edge = 24 * page;
+    const off = (from: number, to: number, start: number, end: number) => (from < start + edge ? from - start - edge : to > end - edge ? to - end + edge : 0) / page;
+    box.current!.scrollLeft += off(it.left, it.right, seen.left, seen.right); box.current!.scrollTop += off(it.top, it.bottom, seen.top, seen.bottom);
+  }, [selected, room.outer]); // not the room inside, which also changes when a scrollbar appears while zooming
+  const turned = useRef((_: WheelEvent) => {});
+  turned.current = (event) => {
+    // Two fingers that open or close on a trackpad arrive as a wheel with Control.
+    if (!zoomable || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    const lines = event.deltaMode === 1 ? 16 : 1, by = Math.max(-50, Math.min(50, event.deltaY * lines));
+    zoomTo(Math.max(SMALLEST, Math.min(LARGEST, scale * Math.exp(-by / 100))), event.clientX, event.clientY);
+  };
+  useEffect(() => {
+    const element = box.current!, turn = (event: WheelEvent) => turned.current(event);
+    element.addEventListener("wheel", turn, { passive: false }); // React listens in a way that cannot stop the page from zooming
+    return () => element.removeEventListener("wheel", turn);
+  }, []);
+  const pulled = useRef<{ x: number; y: number } | null>(null), stop = () => { pulled.current = null; };
+  const pull = zoomable ? {
+    onPointerDown: (event: React.PointerEvent) => { if (event.button || event.pointerType === "touch" || (event.target as Element).closest("button, label")) return; const { left, top } = box.current!.getBoundingClientRect(), page = pageScale(box.current!); if (event.clientX - left > box.current!.clientWidth * page || event.clientY - top > box.current!.clientHeight * page) return; pulled.current = { x: event.clientX, y: event.clientY }; box.current!.setPointerCapture(event.pointerId); },
+    onPointerMove: (event: React.PointerEvent) => { const from = pulled.current; if (!from) return; const page = pageScale(box.current!); box.current!.scrollLeft -= (event.clientX - from.x) / page; box.current!.scrollTop -= (event.clientY - from.y) / page; pulled.current = { x: event.clientX, y: event.clientY }; },
+    onPointerUp: stop, onPointerCancel: stop,
+  } : {};
 
   const allow = (key: string) => (event: React.DragEvent) => { event.preventDefault(); if (over !== key) setOver(key); };
   const drop = (where: Place) => (event: React.DragEvent) => {
@@ -116,9 +168,9 @@ export function Canvas({ ran, flow, project, task, running, selected, type, onSw
     );
   }
 
-  return (
-    <div ref={box} className="canvas" onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(""); }}>
-      <div style={{ width: width * scale, height: height * scale, margin: "0 auto" }}>
+  const drawing = (
+    <div ref={box} className="canvas" {...pull} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(""); }}>
+      <div ref={stage} className="paper" style={{ width: width * scale, height: height * scale }}>
         <div className="stage" style={{ width, height, transform: `scale(${scale})` }}>
           <svg className="wires" fill="none" strokeWidth="1.5" aria-hidden="true">
             <path d={wires.join("")} stroke="#C4C4CA" />
@@ -156,6 +208,18 @@ export function Canvas({ ran, flow, project, task, running, selected, type, onSw
           {steps.map((step, at) => step.agents.map((agent, row) => agentNode(step, at, agent, row)))}
           {!steps.length && <p className="nothing" style={{ top: middle + 34 }}>Empty flow. Press + to make the first step.</p>}
         </div>
+      </div>
+    </div>
+  );
+  if (!zoomable) return drawing;
+  return (
+    <div className="sheet">
+      {drawing}
+      <div className="zoom" role="group" aria-label="Zoom">
+        <button type="button" aria-label="Zoom out" title="Zoom out" disabled={scale <= SMALLEST} onClick={() => zoomTo(zoomStep(scale, -1))}><Icon name="minus" /></button>
+        <output aria-label="Size of the flow">{Math.round(scale * 100)}%</output>
+        <button type="button" aria-label="Zoom in" title="Zoom in. You can also pinch, or hold ⌘ or Ctrl and scroll." disabled={scale >= LARGEST} onClick={() => zoomTo(zoomStep(scale, 1))}><Icon name="plus" /></button>
+        <button type="button" className="fit" aria-pressed={typeof zoom !== "number" && scale === whole} title="Show the whole flow" onClick={() => zoomTo("fit")}>Fit</button>
       </div>
     </div>
   );

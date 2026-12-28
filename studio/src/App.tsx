@@ -319,7 +319,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
         </section>}
         {!project && behind.length > 0 && <div className="bar"><span>Your changes are in this flow, but not in {listed(behind.map((other) => other.name))} yet.</span><button type="button" className="blue" onClick={() => setDialog("apply")}>Apply to projects</button></div>}
         {project && late && <div className="bar"><span>The shared flow has changes: {listed(news(project.base, flow))}.{kept.length > 0 && ` This project keeps its own version of ${listed(kept)}.`}</span><button type="button" className="blue" onClick={() => store({ ...project, ...follow(project, flow) })}>Update this project</button></div>}
-        <Drawing flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
+        <Drawing zoomable flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
           onMove={(id, where) => edit((now) => { const agent = findAgent(now, id); return agent ? place(now, agent, where) : now; })}
           onMode={(item) => edit((now) => patchStep(now, item.id, { mode: item.mode === "together" ? "pick-one" : "together" }))}
           onStep={setStepId} onMoveStep={(id, gap) => edit((now) => moveStep(now, id, gap))} />
