@@ -106,7 +106,7 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
             const many = step.agents.length > 1, h = stackH(step.agents.length), top = middle - h / 2;
             const empty = !step.agents.length, skipped = !empty && !joining(step, task).length, writers = step.agents.filter((agent) => agent.edits).length;
             const mode = modeOf(step);
-            const explain = step.mode === "pick-one" ? "Only the one that fits runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits.`;
+            const explain = step.mode === "pick-one" ? "Only the one that fits each folder runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits each folder.`;
             return (
               <div key={step.id}>
                 <div className={["group", many && step.mode === "pick-one" && "one", empty && "empty", over === step.id && "over"].filter(Boolean).join(" ")} onDragOver={allow(step.id)} onDrop={drop({ step: step.id })} style={{ left: left(at) - EDGE, top: top - 16, width: nodeW + EDGE * 2, height: h + 24 }} />

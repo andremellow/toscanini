@@ -239,6 +239,44 @@ test("technologies come from each folder, not only the top one", () => {
   assert.deepEqual(native.areas, [{ dir: "android/", technology: "kotlin" }, { dir: "ios/", technology: "swift" }]);
   const flutter = inspectFolder(project({ "pubspec.yaml": "name: a", "ios/Runner.xcodeproj/x": "", "android/build.gradle": "kotlin" }));
   assert.deepEqual(flutter.areas, [{ dir: "/", technology: "flutter" }]);
+  const seen = (files) => inspectFolder(project(files)).areas.map(({ dir, technology }) => `${dir} ${technology}`);
+  const apps = { "odkey/ios/App.xcodeproj/project.xcworkspace/x": "", "odkey/android/app/build.gradle.kts": 'plugins { kotlin("android") }' };
+  assert.deepEqual(seen({ ...apps, "odkey/package.json": "{}" }), ["odkey/ node", "odkey/android/ kotlin", "odkey/ios/ swift"]);
+  for (const [whole, files] of [["flutter", { "odkey/pubspec.yaml": "name: a" }], ["react-native", { "odkey/package.json": '{"dependencies":{"react-native":"1"}}' }]]) assert.deepEqual(seen({ ...apps, ...files }), [`odkey/ ${whole}`]);
+  assert.deepEqual(seen({ "ios/App.xcodeproj/project.xcworkspace/x": "", "android/app/build.gradle.kts": "kotlin" }), ["android/ kotlin", "ios/ swift"], "a part with the same technology is not another folder");
+  const kotlin = 'plugins { kotlin("android") }', module = 'plugins { id("our.library") }', laravel = '{"require":{"laravel/framework":"^12"}}';
+  assert.deepEqual(seen({ "android/build.gradle.kts": kotlin, "android/core/build.gradle.kts": module }), ["android/ kotlin"], "a module of a Kotlin app that does not say its language");
+  assert.deepEqual(seen({ "build.gradle.kts": kotlin, "core/build.gradle.kts": module, "libs/data/build.gradle": module }), ["/ kotlin", "core/ kotlin", "libs/data/ kotlin"]);
+  assert.deepEqual(seen({ "android/build.gradle": kotlin, "android/web/package.json": "{}", "android/web/build.gradle": module }), ["android/ kotlin", "android/web/ node", "android/web/ kotlin"]);
+  assert.deepEqual(seen({ "build.gradle.kts": kotlin, "api/pom.xml": "<project/>", "tool/build.gradle": module, "tool/settings.gradle": "" }), ["/ kotlin", "api/ java", "tool/ java"], "a build of its own keeps its language");
+  assert.deepEqual(seen({ "server/build.gradle": module, "server/core/build.gradle": module }), ["server/ java"]);
+  assert.deepEqual(seen({ "ios/App.xcodeproj/project.xcworkspace/x": "", "ios/Gemfile": "" }), ["ios/ swift", "ios/ ruby"], "an Xcode project is not a folder to work in");
+  assert.deepEqual(seen({ "composer.json": laravel, "relay/composer.json": laravel, "sdk/laravel/composer.json": laravel }), ["/ laravel", "relay/ laravel", "sdk/laravel/ laravel"]);
+  const modules = Object.fromEntries(Array.from({ length: 25 }, (_, at) => [`android/m${at}/build.gradle`, kotlin]));
+  assert.ok(seen({ ...modules, "android/build.gradle": kotlin, "android/Gemfile": "", "ios/Package.swift": "" }).includes("ios/ swift"), "many parts of one folder do not hide the next one");
+});
+
+test("technologies are found three folders down, without the parts and samples of a package", () => {
+  const seen = (files) => inspectFolder(project(files)).areas.map(({ dir, technology }) => `${dir} ${technology}`);
+  const swift = { "Package.swift": "", "App.xcodeproj/project.xcworkspace/x": "" }, inside = (dir, files) => Object.fromEntries(Object.entries(files).map(([name, text]) => [`${dir}/${name}`, text]));
+  const kotlin = 'plugins { kotlin("android") }', module = 'plugins { id("our.library") }', laravel = '{"require":{"laravel/framework":"^12"}}', react = '{"dependencies":{"react":"19"}}';
+  assert.deepEqual(seen({ ...inside("odkey/ios/Odkey", swift), "odkey/sdk/laravel/composer.json": '{"require":{"illuminate/support":"^12"}}', "odkey/relay/composer.json": laravel }), ["odkey/relay/ laravel", "odkey/ios/Odkey/ swift", "odkey/sdk/laravel/ laravel"]);
+  assert.deepEqual(seen({ "a/b/c/d/package.json": "{}" }), [], "four down is too far");
+  assert.deepEqual(seen({ "a/b/vendor/package.json": "{}", "a/node_modules/c/package.json": "{}" }), []);
+  assert.deepEqual(seen({ "packages/a/package.json": react, "packages/a/examples/b/package.json": "{}", "packages/a/server/package.json": "{}" }), ["packages/a/ react"]);
+  assert.deepEqual(seen({ "examples/react/basic/package.json": react, "sdk/samples/shop/package.json": react }), [], "samples");
+  assert.deepEqual(seen({ "android/build.gradle": kotlin, "android/feature/login/build.gradle": module }), ["android/ kotlin"]);
+  assert.deepEqual(seen({ "build.gradle": kotlin, "feature/login/api/build.gradle": module, "tools/web/page/package.json": react }), ["/ kotlin", "tools/web/page/ react"], "the same as the top folder");
+  assert.deepEqual(seen({ "apps/mobile/shop/pubspec.yaml": "name: a", "apps/mobile/shop/ios/Package.swift": "" }), ["apps/mobile/shop/ flutter"]);
+  const many = Object.fromEntries(Array.from({ length: 25 }, (_, at) => [`a/b/m${at}/package.json`, "{}"]));
+  const found = seen({ ...many, "z/ios/Package.swift": "" });
+  assert.deepEqual([found.length, found[0]], [20, "z/ios/ swift"], "what is near comes first");
+});
+
+test("a package made for Laravel is Laravel, and other PHP is not", () => {
+  const seen = (composer) => inspectFolder(project({ "composer.json": JSON.stringify(composer) })).areas.map(({ technology }) => technology).join();
+  for (const composer of [{ require: { "illuminate/support": "^12" } }, { "require-dev": { "orchestra/testbench": "^10" } }, { "require-dev": { "laravel/framework": "^12" } }]) assert.equal(seen(composer), "laravel");
+  for (const composer of [{}, { require: { "symfony/console": "^7" }, "require-dev": { "illuminate/support": "^12" } }]) assert.equal(seen(composer), "php");
 });
 
 test("the last event of a project is read from its log", () => {

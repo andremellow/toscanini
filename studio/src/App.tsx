@@ -6,7 +6,7 @@ import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
@@ -232,9 +232,10 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const type = types.find((item) => item.id === typeId) ?? null;
   // Without a simulation, only the chosen type of work and the project's own technologies decide who is out.
   const known = home ? areas : null;
+  const sampled = sample && ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)];
   const task: Task = sample
-    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)] }
-    : { type: type?.id ?? null, technologies: known, files: null };
+    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: sampled, places: home && !sample.technology ? everywhere(home.areas, sampled) : undefined }
+    : { type: type?.id ?? null, technologies: known, files: null, places: home ? everywhere(home.areas, null) : undefined };
   const simulate = (on: boolean) => { setRunning(-1); setSample(on ? { type: type?.id ?? types[0]?.id ?? "", technology: home ? "" : state.projects[0]?.areas[0]?.technology ?? "laravel", changes: [] } : null); };
   const trySample = (part: Partial<Sample>) => { setRunning(-1); setSample((now) => now && { ...now, ...part }); };
   const chosen = findAgent(doc, selected) ?? null;

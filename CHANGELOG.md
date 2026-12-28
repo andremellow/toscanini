@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.10.8
 
 - Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.
+- The specialist follows the folders a task touches. In a "Pick one" step, a project with Laravel, Swift and Kotlin in different folders gets the agent for the folder of the files, and a task in two folders gets one for each, in turn when they change code. The brief of each one says which folders are theirs. When the task goes back to Build, the files that changed count beside the planned ones. Before, the first specialist of the list always joined. Studio shows the same.
+- A file outside the folders with a technology, such as `docs/protocol.md`, brings the general agents and not the specialists, unless a specialist has a file pattern that matches it. When a task touches only such files and nobody else could join a step, any technology counts there, so the step is not passed over.
+- When a step depends on technology and the files can change who joins, Toscanini asks first which files will change. This is so when the project has more than one technology, or has one that is not for the whole project and the step also has a general agent. It says the folders it knows, with their technology, and where to add one.
+- Toscanini also finds the technologies inside a folder that has one of its own, such as `odkey/ios` beside `odkey/package.json`. Flutter and React Native folders stay whole, and a module of a Kotlin project counts as Kotlin.
+- It looks three folders down, so `odkey/ios/App` and `odkey/sdk/laravel` are found. The third level counts only inside folders that have no technology of their own and are not samples.
+- A package made for Laravel, with `illuminate/*` or `orchestra/testbench` in `composer.json`, counts as Laravel and not as PHP.
+- `toscanini task files odkey/android` now matches a pattern like `odkey/android/**` without the last slash, also for a folder that does not exist yet. A full path, a path typed inside a folder of the project and a pattern like `odkey/**` work too, and a path outside the project is refused.
 - Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
 
 ## 0.10.7

@@ -3,7 +3,7 @@ import { labelsOf, modeOf } from "./labels";
 import { joining, listed, rejectStep, type Step } from "./model";
 import { Face, Icon } from "./ui";
 
-const HOW = { "Pick one": "Only the one that fits runs", "In turn": "One after the other", Together: "At the same time" };
+const HOW = { "Pick one": "Only the one that fits each folder runs", "In turn": "One after the other", Together: "At the same time" };
 
 /** The flow from top to bottom, for a phone: it needs no mouse, no dragging and no scrolling to the side. */
 export function Column({ selected, onSwitch, onSelect, onAdd, onMode, onStep, ...view }: FlowView) {

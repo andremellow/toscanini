@@ -51,7 +51,7 @@ export const TECHNOLOGIES: Record<string, string> = {
 };
 /** How a project's technologies are recognized. It mirrors technologiesIn in scripts/studio/projects.mjs. */
 export const CLUES: Record<string, string> = {
-  laravel: "laravel/framework in composer.json", php: "a composer.json", react: "react in package.json", nextjs: "next in package.json", vue: "vue in package.json", svelte: "svelte in package.json", node: "a package.json",
+  laravel: "laravel/framework, illuminate/* or orchestra/testbench in composer.json", php: "a composer.json", react: "react in package.json", nextjs: "next in package.json", vue: "vue in package.json", svelte: "svelte in package.json", node: "a package.json",
   swift: "an Xcode project or a Package.swift", kotlin: "Kotlin in build.gradle", flutter: "a pubspec.yaml", "react-native": "react-native in package.json", python: "a pyproject.toml or requirements.txt", django: "a manage.py",
   ruby: "a Gemfile", rails: "rails in the Gemfile", java: "a pom.xml or build.gradle", go: "a go.mod", rust: "a Cargo.toml", angular: "@angular/core in package.json", dotnet: "a .sln or .csproj file", elixir: "a mix.exs",
 };
@@ -78,8 +78,10 @@ export function freshId(name: string, taken: string[]) {
 
 // ---- who joins a task
 
-/** `null` means "not known", and what is not known leaves nobody out: the global flow, for one, has no project and so no technology. */
-export type Task = { type: string | null; technologies: string[] | null; files: string[] | null };
+/** `places` are the folders the task touches, each with its technologies and files. `outside` has the files in none of the
+    project's folders, which are of no known technology, and the technologies of the project.
+    `null` means "not known", and what is not known leaves nobody out: the global flow, for one, has no project and so no technology. */
+export type Task = { type: string | null; technologies: string[] | null; files: string[] | null; places?: { technologies: string[]; files: string[] | null }[]; outside?: { files: string[]; technologies: string[] } | null };
 
 export function matches(glob: string, path: string) {
   const pattern = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*\*|\*|\?/g, (part) => (part === "**/" ? "(?:.*/)?" : part === "**" ? ".*" : part === "*" ? "[^/]*" : "[^/]"));
@@ -87,17 +89,26 @@ export function matches(glob: string, path: string) {
 }
 const NOTHING_KNOWN: Task = { type: null, technologies: null, files: null };
 const fitsType = ({ when }: Agent, { type }: Task) => !type || !when.skips?.includes(type);
-const fitsTechnology = ({ when }: Agent, { technologies }: Task) => !when.technologies || !technologies || when.technologies.some((id) => technologies.includes(id));
-const fitsFiles = ({ when }: Agent, { files }: Task) => !when.globs || !files || files.some((file) => when.globs!.some((glob) => matches(glob, file)));
+const fitsFiles = ({ when }: Agent, { files }: Pick<Task, "files">) => !when.globs || !files || files.some((file) => when.globs!.some((glob) => matches(glob, file)));
+/** A file outside every folder has no technology, but an agent whose own pattern matches it is for it. */
+const fitsTechnology = (agent: Agent, { technologies, outside }: Task) => !agent.when.technologies || !technologies || agent.when.technologies.some((id) => technologies.includes(id)) || Boolean(agent.when.globs && outside && fitsFiles(agent, outside));
 export const fits = (agent: Agent, task: Task) => fitsType(agent, task) && fitsTechnology(agent, task) && fitsFiles(agent, task);
 
 /** How specific an agent is: made for a technology or some files, then for some types of work, then for anything. */
 const rank = ({ when }: Agent) => (when.technologies || when.globs ? 0 : when.skips ? 1 : 2);
-/** Who joins this task. In a "pick one" step the most specific agent that fits runs, and between equals the first one. Before the technology or the files are known, everyone who may be picked shows. */
-export function joining(step: Step, task: Task) {
-  const able = step.agents.filter((agent) => fits(agent, task));
-  return step.mode === "together" || (!task.technologies && !task.files) ? able : able.toSorted((a, b) => rank(a) - rank(b)).slice(0, 1);
+const parts = (step: Step, task: Task): Task[] => (step.mode === "pick-one" && task.places?.length ? task.places.map((place) => ({ ...task, outside: null, ...place })) : [task]);
+/** Where a task with only files outside every folder would leave a step with nobody for its type of work, they count as any technology. */
+const counted = (step: Step, task: Task): Task => (task.outside && !task.places?.length && !step.agents.some((agent) => fits(agent, task)) ? { ...task, technologies: task.outside.technologies } : task);
+/** Who joins this task. In a "pick one" step the most specific agent that fits runs, and between equals the first one, once for each folder the task touches. Before the technology or the files are known, everyone who may be picked shows. */
+export function joining(step: Step, given: Task) {
+  const task = counted(step, given);
+  const able = (part: Task) => step.agents.filter((agent) => fits(agent, part));
+  if (step.mode === "together" || (!task.technologies && !task.files)) return able(task);
+  const picked = parts(step, task).map((part) => able(part).toSorted((a, b) => rank(a) - rank(b))[0]);
+  return step.agents.filter((agent) => picked.includes(agent));
 }
+/** A task that touches every folder of a project. */
+export const everywhere = (areas: Area[], files: string[] | null) => [...new Set(areas.map((area) => area.dir))].map((dir) => ({ technologies: areas.filter((area) => area.dir === dir).map((area) => area.technology), files }));
 const forTechnology = ({ when }: Agent) => (when.technologies ?? []).map(techName).join(" or ");
 function forFiles({ when }: Agent) {
   const globs = when.globs?.filter((glob) => glob.trim());
@@ -113,13 +124,15 @@ export function typesOf(flow: Flow, { when }: Agent) {
   return on.length <= off.length ? `only ${listed(on.map((type) => type.name))}` : `not ${listed(off.map((type) => type.name))}`;
 }
 /** Why an agent joins a task or stays out, in words. */
-export function reason(flow: Flow, step: Step, agent: Agent, task: Task): string {
+export function reason(flow: Flow, step: Step, agent: Agent, given: Task): string {
+  const task = counted(step, given);
   if (!fitsType(agent, task)) return `off for ${flow.types.find((type) => type.id === task.type)?.name}`;
-  if (!fitsTechnology(agent, task)) return `only for ${forTechnology(agent)}`;
-  if (!fitsFiles(agent, task)) return `only if ${forFiles(agent)}`;
-  const [picked] = joining(step, task);
+  const all = parts(step, task), near = all.filter((part) => fitsTechnology(agent, part));
+  if (!near.length) return `only for ${forTechnology(agent)}${fitsTechnology(agent, task) ? ", and files outside the folders add nobody here" : ""}`;
+  if (!near.some((part) => fitsFiles(agent, part))) return `only if ${forFiles(agent)}${fitsFiles(agent, task) ? " in the folders it could be picked for" : ""}`;
+  const picked = joining(step, task);
   if (step.mode === "pick-one" && step.agents.length > 1) {
-    if (picked !== agent) return `only one runs in ${step.name}, and ${picked.name} fits first`;
+    if (!picked.includes(agent)) return `only one runs in ${step.name}${all.length > 1 ? " for each folder" : ""}, and ${listed(picked.map((one) => one.name))} ${picked.length > 1 ? "fit" : "fits"} first`;
     if (rank(agent) === 2) return `nobody more specific fits in ${step.name}`;
   }
   const why = [agent.when.technologies ? `it is for ${forTechnology(agent)}` : "", forFiles(agent)].filter(Boolean);
