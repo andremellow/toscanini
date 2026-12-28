@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://toscanini.dev/sitemap.xml

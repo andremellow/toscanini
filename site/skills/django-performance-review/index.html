@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Django performance review | Toscanini</title>
+<meta name="description" content="Finds N+1 queries, unbounded lists and missing indexes in Django code, with proof.">
+<link rel="canonical" href="https://toscanini.dev/skills/django-performance-review/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Django performance review | Toscanini"><meta property="og:description" content="Finds N+1 queries, unbounded lists and missing indexes in Django code, with proof."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#C8E9F1" stroke="none"/><path d="M7.500 17Q8 9 13 13T18.500 9"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Django performance review</h1><p class="quiet">by Sentry, in <a href="https://github.com/getsentry/skills" target="_blank" rel="noopener">getsentry/skills</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Finds N+1 queries, unbounded lists and missing indexes in Django code, with proof.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Sentry, Apache-2.0 license.</p><p class="p">Review Django code for validated performance issues. Research the codebase to confirm issues before reporting. Report only what you can prove.</p><p class="h">Review Approach</p><p class="l">&bull; Research first - Trace data flow, check for existing optimizations, verify data volume</p><p class="l">&bull; Validate before reporting - Pattern matching is not validation</p><p class="l">&bull; Zero findings is acceptable - Don&#x27;t manufacture issues to appear thorough</p><p class="l">&bull; Severity must match impact - If you catch yourself writing &quot;minor&quot; in a CRITICAL finding, it&#x27;s not critical. Downgrade or skip it.</p><p class="h">Impact Categories</p><p class="p">Issues are organized by impact. Focus on CRITICAL and HIGH - these cause real problems at scale.</p><p class="h">Priority 1: N+1 Queries (CRITICAL)</p><p class="p">Impact: Each N+1 adds O(n) database round trips. 100 rows = 100 extra queries. 10,000 rows = timeout.</p><p class="h">Rule: Prefetch related data accessed in loops</p><p class="p">Validate by tracing: View → Queryset → Template/Serializer → Loop access</p><p class="c"># PROBLEM: N+1 - each iteration queries profile
+def user_list(request):
+    users = User.objects.all()
+    return render(request, &#x27;users.html&#x27;, {&#x27;users&#x27;: users})
+
+# Template:
+# {% for user in users %}
+#     {{ user.profile.bio }}  ← triggers query per user
+# {% endfor %}
+
+# SOLUTION: Prefetch in view
+def user_list(request):</p><p class="h">Rule: Prefetch in serializers, not just views</p><p class="p">DRF serializers accessing related fields cause N+1 if queryset isn&#x27;t optimized.</p><p class="c"># PROBLEM: SerializerMethodField queries per object
+class UserSerializer(serializers.ModelSerializer):
+    order_count = serializers.SerializerMethodField()
+
+    def get_order_count(self, obj):
+        return obj.orders.count()  # ← query per user
+
+# SOLUTION: Annotate in viewset, access in serializer
+class UserViewSet(viewsets.ModelViewSet):
+    def get_queryset(self):
+        return User.objects.annotate(order_count=Count(&#x27;orders&#x27;))
+</p></div><p style="margin-top: 14px"><a href="https://github.com/getsentry/skills/tree/6bc9c0e69772c3511c424a063e78f396566927dd/skills/django-perf-review" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #C8E9F1; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">1.1k stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 33 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Django, Python</dd><dt>Helps with</dt><dd>Performance, Code review</dd><dt>Updated</dt><dd>Dec 22, 2026</dd><dt>Version</dt><dd><code>6bc9c0e</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>Apache-2.0</dd><dt>Brings</dt><dd>2 files, no scripts</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/getsentry/skills/tree/6bc9c0e69772c3511c424a063e78f396566927dd/skills/django-perf-review" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/getsentry/skills/tree/6bc9c0e69772c3511c424a063e78f396566927dd/skills/django-perf-review</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/getsentry/skills/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Django%20performance%20review&amp;body=Skill%3A%20https%3A//github.com/getsentry/skills/tree/6bc9c0e69772c3511c424a063e78f396566927dd/skills/django-perf-review%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

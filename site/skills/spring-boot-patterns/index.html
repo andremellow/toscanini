@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spring Boot patterns | Toscanini</title>
+<meta name="description" content="Layers, wiring, configuration and error handling for Spring Boot apps.">
+<link rel="canonical" href="https://toscanini.dev/skills/spring-boot-patterns/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Spring Boot patterns | Toscanini"><meta property="og:description" content="Layers, wiring, configuration and error handling for Spring Boot apps."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#C9EBDB" stroke="none"/><path d="M8 16L13 9L18 16M10 16H16"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Spring Boot patterns</h1><p class="quiet">by Decebal Suiu, in <a href="https://github.com/decebals/claude-code-java" target="_blank" rel="noopener">decebals/claude-code-java</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Layers, wiring, configuration and error handling for Spring Boot apps.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Decebal Suiu, MIT license.</p><p class="p">Best practices and patterns for Spring Boot applications.</p><p class="h">When to Use</p><p class="l">&bull; User says &quot;create controller&quot; / &quot;add service&quot; / &quot;Spring Boot help&quot;</p><p class="l">&bull; Reviewing Spring Boot code</p><p class="l">&bull; Setting up new Spring Boot project structure</p><p class="h">Project Structure</p><p class="c">src/main/java/com/example/myapp/
+├── MyAppApplication.java          # @SpringBootApplication
+├── config/                        # Configuration classes
+│   ├── SecurityConfig.java
+│   └── WebConfig.java
+├── controller/                    # REST controllers
+│   └── UserController.java
+├── service/                       # Business logic
+│   ├── UserService.java
+│   └── impl/
+│       └── UserServiceImpl.java
+├── repository/                    # Data access</p><p class="h">Controller Patterns</p><p class="h">REST Controller Template</p><p class="c">@RestController
+@RequestMapping(&quot;/api/v1/users&quot;)
+@RequiredArgsConstructor  // Lombok for constructor injection
+public class UserController {
+
+    private final UserService userService;
+
+    @GetMapping
+    public ResponseEntity&lt;List&lt;UserResponse&gt;&gt; getAll() {
+        return ResponseEntity.ok(userService.findAll());
+    }
+</p><p class="h">Controller Best Practices</p><p class="h">❌ Anti-patterns</p><p class="c">// ❌ Business logic in controller
+@PostMapping
+public User create(@RequestBody User user) {
+    user.setCreatedAt(LocalDateTime.now());  // Logic belongs in service
+    return userRepository.save(user);         // Direct repo access
+}
+
+// ❌ Returning entity directly (exposes internals)
+@GetMapping(&quot;/{id}&quot;)
+public User getById(@PathVariable Long id) {
+    return userRepository.findById(id).get();
+}</p></div><p style="margin-top: 14px"><a href="https://github.com/decebals/claude-code-java/tree/049043449da59b04dc8fa9967466b171be5e49a7/skills/spring-boot-patterns" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #C9EBDB; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">793 stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 18 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Java</dd><dt>For</dt><dd>Spring Boot</dd><dt>Helps with</dt><dd>Architecture, Writing code</dd><dt>Updated</dt><dd>Oct 30, 2026</dd><dt>Version</dt><dd><code>0490434</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>2 files, no scripts</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/decebals/claude-code-java/tree/049043449da59b04dc8fa9967466b171be5e49a7/skills/spring-boot-patterns" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/decebals/claude-code-java/tree/049043449da59b04dc8fa9967466b171be5e49a7/skills/spring-boot-patterns</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/decebals/claude-code-java/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Spring%20Boot%20patterns&amp;body=Skill%3A%20https%3A//github.com/decebals/claude-code-java/tree/049043449da59b04dc8fa9967466b171be5e49a7/skills/spring-boot-patterns%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

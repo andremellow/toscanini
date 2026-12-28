@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receiving code review | Toscanini</title>
+<meta name="description" content="Checks each review comment against the code before accepting it or pushing back.">
+<link rel="canonical" href="https://toscanini.dev/skills/receiving-code-review/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Receiving code review | Toscanini"><meta property="og:description" content="Checks each review comment against the code before accepting it or pushing back."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#E1D7FB" stroke="none"/><path d="M6.500 13A2.700 2.700 0 1 0 11.900 13A2.700 2.700 0 1 0 6.500 13M14.100 13A2.700 2.700 0 1 0 19.500 13A2.700 2.700 0 1 0 14.100 13M12 12.500H14"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Receiving code review</h1><p class="quiet">by Jesse Vincent, in <a href="https://github.com/obra/superpowers" target="_blank" rel="noopener">obra/superpowers</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Checks each review comment against the code before accepting it or pushing back.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Jesse Vincent, MIT license.</p><p class="h">Overview</p><p class="p">Code review requires technical evaluation, not emotional performance.</p><p class="p">Core principle: Verify before implementing. Ask before assuming. Technical correctness over social comfort.</p><p class="h">The Response Pattern</p><p class="c">WHEN receiving code review feedback:
+
+1. READ: Complete feedback without reacting
+2. UNDERSTAND: Restate requirement in own words (or ask)
+3. VERIFY: Check against codebase reality
+4. EVALUATE: Technically sound for THIS codebase?
+5. RESPOND: Technical acknowledgment or reasoned pushback
+6. IMPLEMENT: One item at a time, test each</p><p class="h">Forbidden Responses</p><p class="p">NEVER:</p><p class="l">&bull; &quot;You&#x27;re absolutely right!&quot; (explicit instruction-file violation)</p><p class="l">&bull; &quot;Great point!&quot; / &quot;Excellent feedback!&quot; (performative)</p><p class="l">&bull; &quot;Let me implement that now&quot; (before verification)</p><p class="p">INSTEAD:</p><p class="l">&bull; Restate the technical requirement</p><p class="l">&bull; Ask clarifying questions</p><p class="l">&bull; Push back with technical reasoning if wrong</p><p class="l">&bull; Just start working (actions &gt; words)</p><p class="h">Handling Unclear Feedback</p><p class="c">IF any item is unclear:
+  STOP - do not implement anything yet
+  ASK for clarification on unclear items
+
+WHY: Items may be related. Partial understanding = wrong implementation.</p><p class="p">Example:</p><p class="c">your human partner: &quot;Fix 1-6&quot;
+You understand 1,2,3,6. Unclear on 4,5.
+
+❌ WRONG: Implement 1,2,3,6 now, ask about 4,5 later
+✅ RIGHT: &quot;I understand items 1,2,3,6. Need clarification on 4 and 5 before proceeding.&quot;</p><p class="h">Source-Specific Handling</p><p class="h">From your human partner</p><p class="l">&bull; Trusted - implement after understanding</p><p class="l">&bull; Still ask if scope unclear</p><p class="l">&bull; No performative agreement</p><p class="l">&bull; Skip to action or technical acknowledgment</p></div><p style="margin-top: 14px"><a href="https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/receiving-code-review" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #E1D7FB; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">344k stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 15 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Any technology</dd><dt>Helps with</dt><dd>Code review</dd><dt>Updated</dt><dd>Dec 11, 2026</dd><dt>Version</dt><dd><code>522986d</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>One file</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/receiving-code-review" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/receiving-code-review</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/obra/superpowers/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Receiving%20code%20review&amp;body=Skill%3A%20https%3A//github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/receiving-code-review%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

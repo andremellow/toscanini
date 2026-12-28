@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
+- The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio: an answer that takes long no longer takes back what was typed meanwhile. When something was also changed elsewhere, the page asks which one stays.
 - An agent can have at most 40 skills.

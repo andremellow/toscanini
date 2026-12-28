@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When something looks wrong | Toscanini</title>
+<meta name="description" content="What to do when Toscanini does not behave as expected.">
+<link rel="canonical" href="https://toscanini.dev/guide/help/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="When something looks wrong | Toscanini"><meta property="og:description" content="What to do when Toscanini does not behave as expected."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/" aria-current=page>Guide</a><a href="/skills/">Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap guide"><nav aria-label="Guide"><a href="/guide/">Install</a><a href="/guide/first-task/">Your first task</a><a href="/guide/studio/">The visual interface</a><a href="/guide/agents/">The agents</a><a href="/guide/checks/">What it enforces</a><a href="/guide/skills/">Skills</a><a href="/guide/help/" aria-current=page>When something looks wrong</a></nav><article><h1 class="h2">When something looks wrong</h1>
+<p>Start with the doctor, inside the project. It says what is missing or different.</p><div class="code"><pre>toscanini doctor</pre><button type="button" data-copy="" aria-label="Copy the doctor command" hidden>Copy</button></div>
+<h2>The agents are not showing up</h2><p>Start a new session in the project. The one that was open before the installation has not read the instructions. In Codex, trust the project and its hooks too.</p>
+<h2>npm says the file already exists</h2><p>An older copy is linked. Remove it with <code>npm uninstall -g toscanini</code> and install again.</p>
+<h2>The flow changed in two places</h2><p>If it changed both in Studio and in the repository, <code>toscanini update</code> stops and shows the two commands. You choose which one to keep.</p>
+<h2>Take it out</h2><p><code>toscanini remove</code> takes it out of a project. <code>npm uninstall -g maestro-toscanini</code> takes it off your computer, and your flows stay in <code>~/.toscanini</code>.</p>
+<h2>Still stuck</h2><p><a href="https://github.com/andremellow/toscanini/issues" target="_blank" rel="noopener">Open an issue on GitHub</a>.</p></article></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

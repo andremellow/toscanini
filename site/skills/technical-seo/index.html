@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Technical SEO | Toscanini</title>
+<meta name="description" content="Fixes crawling, metadata, structured data and page structure for search engines.">
+<link rel="canonical" href="https://toscanini.dev/skills/technical-seo/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Technical SEO | Toscanini"><meta property="og:description" content="Fixes crawling, metadata, structured data and page structure for search engines."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/submit/">Submit</a></nav><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#E1D7FB" stroke="none"/><path d="M6.500 13A2.700 2.700 0 1 0 11.900 13A2.700 2.700 0 1 0 6.500 13M14.100 13A2.700 2.700 0 1 0 19.500 13A2.700 2.700 0 1 0 14.100 13M12 12.500H14"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Technical SEO</h1><p class="quiet">by Addy Osmani, in <a href="https://github.com/addyosmani/web-quality-skills" target="_blank" rel="noopener">addyosmani/web-quality-skills</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Fixes crawling, metadata, structured data and page structure for search engines.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Addy Osmani, MIT license.</p><p class="p">Search engine optimization based on Lighthouse SEO audits and Google Search guidelines. Focus on technical SEO, on-page optimization, and structured data.</p><p class="h">Evidence-led audit workflow</p><p class="p">When a rendered page is available:</p><p class="l">&bull; Run live Lighthouse SEO and Agentic Browsing checks when that capability is available; with Chrome DevTools MCP, use lighthouse_audit. Use the results to localize rendered-page failures.</p><p class="l">&bull; Inspect signals Lighthouse cannot establish on its own: response headers, redirects, robots.txt, sitemap coverage, canonical consistency across page templates, structured-data eligibility, and Search Console evidence when the user provides access.</p><p class="l">&bull; Separate technical crawl/index findings from content quality and authority. Do not invent ranking-factor weights or promise ranking changes.</p><p class="l">&bull; Fix the source and re-run the same checks. For indexation or ranking outcomes, report that search-engine validation remains pending.</p><p class="p">If live tools are unavailable, use category-specific Lighthouse CLI output plus direct source and HTTP inspection. A Lighthouse SEO score covers a useful subset of technical checks; it is not a prediction of rankings.</p><p class="h">Technical SEO</p><p class="h">Crawlability</p><p class="p">robots.txt:</p><p class="c"># /robots.txt
+User-agent: *
+Allow: /
+
+# Block admin/private areas
+Disallow: /admin/
+Disallow: /api/
+Disallow: /private/
+
+# Don&#x27;t block resources needed for rendering
+# ❌ Disallow: /static/
+</p><p class="p">Meta robots:</p><p class="c">
+&lt;meta name=&quot;robots&quot; content=&quot;index, follow&quot;&gt;
+
+
+&lt;meta name=&quot;robots&quot; content=&quot;noindex, nofollow&quot;&gt;
+
+
+&lt;meta name=&quot;robots&quot; content=&quot;index, nofollow&quot;&gt;
+
+
+&lt;meta name=&quot;robots&quot; content=&quot;max-snippet:150, max-image-preview:large&quot;&gt;</p></div><p style="margin-top: 14px"><a href="https://github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/seo" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #E1D7FB; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">3.4k stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 6 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Any technology</dd><dt>Helps with</dt><dd>Code review</dd><dt>Updated</dt><dd>Aug 24, 2026</dd><dt>Version</dt><dd><code>afa8da9</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>2 files, no scripts</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/seo" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and pick a skill. Choose Any repository and paste.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/seo</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/addyosmani/web-quality-skills/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Technical%20SEO&amp;body=Skill%3A%20https%3A//github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/seo%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license.</p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>
