@@ -13,6 +13,7 @@ function run(args, cwd) {
 
 test("version reports the CLI and project installation state", () => {
   assert.equal(run(["--version"]).trim(), "0.10.7");
+  assert.match(run(["--help"]), /toscanini upgrade \[--from npm\|github\|FILE\]/);
 
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
   assert.match(run(["version", "--target", target]), /Project: not installed[\s\S]*Status: Toscanini is not installed/);

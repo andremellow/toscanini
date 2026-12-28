@@ -791,16 +791,51 @@ test("the screen and the project agree about who joins", { skip: Number(process.
   }
 });
 
-test("upgrade uses GitHub unless another place was given, and remembers it", { skip: process.platform === "win32" }, () => {
-  const here = place(), bin = join(here.top, "bin"), log = join(here.top, "npm.log");
+test("upgrade uses npm unless another place was given, remembers it, and says where from", { skip: process.platform === "win32" }, () => {
+  const here = place(), bin = join(here.top, "bin"), log = join(here.top, "npm.log"), settings = join(here.env.TOSCANINI_HOME, "install.json");
+  const asked = () => { const lines = read(log).trim().split("\n"); writeFileSync(log, ""); return lines; };
   mkdirSync(bin);
-  writeFileSync(join(bin, "npm"), `#!/bin/sh\n[ "$1" = root ] && echo "${here.top}" || echo "$4" >> "${log}"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\nif [ "$1" = root ]; then echo "${here.top}"; else echo "$*" >> "${log}"; exit \${NPM_FAILS:-0}; fi\n`, { mode: 0o755 });
   here.env.PATH = `${bin}:${here.env.PATH}`;
+  const npm = "install --global --prefer-online maestro-toscanini@latest", next = "install --global --allow-git=root github:andremellow/toscanini#next";
+  assert.doesNotMatch(here.ok("upgrade"), /To use npm instead/);
   here.ok("upgrade");
-  here.ok("upgrade", "--from", "github#next");
+  assert.deepEqual(asked(), [npm, npm]);
+  assert.match(here.ok("upgrade", "--from", "github#next"), /from github#next.*--from npm/);
+  assert.match(here.ok("upgrade"), /from github#next.*--from npm/);
+  assert.deepEqual(asked(), [next, next]);
+  assert.match(here.no("upgrade", "--from", "gone.tgz"), /not there anymore.*--from npm/);
+  here.env.NPM_FAILS = "1";
+  const before = read(settings);
+  assert.match(here.no("upgrade", "--from", "npm"), /still there/);
+  assert.equal(read(settings), before, "a failure does not change the place");
+  delete here.env.NPM_FAILS;
+  here.ok("upgrade", "--from", "npm");
   here.ok("upgrade");
-  assert.match(here.no("upgrade", "--from", "gone.tgz"), /not there anymore/);
-  assert.deepEqual(read(log).trim().split("\n"), ["github:andremellow/toscanini", "github:andremellow/toscanini#next", "github:andremellow/toscanini#next"]);
+  assert.deepEqual(asked(), [npm, npm, npm]);
+  here.put("a copy.tgz", "");
+  here.ok("upgrade", "--from", "a copy.tgz");
+  here.ok("upgrade");
+  assert.deepEqual(asked(), Array(2).fill(`install --global ${join(here.root, "a copy.tgz")}`));
+});
+
+test("installing by hand counts more than the place chosen before it", { skip: process.platform === "win32" }, () => {
+  const here = place(), bin = join(here.top, "bin"), log = join(here.top, "npm.log"), settings = join(here.env.TOSCANINI_HOME, "install.json");
+  mkdirSync(bin); mkdirSync(here.env.TOSCANINI_HOME);
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\n[ "$1" = root ] && echo "${here.top}" || echo "$*" >> "${log}"\n`, { mode: 0o755 });
+  here.env.PATH = `${bin}:${here.env.PATH}`;
+  writeFileSync(settings, '{ "source": "github#next" }');
+  utimesSync(settings, 1, 1);
+  assert.match(here.ok("upgrade"), /installed again after github#next was chosen.*--from "github#next"\n.*from npm/);
+  assert.doesNotMatch(here.ok("upgrade"), /github/, "said once");
+  assert.doesNotMatch(read(log), /github/);
+  utimesSync(settings, 1, 1);
+  const again = here.ok("upgrade");
+  assert.match(again, /from npm/);
+  assert.doesNotMatch(again, /installed again/, "npm was already the place");
+  writeFileSync(settings, '{ "source": "github#next" }');
+  utimesSync(settings, 1, 1);
+  assert.doesNotMatch(here.ok("upgrade", "--from", "github"), /installed again/, "the new place was just given");
 });
 
 test("an installation from GitHub needs no build", () => {

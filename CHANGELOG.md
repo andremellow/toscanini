@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.7
 
 - An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
 - Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
@@ -12,6 +12,12 @@
 - Two agents can follow different versions of the same skill.
 - Studio: picking a skill opens on the community list, a search shows first the skills with that name, and one that is already there is pointed out.
 - Two agents that change code in the same step now run one after the other, as Studio says. Before, the task told the coding agent to start them at the same time.
+
+## 0.10.6
+
+- Install from npm: `npm install -g maestro-toscanini`. The package has only what a computer needs, without the server on the web and the big picture.
+- `toscanini upgrade` uses npm when no other place was given, and says where the new version comes from. `--from npm` goes back from GitHub or a file, and installing again by hand counts more than a place chosen before. Earlier versions remembered GitHub after any upgrade: on those computers, run `toscanini upgrade --from npm` once, or install from npm by hand.
+- Publishing is refused when the versions disagree, a file is not committed, or Studio's page is not built from its source: `docs/releasing.md`.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.

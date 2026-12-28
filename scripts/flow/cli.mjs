@@ -1,6 +1,6 @@
 // The commands that use a flow inside a project.
 
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -259,12 +259,15 @@ const PACKAGE = "maestro-toscanini", REPOSITORY = "github:andremellow/toscanini"
 export async function upgradeCommand(args) {
   const { values } = parseArgs({ args, options: { from: { type: "string" } }, strict: true });
   const settings = join(toscaniniHome(), "install.json"), saved = readJson(settings, {});
-  // Until the package is published by its owner, its name on npm must not be trusted.
-  const from = values.from ?? saved.source ?? "github", remote = from === "npm" || /^github(#|$)/.test(from);
+  // An upgrade writes the place after the package. A package newer than it was installed by hand, and that choice counts more.
+  const byHand = saved.source && statSync(join(packageRoot, "scripts", "toscanini.mjs")).ctimeMs > statSync(settings).mtimeMs;
+  const from = values.from ?? (byHand ? null : saved.source) ?? "npm", remote = from === "npm" || /^github(#|$)/.test(from);
   const source = remote ? from : resolve(from);
-  if (!remote && !existsSync(source)) throw new Error(`${source} is not there anymore. Use --from with the new place, or --from github.`);
+  if (!remote && !existsSync(source)) throw new Error(`${source} is not there anymore. Use --from with the new place, or --from npm.`);
+  if (byHand && !values.from && saved.source !== "npm") console.log(`Toscanini was installed again after ${saved.source} was chosen, so that choice does not count anymore. To go back to it: toscanini upgrade --from "${saved.source}"`);
+  console.log(`Installing the new version from ${source}.${source === "npm" ? "" : " To use npm instead: toscanini upgrade --from npm"}`);
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["install", "--global", ...(remote && source !== "npm" ? ["--allow-git=root"] : []), source === "npm" ? `${PACKAGE}@latest` : remote ? source.replace("github", REPOSITORY) : source], { stdio: "inherit" });
+  const result = spawnSync(npm, ["install", "--global", ...(source === "npm" ? ["--prefer-online"] : remote ? ["--allow-git=root"] : []), source === "npm" ? `${PACKAGE}@latest` : remote ? source.replace("github", REPOSITORY) : source], { stdio: "inherit" });
   if (result.error || result.status) throw new Error("npm could not install the new version. The one you had is still there.");
   write(settings, json({ ...saved, source }));
   const prefix = spawnSync(npm, ["root", "--global"], { encoding: "utf8" }).stdout?.trim();
