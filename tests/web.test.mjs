@@ -47,7 +47,9 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
     challenge = to.searchParams.get("code_challenge");
     return { to, state: to.searchParams.get("state"), cookie: answer.cookies[0].split(";")[0], given: answer.cookies[0] };
   };
-  const signIn = async () => { const { state, cookie } = await start(); return call("GET", `/auth/callback?code=good&state=${state}`, { cookie }); };
+  // A visit from the same millisecond as a deletion counts as from before it. A real one takes longer than that to sign in.
+  const later = async () => { const now = Date.now(); while (Date.now() <= now) await new Promise((done) => setTimeout(done, 1)); };
+  const signIn = async () => { await later(); const { state, cookie } = await start(); return call("GET", `/auth/callback?code=good&state=${state}`, { cookie }); };
   const json = async (...given) => { const { status, text } = await call(...given); return { status, body: JSON.parse(text) }; };
   return { port: () => server.address().port, call, json, start, signIn, asked, session: async () => (await signIn()).cookies.find((item) => item.includes("toscanini_session")).split(";")[0] };
 }

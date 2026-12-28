@@ -1,0 +1,39 @@
+name: Publish
+
+# npm trusts this file by its name: a new name has to be changed on npmjs.com too. See docs/releasing.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  npm:
+    name: Publish on npm
+    needs: tests
+    if: github.ref == 'refs/heads/main' && github.repository == 'andremellow/toscanini'
+    runs-on: ubuntu-latest
+    # npm accepts only this environment, and on GitHub only main may use it. See docs/releasing.md.
+    environment: npm
+    # One at a time, never stopped half way, and every one waits its turn.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Nothing is installed here: no other code may run where publishing is allowed.
+      - run: node scripts/publish-release.mjs
