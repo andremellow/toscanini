@@ -200,7 +200,7 @@ export async function taskCommand(args) {
     if (action === "status") return `${task.title}: ${task.status}\n${tasks.report(task)}`;
     if (action === "next") return tasks.say(root, tasks.move(root, task));
     if (["finished", "cancelled"].includes(task.status)) throw new Error("This task is over. Start a new one.");
-    if (action === "files") return tasks.say(root, tasks.planFiles(root, task, rest));
+    if (action === "files") return tasks.say(root, tasks.planFiles(root, task, rest, process.cwd()));
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return "Cancelled."; }
     if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }

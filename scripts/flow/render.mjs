@@ -26,7 +26,7 @@ export function agentText(flow, step, agent, { areas, skills }) {
     agent.instructions.trim() ? `## What you do\n\n${agent.instructions.trim()}` : "",
     reject.length ? `## Rules that block\n\nReject when one of these happens or is not respected:\n\n${reject.join("\n")}` : "",
     mention.length ? `## Mention, but do not reject only for this\n\n${mention.join("\n")}` : "",
-    `## Limits\n\n${agent.edits ? "You are the only one who changes product code in this step." : "Do not change product code. You may write documents and automated tests when your work asks for them."}\nDo not start other agents of the flow and do not run \`toscanini task\` commands.`,
+    `## Limits\n\n${agent.edits ? (inTurn(step.agents) ? "Another agent may change product code in this step too, before or after you. Keep its work." : "You are the only one who changes product code in this step.") : "Do not change product code. You may write documents and automated tests when your work asks for them."}\nDo not start other agents of the flow and do not run \`toscanini task\` commands.`,
     `## How to finish\n\nEnd with one message: what you did or found, with the file and line of every problem, and the evidence. Its last line must be exactly one of:\n\nVERDICT: APPROVE\nVERDICT: REJECT\n\n${agent.edits ? "APPROVE means the work is complete and checked. REJECT means you could not finish it; say why." : "REJECT when a rule that blocks asks for it, or when you need a decision from the person; write the question."}`,
   ].filter(Boolean).join("\n\n") + "\n";
 }
@@ -61,7 +61,7 @@ export const inTurn = (agents) => agents.filter((agent) => agent.edits).length >
 export function flowText(flow, { types }) {
   const steps = flow.steps.map((step, at) => [
     `## ${at + 1}. ${line(step.name)}`,
-    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first." : step.agents.length > 1 ? `These agents run ${inTurn(step.agents) ? "one after the other" : "at the same time"}.` : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
+    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first. A task that touches folders with different technologies gets one for each folder, and those that change code run one after the other." : step.agents.length > 1 ? `These agents run ${inTurn(step.agents) ? "one after the other" : "at the same time"}.` : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
     ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${PREFIX}${agent.id}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.\n  - If it rejects: ${rejects(flow, agent)}.`),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));

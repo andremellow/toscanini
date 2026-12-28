@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
 import { labelsOf } from "./labels";
-import { NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, clashes, countChanges, createTouched, diff, findAgent, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, clashes, countChanges, createTouched, diff, findAgent, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -19,6 +19,14 @@ describe("who joins", () => {
     const who = (technologies: string[]) => joining(journeys, { type: null, technologies, files: null }).map((agent) => agent.id);
     expect(who(["swift", "kotlin"])).toEqual(["app-journey"]);
     expect(who(["laravel"])).toEqual(["journey"]);
+  });
+  it("picks one agent for each folder of a project with more than one technology", () => {
+    const task = { type: null, technologies: ["laravel", "swift"], files: null, places: everywhere([{ dir: "api/", technology: "laravel" }, { dir: "ios/", technology: "swift" }], null) };
+    expect(joining(journeys, task).map((agent) => agent.id).toSorted()).toEqual(["app-journey", "journey"]);
+    const kotlin = { ...findAgent(flow, "journey")!, id: "kotlin", name: "Kotlin", when: { technologies: ["swift"], globs: ["api/**"] } }, step = { ...journeys, agents: [...journeys.agents, kotlin] };
+    const files = { ...task, files: ["api/a", "ios/a"], places: [{ technologies: ["laravel"], files: ["api/a"] }, { technologies: ["swift"], files: ["ios/a"] }] };
+    expect(joining(step, files)).not.toContain(kotlin);
+    expect(reason(flow, step, kotlin, files)).toBe("only if api/** changes in the folders it could be picked for");
   });
   it("leaves screen agents out of a task that touches no screen", () => {
     expect(joining(flow.steps[1], { type: null, technologies: null, files: ["app/a.php"] }).map((a) => a.id)).toEqual(["architect"]);

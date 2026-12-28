@@ -5,10 +5,10 @@
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { agentsIn, canBlock, joining, technologiesOf, whyOut } from "./join.mjs";
+import { agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
 import { digest, git, inside, json, locked, PREFIX, readJson, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
@@ -89,10 +89,47 @@ export const findAgent = (task, id) => agentsIn(task.flow).find((agent) => agent
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
+/** A planned path as Git writes it. What is not a file may be a folder, there or not yet, and patterns want its last slash. */
+function planned(root, file) {
+  const path = folder(file).slice(0, -1) || ".";
+  return ["folder", "gone"].includes(hashOf(join(root, path))) ? [path, `${path}/`] : [path];
+}
+
+/** A path as a person or an agent types it, from the top of the project. In a folder inside the project it can be meant from
+    there or from the top: the one that exists counts, or of a new file the one with more of its folders there, and then the closest. */
+function typed(root, path, cwd) {
+  // Toscanini itself calls the whole project "/".
+  if (path === "/") return ".";
+  const top = realpathSync.native(root), found = [];
+  for (const base of [cwd, root]) {
+    const full = resolve(base, path);
+    let there = full;
+    while (!existsSync(there) && dirname(there) !== there) there = dirname(there);
+    const rest = between(there, full);
+    // A link inside the project keeps its own name, as in Git. One that leads to the project is followed.
+    const name = [between(root, full), between(top, join(realpathSync.native(there), rest))].find((name) => !isAbsolute(name) && name.split(sep)[0] !== "..");
+    if (name !== undefined) found.push({ name: name.split(sep).join("/") || ".", missing: rest ? rest.split(sep).length : 0 });
+  }
+  if (!found.length) throw new Error(`"${path}" is outside the project. Name files or folders inside ${root}`);
+  return found.sort((a, b) => a.missing - b.missing)[0].name;
+}
+
 function facts(root, task) {
-  // Before code is written there is no diff, so the files are the ones the task says it will change.
-  const files = task.at <= buildAt(task.flow) ? task.planned : task.git ? Object.keys(changed(root, task)) : task.planned;
-  return { type: task.type, technologies: task.areas.length ? technologiesOf(task.areas) : null, files };
+  // Before code is written there is no diff, so the files are the ones the task says it will change. When it comes back, both count.
+  const build = buildAt(task.flow), before = task.at <= build, back = task.history.some((entry) => entry.step === task.flow.steps[build].id);
+  const real = task.git && (!before || back) ? Object.keys(changed(root, task)) : [];
+  const expected = before || !task.git ? task.planned?.flatMap((file) => planned(root, file)) : [];
+  const files = expected || real.length ? [...new Set([...(expected ?? []), ...real])] : null;
+  return { type: task.type, ...touched(task.areas, files) };
+}
+
+/** Whether who joins a step cannot be known without the files. */
+function needsFiles(task, step) {
+  if (task.git && step.agents.some((agent) => agent.when.globs)) return true;
+  const known = technologiesOf(task.areas), on = step.agents.filter((agent) => fitsType(agent, task));
+  if (known.length !== 1) return known.length > 1 && on.some((agent) => agent.when.technologies);
+  // With one technology, only a file outside its folders can change who joins, and only where somebody else could.
+  return task.areas.every((area) => folder(area.dir)) && on.some((agent) => agent.when.technologies?.includes(known[0])) && on.some((agent) => !agent.when.technologies);
 }
 
 function pass(root, task, step) {
@@ -110,9 +147,10 @@ function advance(root, task) {
     if (!step) return finish(root, task);
     if (!task.joined) {
       const facts_ = facts(root, task);
-      if (!facts_.files && task.git && step.agents.some((agent) => agent.when.globs)) { task.needs = "files"; return; }
+      if (!facts_.files && needsFiles(task, step)) { task.needs = "files"; return; }
       const joined = joining(step, facts_);
       task.joined = joined.map((agent) => agent.id);
+      task.shares = shares(step, facts_);
       task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => ({ agent: agent.id, why: whyOut(task.flow, step, agent, facts_) }));
       for (const id of task.joined) delete task.results[id];
     }
@@ -162,11 +200,12 @@ function finish(root, task) {
     const after = [...new Set([...Object.keys(files), ...Object.keys(task.built)])].filter((path) => files[path] !== task.built[path]);
     if (after.length) notes.push(`Changed after the last step that edits code, so the checks may not have seen it: ${after.slice(0, 8).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
   }
-  if (files) {
-    const real = { type: task.type, technologies: task.areas.length ? technologiesOf(task.areas) : null, files: Object.keys(files) };
+  if (files && Object.keys(files).length) {
+    const real = { type: task.type, ...touched(task.areas, Object.keys(files)) };
     for (const step of task.flow.steps.slice(0, buildAt(task.flow) + 1)) {
       const last = task.history.findLast((entry) => entry.step === step.id);
-      const missed = joining(step, real).filter((agent) => last?.out.some((entry) => entry.agent === agent.id));
+      // Who would join only because nobody else could is not who the files are for.
+      const missed = joining(step, real).filter((agent) => fits(agent, real) && last?.out.some((entry) => entry.agent === agent.id));
       for (const agent of missed) notes.push(`${agent.name} stayed out of ${step.name}, but the files that changed are ones it is for.`);
     }
   }
@@ -202,9 +241,9 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
   return task;
 }
 
-export function planFiles(root, task, files) {
-  if (!files.length) throw new Error("Name the files or folders you expect to change");
-  task.planned = [...new Set([...(task.planned ?? []), ...files])];
+export function planFiles(root, task, files, cwd = root) {
+  if (!files.length || files.some((file) => !file.trim())) throw new Error("Name the files or folders you expect to change");
+  task.planned = [...new Set([...(task.planned ?? []), ...files.map((file) => typed(root, file, cwd))])];
   // Somebody left out for the files may join now, if the step has not moved on.
   if (task.joined && task.at <= buildAt(task.flow) && !Object.keys(task.running).length && !task.joined.some((id) => task.results[id])) task.joined = null;
   return move(root, task);
@@ -296,12 +335,14 @@ function brief(root, task, agent) {
   const early = passed.filter((result, at) => task.flow.steps.findIndex((item) => item.id === result.step) < buildAt(task.flow) && passed.findLastIndex((other) => other.agent === result.agent) === at);
   const fix = task.findings.filter((finding) => agent.edits || finding.agent === agent.id || task.flow.steps.findIndex((item) => item.id === finding.step) > task.at);
   const lessons = task.lessons?.[agent.id] ?? [], own = lessons.filter((lesson) => !lesson.everywhere), general = lessons.filter((lesson) => lesson.everywhere);
+  const ours = (id) => task.shares[id].map((dir) => `\`${dir}\``).join(", ");
   const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
   // Not every coding agent starts the one that was asked for, so the brief can turn any helper into it.
   const file = task.tool === "codex" ? `.codex/agents/${PREFIX}${agent.id}.toml` : `.claude/agents/${PREFIX}${agent.id}.md`;
   return [
     `# Brief for ${agent.name}`,
     `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step, read \`${file}\` completely first and follow it as your own.`,
+    task.shares?.[agent.id] ? `## Your folders\n\nDo only the part of the task in ${ours(agent.id)}. The other folders are for other agents of this step:\n\n${Object.keys(task.shares).filter((id) => id !== agent.id).map((id) => `- ${ours(id)}: ${findAgent(task, id).name}`).join("\n")}\n\nA folder inside another one counts apart. What is in none of these folders is for all of you: look at what the others did there and keep it.` : "",
     general.length ? `## What you have learned\n\n${lines(general)}` : "",
     own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",
     task.answers.length ? `## What the person decided\n\n${task.answers.map((item) => `- ${item.words}`).join("\n")}` : "",
@@ -310,6 +351,8 @@ function brief(root, task, agent) {
     files.length ? `## Files this task changed so far\n\n${task.base ? `Compare with commit ${task.base.slice(0, 12)}: \`git diff ${task.base.slice(0, 12)}\`. New files are not in that diff.\n\n` : ""}${files.slice(0, 200).map((file) => `- ${file}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n") + "\n";
 }
+
+const foldersOf = (areas) => [...new Set(areas.map((area) => folder(area.dir)))].map((dir) => `\`${dir || "/"}\` (${technologiesOf(areas.filter((area) => folder(area.dir) === dir)).join(", ")})`).join(", ");
 
 export function say(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
@@ -338,7 +381,9 @@ Ask the person, with these findings in simple words, and end your turn. Do not d
   if (task.needs === "files") return `${where}. Who joins depends on which files change.
 
 Look at the project, without changing anything, and name the files or folders you expect to change, existing or new:
-  toscanini task files <path> [<path>...]${flag}`;
+  toscanini task files <path> [<path>...]${flag}${task.areas.length ? `
+
+The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, tell the person. They add it in Toscanini Studio, in the project's settings, under "Technologies, by folder", and it counts from the next task.` : ""}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
   for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];

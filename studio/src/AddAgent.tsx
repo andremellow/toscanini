@@ -54,7 +54,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       {beside && (
         <div className="ways" role="group" aria-label="How they run">
           <button type="button" aria-pressed={mode === "together"} onClick={() => setMode("together")}><Lines /><span><strong>Together</strong><small>{inTurn ? "All run, one after the other" : "All run at the same time"}</small></span></button>
-          <button type="button" aria-pressed={mode === "pick-one"} onClick={() => setMode("pick-one")}><Lines dashed /><span><strong>Pick one</strong><small>Only the one that fits runs</small></span></button>
+          <button type="button" aria-pressed={mode === "pick-one"} onClick={() => setMode("pick-one")}><Lines dashed /><span><strong>Pick one</strong><small>Only the one that fits each folder runs</small></span></button>
         </div>
       )}
       {beside && mode === "pick-one" && (

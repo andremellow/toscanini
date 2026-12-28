@@ -8,7 +8,7 @@ import test from "node:test";
 import Database from "libsql";
 import { pathToFileURL } from "node:url";
 import { digest } from "../scripts/flow/common.mjs";
-import { joining, whyOut } from "../scripts/flow/join.mjs";
+import { joining, touched, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
@@ -687,6 +687,357 @@ test("who joins follows the type of work, the planned files and then the real on
   assert.match(here.ok("task", "next", "--session", "s1"), /finished[\s\S]*Rejected but not blocking[\s\S]*Ugly[\s\S]*designer stayed out of plan/);
 });
 
+/** A project with more than one technology, each in its folder, and a specialist for each. The dirs are written as people type them. */
+const AREAS = [{ dir: "relay/", technology: "laravel" }, { dir: "sdk/laravel", technology: "laravel" }, { dir: "./odkey/ios", technology: "swift" }, { dir: "/odkey/mac-agent/", technology: "swift" }, { dir: "odkey/android/", technology: "kotlin" }];
+const team = (kind, more) => [["php", { technologies: ["laravel"] }], ["swift", { technologies: ["swift"] }], ["kotlin", { technologies: ["kotlin"], globs: ["odkey/android/**"] }], ["any", {}]].map(([id, when]) => agent(`${kind}-${id}`, { when, ...more }));
+const byFolder = () => small([step("build", team("dev", { edits: true }), "pick-one"), step("review", team("rev", { onReject: "step:build" }), "pick-one")]);
+function inFolders(flow = byFolder(), areas = AREAS) {
+  const here = started(flow), saved = JSON.parse(read(here.root, ".toscanini/flow.json"));
+  here.put(".toscanini/flow.json", `${JSON.stringify({ ...saved, areas }, null, 2)}\n`);
+  here.ok("update"); here.git("add", "."); here.git("commit", "-qm", "areas", "--allow-empty");
+  return here;
+}
+const called = (said) => [...said.matchAll(/^- toscanini-(\S+) —/gm)].map(([, id]) => id);
+
+test("the specialist follows the folders a task touches, planned and then real", () => {
+  const here = inFolders();
+  const asked = here.ok("task", "start", "Screen", "--type", "feature", "--session", "s1");
+  assert.match(asked, /toscanini task files/);
+  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*"Technologies, by folder"/);
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios/App.swift", "--session", "s1")), ["dev-swift"]);
+  here.put("odkey/ios/App.swift", "x"); here.put("odkey/android/App.kt", "x"); here.put("README.md", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  const review = here.ok("task", "next", "--session", "s1");
+  assert.deepEqual(called(review), ["rev-swift", "rev-kotlin"]);
+  assert.match(review, /rev-php \(only for laravel\)/);
+  here.says("rev-swift", "VERDICT: APPROVE"); here.says("rev-kotlin", "VERDICT: APPROVE");
+  const done = here.ok("task", "next", "--session", "s1");
+  assert.match(done, /dev-kotlin stayed out of build/);
+  assert.doesNotMatch(done, /dev-(php|any) stayed out of build, but/);
+});
+
+test("each folder a task touches gets one agent, in turn when they change code", () => {
+  for (const [files, who] of [
+    [["odkey/ios/a.swift", "relay/a.php"], ["dev-php", "dev-swift"]],
+    [["odkey/ios", "odkey/mac-agent/new"], ["dev-swift"]],
+    [["odkey/android"], ["dev-kotlin"]],
+    [["./odkey/"], ["dev-swift", "dev-kotlin"]],
+    [["."], ["dev-php", "dev-swift", "dev-kotlin"]],
+    [["README.md"], ["dev-any"]],
+    [["README.md", "odkey/ios/a.swift"], ["dev-swift"]],
+    [["odkey/ios-old/a.swift"], ["dev-any"]],
+  ]) {
+    const here = inFolders();
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const said = here.ok("task", "files", ...files, "--session", "s1");
+    assert.deepEqual(called(said), who, files.join(" "));
+    if (who.length > 1) assert.match(said, /one after the other/);
+    here.ok("task", "cancel", "enough", "--session", "s1");
+  }
+});
+
+test("the brief says which folders are for each agent when a step picks more than one", () => {
+  const areas = [{ dir: "/", technology: "node" }, ...AREAS];
+  const briefs = (...files) => {
+    const here = inFolders(byFolder(), areas);
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const said = here.ok("task", "files", ...files, "--session", "s1"), id = said.match(/tasks\/([^/]+)\/briefs/)[1];
+    return Object.fromEntries(called(said).map((who) => [who, read(here.root, `.toscanini/runtime/tasks/${id}/briefs/${who}.md`)]));
+  };
+  const both = briefs("odkey/ios/a.swift", "odkey/mac-agent/b.swift", "odkey/android", "package.json");
+  assert.deepEqual(Object.keys(both), ["dev-swift", "dev-kotlin", "dev-any"]);
+  const mine = { "dev-swift": "`odkey/ios/`, `odkey/mac-agent/`", "dev-kotlin": "`odkey/android/`", "dev-any": "`/`" };
+  for (const who of Object.keys(mine)) for (const [other, dirs] of Object.entries(mine)) {
+    assert.ok(both[who].includes(other === who ? `Do only the part of the task in ${dirs}.` : `- ${dirs}: ${agent(other).name}`), `${who} reads about ${other}`);
+  }
+  assert.doesNotMatch(briefs("odkey/ios", "odkey/mac-agent")["dev-swift"], /Your folders/, "with one agent all of it is theirs");
+});
+
+test("a task that goes back to Build brings who is for what was planned and for what changed", () => {
+  const here = inFolders();
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.put("odkey/android/a.kt", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-kotlin"]);
+  here.says("rev-kotlin", "Wrong.\nVERDICT: REJECT");
+  const again = here.ok("task", "next", "--session", "s1");
+  assert.deepEqual(called(again), ["dev-swift", "dev-kotlin"], "the planned folder still counts, though nothing changed there");
+  const id = again.match(/tasks\/([^/]+)\/briefs/)[1], brief = read(here.root, `.toscanini/runtime/tasks/${id}/briefs/dev-kotlin.md`);
+  assert.match(brief, /only the part of the task in `odkey\/android\/`/);
+  assert.match(brief, /From rev-kotlin\n\nWrong\./);
+  here.says("dev-swift", "VERDICT: APPROVE"); here.says("dev-kotlin", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-kotlin"]);
+  here.says("rev-kotlin", "VERDICT: APPROVE");
+  assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+});
+
+test("before the first Build only what was planned counts, and after it a step before Build sees the changes too", () => {
+  const plan_ = step("plan", team("plan"), "pick-one"), [build, review] = byFolder().steps;
+  for (const one of review.agents) one.onReject = "step:plan";
+  const here = inFolders(small([plan_, build, review]));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["plan-swift"]);
+  here.put("relay/notes.md", "x");
+  here.says("plan-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["dev-swift"]);
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php"]);
+  here.says("rev-php", "VERDICT: REJECT");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["plan-php", "plan-swift"]);
+});
+
+test("the paths of `task files` are read from the project or from the folder they are typed in", () => {
+  const here = inFolders();
+  here.put("odkey/ios/a.swift", "x"); here.put("odkey/ios/README.md", "x"); here.put("relay/a.php", "x"); here.put("README.md", "x");
+  symlinkSync(here.root, join(here.top, "link"));
+  const asked = (cwd, ...files) => {
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const out = here.run(["task", "files", ...files, "--session", "s1", "--target", here.root], { cwd });
+    const id = JSON.parse(read(here.root, ".toscanini/runtime/sessions/s1.json")).task, { planned } = JSON.parse(read(here.root, `.toscanini/runtime/tasks/${id}/task.json`));
+    here.ok("task", "cancel", "enough", "--session", "s1");
+    return { ...out, planned, who: called(out.stdout) };
+  };
+  const ios = join(here.root, "odkey/ios");
+  for (const [cwd, typed, path, who] of [
+    [here.root, join(here.root, "odkey/ios/a.swift"), "odkey/ios/a.swift", ["dev-swift"]],
+    [here.root, join(here.top, "link/odkey/ios/New.swift"), "odkey/ios/New.swift", ["dev-swift"]],
+    [here.root, here.root, ".", ["dev-php", "dev-swift", "dev-kotlin"]],
+    [here.root, "/", ".", ["dev-php", "dev-swift", "dev-kotlin"]],
+    [ios, "a.swift", "odkey/ios/a.swift", ["dev-swift"]],
+    [ios, "New.swift", "odkey/ios/New.swift", ["dev-swift"]],
+    [ios, ".", "odkey/ios", ["dev-swift"]],
+    [ios, "../android/", "odkey/android", ["dev-kotlin"]],
+    [ios, "README.md", "odkey/ios/README.md", ["dev-swift"]],
+    [ios, "relay/a.php", "relay/a.php", ["dev-php"]],
+    [ios, "relay/new/b.php", "relay/new/b.php", ["dev-php"]],
+    [ios, "odkey/ios/New.swift", "odkey/ios/New.swift", ["dev-swift"]],
+    [here.top, "relay/a.php", "relay/a.php", ["dev-php"]],
+  ]) {
+    const out = asked(cwd, typed);
+    assert.deepEqual([out.planned, out.who], [[path], who], `${typed} in ${cwd}: ${out.stderr}`);
+  }
+  for (const typed of [join(here.top, "other/a.swift"), "../other/a.swift", `${here.root}-old/a.swift`, ""]) {
+    const out = asked(here.root, "odkey/ios/a.swift", typed);
+    assert.equal(out.status, 1, typed);
+    assert.match(out.stderr, typed ? /is outside the project/ : /Name the files/);
+    assert.equal(out.planned, null, "nothing of it is kept");
+  }
+});
+
+test("a path below a file, and a pattern in place of a folder, are planned paths too", () => {
+  for (const [typed, who] of [["app.js/new", ["dev-any"]], ["odkey/**", ["dev-swift", "dev-kotlin"]], ["odkey/*", ["dev-swift", "dev-kotlin"]], ["odkey/**/*.kt", ["dev-swift", "dev-kotlin"]], ["odkey/ios/**", ["dev-swift"]], ["odkey/ios/*.swift", ["dev-swift"]], ["*.md", ["dev-any"]]]) {
+    const here = inFolders();
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    assert.deepEqual(called(here.ok("task", "files", typed, "--session", "s1")), who, typed);
+  }
+  const { technologies } = touched(AREAS, ["odkey/**", "odkey/**/"]);
+  assert.deepEqual(technologies, ["swift", "kotlin"], "nothing of it is outside the folders");
+  const screens = started(small([step("plan", [agent("ui", { when: { globs: ["**/*.tsx"] } })]), step("build", [agent("dev", { edits: true })])]));
+  screens.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(screens.ok("task", "files", "src/*.tsx", "--session", "s1")), ["ui"], "the pattern itself still counts");
+});
+
+test("in a step where all run, a planned folder brings who is for a folder inside it, and nobody gets a part", () => {
+  const together = byFolder();
+  together.steps[0].mode = "together";
+  const here = inFolders(together, [{ dir: "/", technology: "node" }, ...AREAS]);
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  const said = here.ok("task", "files", "odkey", "--session", "s1"), id = said.match(/tasks\/([^/]+)\/briefs/)[1];
+  assert.deepEqual(called(said), ["dev-swift", "dev-kotlin", "dev-any"]);
+  assert.doesNotMatch(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/dev-swift.md`), /Your folders/);
+});
+
+test("outside Git the planned files also decide who reviews", () => {
+  const here = inFolders();
+  rmSync(join(here.root, ".git"), { recursive: true });
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-swift"]);
+  here.says("rev-swift", "VERDICT: REJECT");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["dev-swift"]);
+});
+
+test("why someone stays out is true for each folder", () => {
+  const flow = byFolder(), [build] = flow.steps, docs = agent("docs", { when: { globs: ["docs/**"] } }), odd = agent("odd", { when: { technologies: ["swift"], globs: ["relay/**", "x/**"] } });
+  build.agents.push(docs, odd);
+  const why = (one, ...files) => whyOut({ ...flow, types: [] }, build, one, { type: null, ...touched(AREAS, files) });
+  assert.equal(why(docs, "docs/a.md", "odkey/ios/a"), "no changed file matches docs/** in the folders it could be picked for");
+  assert.equal(why(odd, "relay/a.php", "odkey/ios/a"), "no changed file matches relay/** or its other 1 patterns in the folders it could be picked for");
+  assert.equal(why(docs, "odkey/ios/a"), "no changed file matches docs/**");
+  assert.equal(why(odd, "x/a", "odkey/android/a"), "only for swift, and files outside the folders add nobody here");
+  assert.equal(why(build.agents[3], "relay/a.php", "odkey/ios/a"), "only one agent runs in build for each folder");
+  assert.equal(why(build.agents[3], "relay/a.php"), "only one agent runs in build");
+});
+
+/** `byFolder` with a Review where all run. `general` says whether each step has the agent for any technology. */
+const reviewed = (general = true) => {
+  const flow = byFolder();
+  flow.steps[1].mode = "together";
+  if (!general) for (const step_ of flow.steps) step_.agents.pop();
+  return flow;
+};
+
+test("a file outside the folders brings the general agent, planned and then real", () => {
+  for (const [files, dev, rev, out] of [
+    [["odkey/docs/protocol.md"], ["dev-any"], ["rev-any"], /rev-php \(only for laravel\)/],
+    [["odkey/docs/protocol.md", "relay/a.php"], ["dev-php"], ["rev-php", "rev-any"], /rev-swift \(only for swift\)/],
+  ]) {
+    const here = inFolders(reviewed());
+    assert.match(here.ok("task", "start", "Work", "--type", "feature", "--session", "s1"), /A file outside all of them is of no known technology/);
+    assert.deepEqual(called(here.ok("task", "files", ...files, "--session", "s1")), dev);
+    for (const file of files) here.put(file, "x");
+    here.says(dev[0], "VERDICT: APPROVE");
+    const review = here.ok("task", "next", "--session", "s1");
+    assert.deepEqual(called(review), rev);
+    assert.match(review, out);
+    for (const id of rev) here.says(id, "VERDICT: APPROVE");
+    assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+  }
+});
+
+test("an agent for a technology still joins for a file outside the folders that its own pattern matches", () => {
+  const flow = reviewed();
+  for (const step_ of flow.steps) step_.agents[2].when.globs.push("odkey/docs/**");
+  const who = (step_, ...files) => joining(step_, { type: null, ...touched(AREAS, files) }).map((one) => one.id), [build, review] = flow.steps;
+  assert.deepEqual(who(build, "odkey/docs/a.md"), ["dev-kotlin"]);
+  assert.deepEqual(who(review, "odkey/docs/a.md"), ["rev-kotlin", "rev-any"]);
+  assert.deepEqual(who(review, "odkey/docs/a.md", "relay/a.php"), ["rev-php", "rev-kotlin", "rev-any"]);
+  assert.deepEqual(who(review, "README.md"), ["rev-any"]);
+  assert.deepEqual(who(build, "odkey/docs/a.md", "relay/a.php"), ["dev-php"], "beside a folder, a file outside adds nobody to a step that picks");
+});
+
+test("where a file outside the folders would leave a step with nobody, any technology counts", () => {
+  const here = inFolders(reviewed(false));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  const build = here.ok("task", "files", "README.md", "--session", "s1");
+  assert.deepEqual(called(build), ["dev-php"]);
+  assert.match(build, /dev-swift \(only one agent runs in build\)/);
+  here.put("README.md", "x");
+  here.says("dev-php", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php", "rev-swift"]);
+
+  const task = (type) => ({ type, ...touched(AREAS, ["README.md"]) }), [step_] = byFolder().steps;
+  step_.agents[3].when.skips = ["small-fix"];
+  assert.deepEqual([null, "feature", "small-fix"].map((type) => joining(step_, task(type))[0].id), ["dev-any", "dev-any", "dev-php"], "each type of work apart");
+});
+
+test("a file outside the folders calls nobody more in a task that touches a folder", () => {
+  const { steps: [build, review] } = reviewed(false), flow = small([build, review]);
+  for (const step_ of flow.steps) step_.agents = step_.agents.slice(0, 1);
+  for (const files of [["odkey/ios/a.swift"], ["odkey/ios/a.swift", "README.md"]]) for (const step_ of flow.steps) {
+    const task = { type: null, ...touched(AREAS, files) };
+    assert.deepEqual(joining(step_, task), [], `${step_.id}: ${files}`);
+    assert.equal(whyOut(flow, step_, step_.agents[0], task), "only for laravel");
+  }
+  assert.deepEqual(joining(review, { type: null, ...touched(AREAS, ["README.md"]) }).map((one) => one.id), ["rev-php"]);
+});
+
+test("nobody is said to have missed files that are for no technology", () => {
+  const here = inFolders(reviewed(false));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["dev-swift"]);
+  here.put("README.md", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  for (const id of called(here.ok("task", "next", "--session", "s1"))) here.says(id, "VERDICT: APPROVE");
+  const done = here.ok("task", "next", "--session", "s1");
+  assert.match(done, /The task is finished/);
+  assert.doesNotMatch(done, /but the files that changed/);
+});
+
+test("an agent that changes code knows whether it is the only one in its step", () => {
+  const text = (...agents) => agentText(small(), step("build", agents), agents[0], { areas: [], skills: {} });
+  const alone = /You are the only one who changes product code/, beside = /Another agent may change product code in this step too/;
+  const one = text(agent("a", { edits: true }), agent("b")), two = text(agent("a", { edits: true }), agent("b", { edits: true }));
+  assert.match(one, alone); assert.doesNotMatch(one, beside);
+  assert.match(two, beside); assert.doesNotMatch(two, alone);
+  const reader = text(agent("a"), agent("b", { edits: true }), agent("c", { edits: true }));
+  assert.match(reader, /Do not change product code/); assert.doesNotMatch(reader, beside);
+});
+
+test("a task where nothing changed does not blame anyone for staying out", () => {
+  const here = inFolders();
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  const [who, ...more] = called(here.ok("task", "next", "--session", "s1"));
+  assert.deepEqual([who, more], ["rev-php", []], "with no changed file, all the technologies count");
+  here.says(who, "VERDICT: APPROVE");
+  assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+});
+
+test("the files are asked for technologies only when they can change who joins", () => {
+  const php = agent("php", { edits: true, when: { technologies: ["laravel"] } }), any = agent("any", { edits: true }), relay = { dir: "relay/", technology: "laravel" };
+  const start = (areas, ...agents) => { const here = inFolders(small([step("build", agents, "pick-one")]), areas); return [here, here.ok("task", "start", "Work", "--type", "feature", "--session", "s1")]; };
+  for (const [areas, agents, who] of [
+    [[], [php, any], ["php", "any"]],
+    [[{ dir: "/", technology: "laravel" }], [php, any], ["php"]],
+    [[{ dir: "./", technology: "laravel" }, relay], [php, any], ["php"]],
+    [[relay], [php, agent("php2", { edits: true, when: { technologies: ["laravel"] } })], ["php"]],
+    [[relay], [php, agent("small", { when: { skips: ["feature"] } })], ["php"]],
+    [[relay], [agent("swift", { when: { technologies: ["swift"] } }), any], ["any"]],
+  ]) assert.deepEqual(called(start(areas, ...agents)[1]), who, JSON.stringify([areas, agents.map((one) => one.id)]));
+  for (const areas of [[relay], [relay, { dir: "sdk/", technology: "laravel" }]]) for (const [file, who] of [["docs/a.md", ["any"]], ["relay/a.php", ["php"]]]) {
+    const [here, asked] = start(areas, php, any);
+    assert.match(asked, /toscanini task files[\s\S]*`relay\/` \(laravel\)/);
+    assert.deepEqual(called(here.ok("task", "files", file, "--session", "s1")), who);
+  }
+  const off = inFolders(small([step("plan", [agent("php", { when: { technologies: ["laravel"], skips: ["small-fix"] } }), agent("any")]), step("build", [agent("dev", { edits: true })])]));
+  assert.deepEqual(called(off.ok("task", "start", "Work", "--type", "small-fix", "--session", "s1")), ["any"], "nobody on for this type depends on it");
+  const here = inFolders();
+  rmSync(join(here.root, ".git"), { recursive: true });
+  assert.match(here.ok("task", "start", "Work", "--type", "feature", "--session", "s1"), /toscanini task files/, "also outside Git");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["dev-swift"]);
+});
+
+test("a task of a project with one technology, started before the files were asked, goes on after Build", () => {
+  const flow = reviewed(), areas = [{ dir: "relay/", technology: "laravel" }];
+  for (const [inGit, file, who] of [[true, "docs/a.md", ["rev-any"]], [true, null, ["rev-php", "rev-any"]], [false, "docs/a.md", ["rev-any"]]]) {
+    const here = inFolders(flow, areas);
+    if (!inGit) rmSync(join(here.root, ".git"), { recursive: true });
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const id = JSON.parse(read(here.root, ".toscanini/runtime/sessions/s1.json")).task, path = `.toscanini/runtime/tasks/${id}/task.json`;
+    // As 0.10.7 left it: the first of the list joined and nobody was asked.
+    here.put(path, JSON.stringify({ ...JSON.parse(read(here.root, path)), needs: null, planned: null, joined: ["dev-php"] }));
+    if (file) here.put(file, "x");
+    here.says("dev-php", "VERDICT: APPROVE");
+    let review = here.ok("task", "next", "--session", "s1");
+    if (!inGit) { assert.match(review, /toscanini task files/); review = here.ok("task", "files", file, "--session", "s1"); }
+    assert.deepEqual(called(review), who);
+    for (const one of who) here.says(one, "VERDICT: APPROVE");
+    assert.match(here.ok("task", "next", "--session", "s1"), /The task is finished/);
+  }
+});
+
+test("a planned folder matches a pattern without its last slash, there or not yet", () => {
+  for (const name of ["odkey/android", "./odkey/android/"]) for (const exists of [true, false]) {
+    const here = started(small([step("plan", [agent("kotlin", { when: { globs: ["odkey/android/**"] } })]), step("build", [agent("dev", { edits: true })])]));
+    if (exists) here.put("odkey/android/App.kt", "x");
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    assert.deepEqual(called(here.ok("task", "files", name, "--session", "s1")), ["kotlin"]);
+  }
+  const here = started(small([step("plan", [agent("ui", { when: { globs: ["app.js/**"] } })]), step("build", [agent("dev", { edits: true })])]));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "app.js", "--session", "s1")), ["dev"], "a file is not a folder");
+});
+
+test("the files of a task say which technologies count", () => {
+  const nested = [{ dir: "/", technology: "laravel" }, { dir: "app", technology: "react" }, { dir: "app/", technology: "node" }, { dir: "app/ios", technology: "swift" }];
+  const seen = (areas, files) => { const { technologies, places } = touched(areas, files); return [technologies, places?.map((place_) => place_.technologies.join("+"))]; };
+  assert.deepEqual(seen(nested, ["app/ios/a.swift"]), [["swift"], ["swift"]]);
+  assert.deepEqual(seen(nested, ["app/a.js"]), [["react", "node"], ["react+node"]]);
+  assert.deepEqual(seen(nested, ["a.php"]), [["laravel"], ["laravel"]]);
+  assert.deepEqual(seen(nested, ["app/"]), [["react", "node", "swift"], ["react+node", "swift"]]);
+  assert.deepEqual(seen([{ dir: "/", technology: "node" }, ...AREAS], ["odkey"]), [["swift", "kotlin"], ["swift", "swift", "kotlin"]], "the top is not one of the folders inside");
+  assert.deepEqual(seen(AREAS, ["README.md", "relay/a.php"]), [["laravel"], ["laravel"]]);
+  assert.deepEqual(seen(AREAS, ["README.md"]), [[], []]);
+  assert.deepEqual(touched(AREAS, ["README.md", "relay/a.php"]).outside, { files: ["README.md"], technologies: ["laravel", "swift", "kotlin"] });
+  for (const [areas, files] of [[AREAS, ["relay/a.php"]], [nested, ["README.md"]], [AREAS, null], [[], ["a"]]]) assert.ok(!touched(areas, files).outside, "nothing is outside");
+  for (const files of [null, []]) assert.deepEqual(touched(AREAS, files), { technologies: ["laravel", "swift", "kotlin"], files });
+  assert.deepEqual(touched([], ["a"]), { technologies: null, files: ["a"] });
+});
+
 test("without hooks the verdicts are declared, and the report says so", () => {
   const here = place();
   here.studio((store) => store.createFlow(small()));
@@ -788,6 +1139,16 @@ test("the screen and the project agree about who joins", { skip: Number(process.
     const task = { type, technologies, files };
     assert.deepEqual(joining(place_, task).map((item) => item.id), model.joining(place_, task).map((item) => item.id));
     for (const item of place_.agents) if (!joining(place_, task).includes(item)) assert.ok(whyOut(flow, place_, item, task));
+  }
+  const flow = byFolder(), odd = agent("odd", { when: { technologies: ["swift"], globs: ["relay/**"] } });
+  flow.types = []; flow.steps[0].agents.push(odd);
+  assert.equal(model.reason(flow, flow.steps[0], odd, { type: null, ...touched(AREAS, ["relay/a.php", "odkey/ios/a"]) }), "only if relay/** changes in the folders it could be picked for");
+  const docs = agent("docs", { when: { technologies: ["kotlin"], globs: ["docs/**"] } }), only = { ...flow.steps[0], agents: flow.steps[0].agents.filter((one) => one.when.technologies) };
+  assert.equal(model.reason(flow, flow.steps[0], docs, { type: null, ...touched(AREAS, ["docs/a.md", "relay/a.php"]) }), "only for Kotlin, and files outside the folders add nobody here");
+  for (const mode of ["pick-one", "together"]) for (const files of [["docs/a.md"], ["docs/a.md", "relay/a.php"], ["odkey/ios/a.swift"], ["odkey/ios/a.swift", "relay/a.php"], ["odkey"], ["README.md"], ["README.md", "odkey/android/a.kt"], [], null]) for (const place_ of [...flow.steps, only, { ...only, agents: only.agents.slice(0, 1) }, { ...only, agents: [...only.agents, docs] }]) {
+    const task = { type: null, ...touched(AREAS, files) }, at = { ...place_, mode }, picked = joining(at, task);
+    assert.deepEqual(picked.map((item) => item.id), model.joining(at, task).map((item) => item.id));
+    for (const item of at.agents) { assert.ok(model.reason(flow, at, item, task)); if (!picked.includes(item)) assert.ok(whyOut(flow, at, item, task)); }
   }
 });
 
