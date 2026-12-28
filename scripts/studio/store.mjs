@@ -87,6 +87,14 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   // The dates are all written the same way, so their order as plain text is their order.
   const lessons = () => records.list("lesson").map(lessonFrom).sort((a, b) => (a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : 0));
 
+  /** Now, or the next millisecond that no lesson has: two written at the same moment keep their order. */
+  function freeMoment() {
+    const taken = new Set(lessons().map(({ addedAt }) => addedAt));
+    let at = Date.now();
+    while (taken.has(new Date(at).toISOString())) at += 1;
+    return new Date(at).toISOString();
+  }
+
   function flowRev(id) {
     const { rev, ...flow } = records.get("flow", id).body;
     return revOf(rev, flow, records.list("agent", id).map(({ body }) => body));
@@ -265,7 +273,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       });
     },
     /** Without a `project`, the lesson counts in every project this teammate works in. */
-    addLesson: ({ member, text, project }) => together(() => writeLesson(freeId("lesson", "lesson"), { member, text, project, addedAt: new Date().toISOString() })),
+    addLesson: ({ member, text, project }) => together(() => writeLesson(freeId("lesson", "lesson"), { member, text, project, addedAt: freeMoment() })),
     saveLesson: (id, value, rev) => together(() => {
       const current = readLesson(id);
       checkRev(current.rev, rev);
