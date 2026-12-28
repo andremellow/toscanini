@@ -45,3 +45,9 @@ From pull request 10, P2. Deleting did not give the place back, and one item ove
 Two things are found only by using the product. Measure with a lot of data, about a thousand of each thing, and with a large text in one of them. Open the same account in two windows and on two computers, change something in one, wait, and look at the other.
 
 Found before the merge of pull request 10. The code reviewers missed that two windows of one account did not follow each other; only QA saw it.
+
+## A project can still run an older copy of what is shared
+
+A project keeps its own locked copy of the flow and takes a new version only when it accepts it. Anything that counts, lists, warns or deletes across projects must read what each project really runs, not the shared version plus the project's changes. Test with three projects: one up to date, one a version behind, and one with changes of its own. The same goes for a teammate or a skill that changed meanwhile.
+
+From pull request 13, P2. A skill still used by a project that was a version behind disappeared from the list of skills in use. The reviewers read the shared flow and the changes, and no situation asked about the version behind.

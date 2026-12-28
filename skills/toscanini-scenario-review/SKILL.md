@@ -25,6 +25,7 @@ For each one, follow the code step by step with concrete values and write what t
 - The person chose one side. Run the next command, the next session and the next update. Does the choice still hold? What finally ends it?
 - What is remembered about "last time"? After every path that writes, is that memory right for each side, or does it describe only one of them?
 - The same command twice in a row. The second time must change nothing.
+- Something is shared and each user of it keeps a copy. One copy is a version behind, one has its own changes. Does what counts, lists, warns or deletes read what each one really uses?
 
 **Where it starts**
 - A new computer: the repository is there, everything kept outside it is not. And the opposite: the local data is there, the repository's part is not.
