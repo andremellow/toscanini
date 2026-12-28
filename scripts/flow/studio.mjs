@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { apply, checkRuntime, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+import { apply, checkRuntime, compare, flowDigest, leftovers, plan, projectConfig, readFlow, readLock } from "./project.mjs";
 import { technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
@@ -35,6 +35,10 @@ export async function withStudio(work) {
   try { return await work(store); } finally { store.close?.(); }
 }
 export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items.filter(({ path }) => path), ...options });
+/** Plans and writes, and plans again when a task started meanwhile. */
+export async function bring(root, config, store, studio, options) {
+  for (;;) { const next = await planned(root, config, store, options); if (apply(root, next, studio)) return next; }
+}
 
 // What the people of the team have learned stays on this computer: it goes into the brief of a task, never into the repository.
 const lessonsFile = (root) => inside(root, ".toscanini/runtime/lessons.json");
@@ -69,11 +73,10 @@ async function freshenNow(store, root, project) {
   const studio = studioConfig(store, project), state = compare(root, studio);
   keepLessons(root, store.projectFlow(project.id));
   if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
-  // A newer Toscanini may write these files in a better way, even when the flow is the same.
-  if (state !== "studio" && !newer(version, readLock(root)?.toscanini)) return "";
+  // A newer Toscanini may write these files in a better way, even when the flow is the same, and a task that ended may have left agents.
+  if (state !== "studio" && !newer(version, readLock(root)?.toscanini) && !leftovers(root)) return "";
   const skills = () => Object.entries(readLock(root)?.skills ?? {}).map(([key, { title }]) => ({ name: skillName(key), title }));
-  const before = skills(), next = await planned(root, state === "studio" ? studio : readFlow(root), store);
-  apply(root, next, studio);
+  const before = skills(), next = await bring(root, state === "studio" ? studio : readFlow(root), store, studio);
   // One that could not be copied is still used, and one changed by hand is still here. Each has its own note.
   const used = skillRefs(next.config.flow, technologiesOf(next.config.areas)).map(({ id }) => skillName(id));
   const now = [...used, ...skills().map(({ name }) => name)], gone = [...new Set(before.filter(({ name }) => !now.includes(name)).map(({ title }) => title))];

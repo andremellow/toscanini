@@ -5,11 +5,11 @@
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, posix, relative as from, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { agentsIn, canBlock, joining, technologiesOf, whyOut } from "./join.mjs";
-import { digest, git, inside, json, locked, PREFIX, readJson, write } from "./common.mjs";
+import { agentsIn, canBlock, joining, matches, technologiesOf, whyOut } from "./join.mjs";
+import { digest, git, inside, json, locked, PREFIX, readJson, real, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 
@@ -66,19 +66,33 @@ function log(root, task, agent, state, summary) {
 // ---- what changed in the project
 
 const OURS = /^(\.toscanini\/|\.claude\/(agents\/toscanini-|settings\.json$)|\.codex\/(agents\/toscanini-|hooks\.json$))/;
-const hashOf = (path) => { try { return statSync(path).isFile() ? digest(readFileSync(path)) : "folder"; } catch { return "gone"; } };
+/** A link that leads out of the project is only where it leads: nothing is read through it. */
+function hashOf(root, path) {
+  const full = join(root, path);
+  try {
+    if (lstatSync(full).isSymbolicLink()) try { inside(root, path); } catch { return `link to ${readlinkSync(full)}`; }
+    return statSync(full).isFile() ? digest(readFileSync(full)) : "folder";
+  } catch { return "gone"; }
+}
 const listed = (out) => (out ?? "").split("\0").filter(Boolean);
 
 function dirty(root, base) {
   const changed = git(root, ["diff", "--name-only", "--no-renames", "-z", base ?? "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--"]);
   if (changed === null) return null;
   const files = [...new Set([...listed(changed), ...listed(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))])].filter((path) => !OURS.test(path)).sort();
-  return Object.fromEntries(files.map((path) => [path, hashOf(join(root, path))]));
+  return Object.fromEntries(files.map((path) => [path, hashOf(root, path)]));
 }
 /** The files this task changed, with their content now. Null outside Git, where nobody can tell. */
 function changed(root, task) {
   const all = task.git ? dirty(root, task.base) : null;
-  return all && Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
+  if (!all) return null;
+  // What was already changed before the task and is not anymore: put back, deleted, or only ignored now, and then it is the same.
+  for (const path of Object.keys(task.before)) if (!(path in all)) {
+    // Git writes the folder of another repository with a "/" at the end.
+    const name = path.replace(/\/$/, ""), folder = posix.dirname(name);
+    try { if (folder !== ".") inside(root, folder); all[path] = hashOf(root, name); } catch { all[path] = "gone"; }
+  }
+  return Object.fromEntries(Object.entries(all).filter(([path, hash]) => task.before[path] !== hash));
 }
 
 // ---- moving through the steps
@@ -89,9 +103,27 @@ export const findAgent = (task, id) => agentsIn(task.flow).find((agent) => agent
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
+/** What is not there yet is a file only when its name ends like one: "v2.0", "Shop.Api" and "[...slug]" are folders. */
+function isFolder(root, path) {
+  try { return statSync(inside(root, path)).isDirectory(); } catch { return !/^\.[a-z][a-z0-9]*$/.test(extname(path)); }
+}
+/** The files the task says it will change. For a folder nobody knows which ones, so it counts as one file for each pattern that can match in it. */
+function expected(root, task) {
+  const globs = agentsIn(task.flow).flatMap((agent) => agent.when.globs ?? []);
+  // A path can be written in many ways, and through a link it has two names.
+  const names = (named) => { const both = [resolve(root, named), real(resolve(root, named))].map((full) => from(root, full)), within = both.filter((path) => !path.startsWith("..") && !isAbsolute(path)); return new Set(within.length ? within : both); };
+  return task.planned.flatMap((named) => [...names(named)].flatMap((name) => {
+    const path = posix.resolve("/", name.split(sep).join("/")).slice(1);
+    if (path && !/[\\/]$/.test(named) && !isFolder(root, path)) return [path];
+    // The folder can be at any place of the pattern, so each end of the pattern is tried after it.
+    const ends = (glob) => glob.split("/").map((_, at, parts) => [path, ...parts.slice(at)].filter(Boolean).join("/").replace(/\*+|\?/g, "x"));
+    return [path || ".", ...globs.flatMap((glob) => ends(glob).filter((file) => matches(glob, file)))];
+  }));
+}
+
 function facts(root, task) {
   // Before code is written there is no diff, so the files are the ones the task says it will change.
-  const files = task.at <= buildAt(task.flow) ? task.planned : task.git ? Object.keys(changed(root, task)) : task.planned;
+  const files = task.git && task.at > buildAt(task.flow) ? Object.keys(changed(root, task)) : task.planned && expected(root, task);
   return { type: task.type, technologies: task.areas.length ? technologiesOf(task.areas) : null, files };
 }
 
@@ -202,9 +234,18 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
   return task;
 }
 
-export function planFiles(root, task, files) {
+/** A path is read from the folder `at`, where the command ran. One that only exists from the top of the project is read from there. When it can be both, also as a new file beside others, it counts both ways. */
+function fromTop(root, at, path) {
+  const [here, top] = [at, root].map((folder) => resolve(folder, path)), within = (full) => full === root || full.startsWith(root + sep);
+  if (here === top || !within(at)) return [path];
+  const named = `${from(root, here) || "."}${/[\\/]$/.test(path) ? "/" : ""}`;
+  if (!top.startsWith(root + sep) || (existsSync(here) && !existsSync(top))) return [named];
+  return existsSync(top) && !existsSync(dirname(here)) ? [path] : [named, path];
+}
+
+export function planFiles(root, task, files, at = root) {
   if (!files.length) throw new Error("Name the files or folders you expect to change");
-  task.planned = [...new Set([...(task.planned ?? []), ...files])];
+  task.planned = [...new Set([...(task.planned ?? []), ...files.flatMap((path) => fromTop(root, at, path))])];
   // Somebody left out for the files may join now, if the step has not moved on.
   if (task.joined && task.at <= buildAt(task.flow) && !Object.keys(task.running).length && !task.joined.some((id) => task.results[id])) task.joined = null;
   return move(root, task);
@@ -337,7 +378,7 @@ Ask the person, with these findings in simple words, and end your turn. Do not d
   }
   if (task.needs === "files") return `${where}. Who joins depends on which files change.
 
-Look at the project, without changing anything, and name the files or folders you expect to change, existing or new:
+Look at the project, without changing anything, and name the files or folders you expect to change, existing or new. End a new folder with "/":
   toscanini task files <path> [<path>...]${flag}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
   for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));

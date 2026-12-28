@@ -12,7 +12,7 @@ import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFl
 import { connectWith } from "../studio/link.mjs";
 import { mapAgents, whole } from "../studio/changes.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
-import { adopt, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 
 const MANIFEST = ".toscanini/manifest.json";
@@ -44,7 +44,7 @@ function toolsFrom(value) {
     Without `force` in the options, the command does not have it for these files, so it is not offered. */
 function show({ changes, conflicts, problems = [] }, { force } = {}) {
   for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
-  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === undefined ? "" : "; --force replaces it"})`);
+  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === false ? "; --force replaces it" : ""})`);
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
@@ -115,9 +115,10 @@ export async function initCommand(args) {
     const now = look();
     if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
     if (!sameChanges(await planning(next.collected), next) || !sameChanges(classic(root) ? retireClassic(root) : null, old)) throw new Error(changed("written"));
-    if (old) apply(root, old);
+    // An AGENTS.md with nothing left stays, empty, when the flow writes it again: CLAUDE.md can be a link to it.
+    if (old) apply(root, { changes: old.changes.map((change) => (change.content === "" && next.uses.includes(change.path) ? { ...change, action: "update" } : change)) });
     // The earlier version had its part in files the flow also uses, so what is left is read again.
-    apply(root, old ? await planning(next.collected) : next);
+    if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
     const saved = !pick ? project ?? adopt(store, root, config)
       : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev)
@@ -156,11 +157,10 @@ export async function updateCommand(root, { dryRun, from, force }) {
     if (from === "studio" && !studio) throw new Error("This project is not in Studio on this computer. Run 'toscanini init'.");
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
     const useStudio = from ? from === "studio" : state === "studio";
-    const next = await planned(root, useStudio ? studio : readFlow(root), store, { force });
+    const config = useStudio ? studio : readFlow(root), next = dryRun ? await planned(root, config, store, { force }) : await bring(root, config, store, studio, { force });
     if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
     show(next, { force });
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
-    if (!dryRun) apply(root, next, studio);
   });
 }
 
@@ -200,7 +200,7 @@ export async function taskCommand(args) {
     if (action === "status") return `${task.title}: ${task.status}\n${tasks.report(task)}`;
     if (action === "next") return tasks.say(root, tasks.move(root, task));
     if (["finished", "cancelled"].includes(task.status)) throw new Error("This task is over. Start a new one.");
-    if (action === "files") return tasks.say(root, tasks.planFiles(root, task, rest));
+    if (action === "files") return tasks.say(root, tasks.planFiles(root, task, rest, process.cwd()));
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return "Cancelled."; }
     if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }

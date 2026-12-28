@@ -16,6 +16,9 @@ export function readJson(path, fallback = null) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
 }
 
+/** Where a path leads, through links, also when its last part is not there yet. */
+export const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
+
 export function write(path, content) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;

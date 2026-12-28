@@ -12,6 +12,7 @@ import { joining, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
+import { collectSkills } from "../scripts/flow/skills.mjs";
 import { REST, skillKey, withSkills } from "../scripts/studio/changes.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
@@ -1353,4 +1354,601 @@ test("agents that change code run one after the other, and the others at the sam
   assert.match(here.ok("task", "start", "Go", "--type", "feature", "--session", "s1"), /Start these agents now, one after the other in this order/);
   here.says("one", "VERDICT: APPROVE"); here.says("two", "VERDICT: APPROVE");
   assert.match(here.ok("task", "next", "--session", "s1"), /Start these agents now, at the same time/);
+});
+
+const CHECKS = { id: "toscanini:toscanini-verification", title: "Checks", source: "toscanini" }, CHECKER = ".claude/agents/toscanini-checker.md", READS = ".toscanini/skills/toscanini-verification/SKILL.md";
+const build = () => step("build", [agent("dev", { edits: true })]);
+const withChecker = () => small([build(), step("review", [agent("checker", { skill: CHECKS, onReject: "step:build" })])]);
+/** The project follows another flow from now on, as when it is chosen in Studio. */
+const follow = (here, steps) => here.studio((store) => { const flow = store.createFlow({ ...small(steps), name: "Next" }), project = store.projectAt(here.root); store.saveProject(project.id, { ...project, flow: flow.id, base: flow, changes: {} }, project.rev); });
+const there = (here, ...paths) => paths.map((path) => existsSync(join(here.root, path)));
+const begin = (here, session) => here.ok("task", "start", `Task ${session}`, "--type", "feature", "--session", session);
+
+test("an agent that a running task needs stays with its skill, and goes away after the task", () => {
+  const here = started(withChecker());
+  begin(here, "s1");
+  follow(here, [build()]);
+  const said = begin(here, "s2");
+  assert.match(said, /updated from Toscanini Studio/);
+  assert.doesNotMatch(said, /by hand|removed/);
+  for (const again of [["update"], ["update"], ["update", "--force"], ["update", "--dry-run"]]) {
+    assert.match(here.ok(...again), /up to date/);
+    assert.deepEqual(there(here, CHECKER, READS, ".codex/agents/toscanini-checker.toml"), [true, true, false], "only for the coding agent of the task");
+    assert.match(here.ok("doctor"), /Everything is in place/);
+  }
+  here.says("dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-checker/);
+  here.says("checker", "Broken.\nVERDICT: REJECT");
+  assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-dev/);
+  begin(here, "s3");
+  assert.deepEqual(there(here, CHECKER, READS), [true, true], "a rejection brings the task back to a step before");
+  here.ok("task", "cancel", "enough", "--session", "s1");
+  assert.match(begin(here, "s4"), /not used here anymore and were removed: Checks\./);
+  assert.deepEqual(there(here, CHECKER, READS), [false, false]);
+  assert.deepEqual([Object.keys(readLock(here.root).files).filter((path) => /checker|skills/.test(path)), readLock(here.root).skills], [[], {}]);
+  assert.match(here.ok("update"), /up to date/);
+});
+
+test("a task that waits for the person keeps its agents, one never finished does not stop updates, and remove takes all", () => {
+  const here = started(small([step("plan", [agent("checker", { skill: CHECKS })]), build()])), dev = ".claude/agents/toscanini-dev.md";
+  begin(here, "s1");
+  here.says("checker", "Which one?\nVERDICT: REJECT");
+  assert.match(here.ok("task", "next", "--session", "s1"), /until the person decides/);
+  // A record that cannot be read does not stop anything either.
+  here.put(".toscanini/runtime/tasks/broken/task.json", '{"id":"other","status":"open","flow":{"steps":3}}');
+  for (const words of ["Second words.", "Third words."]) {
+    follow(here, [step("build", [agent("dev", { edits: true, instructions: words })])]);
+    here.ok("update");
+    assert.match(read(here.root, dev), new RegExp(words));
+    assert.deepEqual(there(here, CHECKER, READS), [true, true]);
+  }
+  here.put(READS, "Mine.");
+  assert.match(here.ok("update", "--force"), /kept {3}\S+toscanini-verification\/SKILL\.md \(changed by hand\)/);
+  assert.equal(read(here.root, READS), "Mine.");
+  here.put(READS, read("skills/toscanini-verification/SKILL.md"));
+  assert.match(here.ok("remove", "--dry-run"), /remove \S+toscanini-checker\.md/);
+  here.ok("remove");
+  assert.deepEqual(there(here, CHECKER, READS, dev), [false, false, false]);
+});
+
+test("a coding agent left out by init keeps the files of its running task until it ends", () => {
+  const here = started(withChecker()), dev = ".claude/agents/toscanini-dev.md";
+  begin(here, "s1");
+  assert.doesNotMatch(here.ok("init", "--for", "codex", "--dry-run"), /remove \.claude\/agents/);
+  here.ok("init", "--for", "codex", "--yes");
+  assert.deepEqual(there(here, dev, CHECKER), [true, true]);
+  assert.match(here.ok("doctor"), /Everything is in place/);
+  here.ok("task", "cancel", "enough", "--session", "s1");
+  begin(here, "s2");
+  assert.deepEqual(there(here, dev, CHECKER, ".codex/agents/toscanini-checker.toml"), [false, false, true]);
+});
+
+test("init writes nothing when a task that needs an agent ends before the yes", { skip: noTerminal }, () => {
+  const here = started(withChecker());
+  begin(here, "s1");
+  assert.match(here.terminal(["init", "--for", "codex"], "y", () => here.ok("task", "cancel", "enough", "--session", "s1")), /changed before your answer, so nothing was written/);
+  assert.deepEqual(there(here, CHECKER), [true]);
+});
+
+test("an agent file changed by hand stays after its task too, and the next tasks do not write again for it", () => {
+  const here = started(withChecker());
+  begin(here, "s1");
+  here.put(CHECKER, "by hand");
+  follow(here, [build()]);
+  here.ok("update", "--force");
+  assert.equal(read(here.root, CHECKER), "by hand");
+  here.ok("task", "cancel", "enough", "--session", "s1");
+  assert.match(here.ok("update"), /kept {3}\S+toscanini-checker\.md/);
+  assert.doesNotMatch(begin(here, "s2"), /by hand/);
+  assert.match(here.ok("update", "--force"), /remove \S+toscanini-checker\.md/);
+});
+
+test("the skill of an agent that waits for its task is never replaced by another one with the same folder name", apart(async (root) => {
+  const names = ["x", "y"].flatMap((top) => ["SKILL.md", "more.md"].map((file) => `${top}/ui/${file}`)), web = gitHub(names), text = (top) => `Text of ${top}/ui/SKILL.md`;
+  const task = (status) => write(join(root, ".toscanini/runtime/tasks/one/task.json"), JSON.stringify({ id: "one", status, tool: "claude", flow: small([step("review", [agent("old")])]) }));
+  const skill = (id) => read(root, ".toscanini/skills", folderOf(root, id), "SKILL.md");
+  await update(root, web, [reader("old", onGitHub("x/ui"))]);
+  task("open");
+  for (const force of [false, true]) for (const again of [1, 2]) {
+    const { conflicts } = await update(root, web, [reader("new", onGitHub("y/ui"))], { force });
+    assert.deepEqual([conflicts, skill("old"), skill("new"), Object.keys(readLock(root).skills).length], [[], text("x"), text("y"), 2], `${force} ${again}`);
+    honest(root);
+  }
+  // The flow uses both again, in the other order. The one that waits still finds its own.
+  await update(root, web, [reader("new", onGitHub("y/ui")), reader("more", onGitHub("x/ui"))]);
+  assert.deepEqual([skill("old"), skill("new"), skill("more")], [text("x"), text("y"), text("x")]);
+  changed(root, `${folderOf(root, "old")}/more.md`);
+  const mine = `.toscanini/skills/${folderOf(root, "old")}/more.md`;
+  assert.deepEqual((await update(root, web, [reader("new", onGitHub("y/ui"))], { force: true })).conflicts, [mine]);
+  assert.deepEqual([skill("old"), read(root, ".toscanini/skills", folderOf(root, "old"), "more.md")], [text("x"), "Mine.\n"]);
+  task("finished");
+  await update(root, web, [reader("new", onGitHub("y/ui"))], { force: true });
+  assert.deepEqual([existsSync(join(root, CHECKER.replace("checker", "old"))), readdirSync(join(root, ".toscanini/skills")), skill("new")], [false, ["ui"], text("y")]);
+  honest(root);
+}));
+
+test("a skill in lock.json without files does not stop an update", apart(async (root) => {
+  const dir = ".toscanini/skills/ui", { files, saved } = await collectSkills(small(), { root, previous: { [at("a").id]: { title: "ui", dir } }, reading: [dir] });
+  assert.deepEqual([files, saved], [{}, {}]);
+}));
+
+test("the skill of an agent that waits gets the new versions the flow gets", apart(async (root) => {
+  const web = versions();
+  await update(root, web, [reader("one", at("a")), reader("old", at("b"))]);
+  write(join(root, ".toscanini/runtime/tasks/one/task.json"), JSON.stringify({ id: "one", status: "open", tool: null, flow: small([step("review", [agent("old")])]) }));
+  for (const letter of ["a", "c", "c"]) {
+    await update(root, web, [reader("one", at(letter))]);
+    assert.deepEqual([within(root, folderOf(root, "one")), "SKILL.md" in within(root, folderOf(root, "old"))], [whole(letter), true]);
+    assert.equal(new Set(Object.values(readLock(root).skills).map(({ dir }) => dir)).size, Object.keys(readLock(root).skills).length);
+    honest(root);
+  }
+}));
+
+test("an agent that waits and the flow read the same folder, or each has its own entry in lock.json", apart(async (root) => {
+  const waits = (id) => write(join(root, ".toscanini/runtime/tasks/one/task.json"), JSON.stringify({ id: "one", status: "open", tool: null, flow: small([step("review", [agent(id)])]) }));
+  await update(root, versions(), [reader("one", at("a")), reader("old", at("a"))]);
+  waits("old");
+  await update(root, versions(), [reader("one", at("c"))]);
+  assert.deepEqual([folderOf(root, "one"), folderOf(root, "old"), within(root, "ui"), Object.keys(readLock(root).skills)], ["ui", "ui", whole("c"), [at("c").id]]);
+  waits("nobody");
+  const web = gitHub(["x/ui/SKILL.md", "y/ui/SKILL.md"]), [x, y] = ["x/ui", "y/ui"].map((path) => onGitHub(path));
+  await update(root, web, [reader("one", x), reader("last", y)], { force: true });
+  waits("last");
+  for (const again of [1, 2]) {
+    await update(root, web, [reader("one", y)]);
+    assert.deepEqual([folderOf(root, "one"), folderOf(root, "last"), Object.values(readLock(root).skills).map(({ dir }) => dir.split("/").at(-1)).sort()], ["ui", "ui-2", ["ui", "ui-2"]], `update ${again}`);
+    honest(root);
+  }
+}));
+
+test("a file that is a link stays a link, and its text is written once", () => {
+  for (const tools of ["codex", "claude", "claude,codex"]) for (const [link, target] of [["CLAUDE.md", "AGENTS.md"], ["AGENTS.md", "CLAUDE.md"]]) for (const mine of ["# Mine\n", ""]) {
+    const here = place({ [target]: mine || "\n" });
+    symlinkSync(target, join(here.root, link));
+    here.ok("init", "--yes", "--for", tools);
+    const first = read(here.root, target);
+    for (const again of [["update"], ["init", "--yes"], ["update", "--force"]]) {
+      here.ok(...again);
+      assert.equal(read(here.root, target), first, `${tools} ${link} ${again}`);
+      assert.match(here.ok("doctor"), /Everything is in place/);
+    }
+    assert.match(here.ok("update"), /up to date/);
+    assert.deepEqual([first.split("<!-- toscanini:flow:start -->").length, lstatSync(join(here.root, link)).isSymbolicLink()], [2, true]);
+    here.ok("remove");
+    if (mine) assert.deepEqual([read(here.root, target), lstatSync(join(here.root, link)).isSymbolicLink()], [mine, true]);
+    else assert.deepEqual([lstatSync(join(here.root, link), { throwIfNoEntry: false }), read(here.root, target)], [undefined, ""], "what the link led to stays");
+    here.ok("init", "--yes");
+  }
+});
+
+test("init --replace works where CLAUDE.md is a link to an AGENTS.md with only the earlier version's text", () => {
+  const here = place();
+  symlinkSync("AGENTS.md", join(here.root, "CLAUDE.md"));
+  here.ok("init", "--classic", "--yes");
+  here.ok("init", "--replace", "--yes");
+  assert.ok(lstatSync(join(here.root, "CLAUDE.md")).isSymbolicLink());
+  assert.match(read(here.root, "AGENTS.md"), /^<!-- toscanini:flow:start -->/);
+  assert.match(here.ok("doctor"), /Everything is in place/);
+});
+
+test("linked settings are written and removed where they are, and an agent file that is a link only loses the link", () => {
+  const here = place({ "config/claude.json": '{\n  "model": "x"\n}\n' });
+  mkdirSync(join(here.root, ".claude")); mkdirSync(join(here.root, ".codex"));
+  symlinkSync("../config/claude.json", join(here.root, ".claude/settings.json"));
+  here.put("config/codex.json", ""); symlinkSync("../config/codex.json", join(here.root, ".codex/hooks.json"));
+  here.ok("init", "--yes");
+  assert.match(read(here.root, "config/claude.json"), /toscanini/);
+  const qa = ".claude/agents/toscanini-qa.md";
+  renameSync(join(here.root, qa), join(here.root, "config/qa.md")); symlinkSync("../../config/qa.md", join(here.root, qa));
+  for (const path of [".claude/settings.json", ".codex/hooks.json", qa]) assert.ok(lstatSync(join(here.root, path)).isSymbolicLink(), path);
+  assert.match(here.ok("update"), /up to date/);
+  here.put("config/qa.md", "by hand"); here.ok("update", "--force");
+  assert.deepEqual([lstatSync(join(here.root, qa)).isSymbolicLink(), read(here.root, "config/qa.md")], [false, "by hand"]);
+  assert.match(read(here.root, qa), /You are /);
+  here.ok("remove");
+  assert.deepEqual([JSON.parse(read(here.root, "config/claude.json")), lstatSync(join(here.root, ".claude/settings.json")).isSymbolicLink()], [{ model: "x" }, true]);
+  assert.deepEqual([readdirSync(join(here.root, "config")), existsSync(join(here.root, ".codex"))], [["claude.json", "codex.json", "qa.md"], false]);
+});
+
+test("a skill copy that is a link to the person's own file never changes or removes that file", () => {
+  const mine = ".claude/skills/mine/SKILL.md", text = read(READS.replace(".toscanini/", ""));
+  const linked = (words) => { const here = started(withChecker()); here.put(mine, words); rmSync(join(here.root, READS)); symlinkSync(`../../../${mine}`, join(here.root, READS)); return here; };
+  const after = (here) => [read(here.root, mine), Boolean(lstatSync(join(here.root, READS), { throwIfNoEntry: false }))];
+  const task = linked(text), away = linked(text), forced = linked("Newer.");
+  assert.match(task.ok("update"), /up to date/);
+  follow(task, [build()]); begin(task, "s1");
+  assert.deepEqual(after(task), [text, false]);
+  away.ok("remove");
+  assert.deepEqual(after(away), [text, false]);
+  assert.match(forced.ok("update"), /kept {3}\S+SKILL\.md/);
+  forced.ok("update", "--force");
+  assert.deepEqual([...after(forced), read(forced.root, READS)], ["Newer.", true, text]);
+});
+
+const HOOK_FILES = { claude: ".claude/settings.json", codex: ".codex/hooks.json" }, linkOf = (here, path) => lstatSync(join(here.root, path), { throwIfNoEntry: false })?.isSymbolicLink();
+const hooksIn = (here, path) => [...new Set([...read(here.root, path).matchAll(/ hook (claude|codex)"/g)].map(([, tool]) => tool))].join();
+/** A project where one of the two files is a link to the other. */
+const oneFile = (link, start) => { const file = Object.values(HOOK_FILES).find((path) => path !== link), here = place({ [file]: start }); mkdirSync(join(here.root, link, "..")); symlinkSync(`../${file}`, join(here.root, link)); return { here, file }; };
+const steady = (here, why) => { assert.match(here.ok("doctor"), /Everything is in place/, why); assert.match(here.ok("update"), /up to date/, why); };
+const MODEL = '{\n  "model": "x"\n}\n';
+
+test("with one coding agent, a hooks file that is a link to the other one stays a link", () => {
+  for (const link of Object.values(HOOK_FILES)) for (const [tool, start] of [["claude", MODEL], ["codex", ""]]) {
+    const { here, file } = oneFile(link, start);
+    here.ok("init", "--yes", "--for", tool);
+    assert.deepEqual([hooksIn(here, file), linkOf(here, link)], [tool, true], `${link} ${tool}`);
+    assert.equal(read(here.root, file).includes("Bash(toscanini task:*)"), tool === "claude");
+    steady(here);
+    const other = tool === "claude" ? "codex" : "claude";
+    here.ok("init", "--yes", "--for", other);
+    assert.deepEqual([hooksIn(here, file), linkOf(here, link)], [other, true], "after a change of coding agent");
+    steady(here);
+    here.ok("remove");
+    assert.deepEqual([read(here.root, file), linkOf(here, link)], [start, start ? true : undefined]);
+  }
+});
+
+test("Claude Code and Codex together never share one hooks file, and both keep what the person had", () => {
+  for (const link of Object.values(HOOK_FILES)) for (const [start, first] of [["", ""], [MODEL, "claude"], ["{}", "codex"]]) {
+    const { here, file } = oneFile(link, start), why = `${link} ${start} ${first}`;
+    if (first) here.ok("init", "--yes", "--for", first);
+    here.ok("init", "--yes", "--for", "claude,codex");
+    for (const [tool, path] of Object.entries(HOOK_FILES)) assert.deepEqual([hooksIn(here, path), linkOf(here, path), read(here.root, path).includes('"model": "x"'), read(here.root, path).includes("Bash(toscanini")], [tool, false, start === MODEL, tool === "claude"], why);
+    steady(here, why);
+    if (first) { here.ok("init", "--yes", "--for", first); steady(here, why); here.ok("init", "--yes", "--for", "claude,codex"); }
+    // Linked again by hand: doctor says it and update makes two files again.
+    rmSync(join(here.root, link)); symlinkSync(`../${file}`, join(here.root, link));
+    assert.match(here.run(["doctor"]).stdout, /Toscanini's part of \S+ is missing or was changed/);
+    here.ok("update"); steady(here, why);
+    here.ok("remove");
+    for (const path of Object.values(HOOK_FILES)) if (start === MODEL) assert.equal(read(here.root, path), MODEL, why); else assert.deepEqual(there(here, path), [false], why);
+  }
+});
+
+test("when both hooks files are links, the one that leads to the other becomes a file", () => {
+  for (const [settings, hooks, cut] of [["../config/a.json", "../config/a.json", "codex"], ["../config/a.json", "../.claude/settings.json", "codex"], ["../.codex/hooks.json", "../config/a.json", "claude"]]) {
+    const here = place({ "config/a.json": MODEL });
+    for (const [tool, to] of [["claude", settings], ["codex", hooks]]) { mkdirSync(join(here.root, `.${tool}`)); symlinkSync(to, join(here.root, HOOK_FILES[tool])); }
+    here.ok("init", "--yes");
+    for (const [tool, path] of Object.entries(HOOK_FILES)) assert.deepEqual([hooksIn(here, path), linkOf(here, path)], [tool, tool !== cut], cut);
+    steady(here);
+  }
+});
+
+test("two hooks files separated by hand each lose what belongs to the other", () => {
+  for (const link of Object.values(HOOK_FILES)) for (const away of [false, true]) {
+    const { here, file } = oneFile(link, MODEL);
+    here.ok("init", "--yes", "--for", "claude");
+    const text = read(here.root, file); rmSync(join(here.root, link)); here.put(link, text);
+    if (!away) { here.ok("update"); steady(here); assert.deepEqual([hooksIn(here, HOOK_FILES.claude), read(here.root, HOOK_FILES.codex)], ["claude", MODEL]); }
+    here.ok("remove");
+    for (const path of Object.values(HOOK_FILES)) assert.equal(read(here.root, path), MODEL);
+  }
+});
+
+test("what a shared link leads to stays, empty, when remove leaves nothing", () => {
+  for (const [link, start] of [[HOOK_FILES.claude, ""], [HOOK_FILES.claude, "{}"], [HOOK_FILES.codex, ""], ["AGENTS.md", ""]]) {
+    const here = place({ "config/mine": start });
+    mkdirSync(join(here.root, link, ".."), { recursive: true }); symlinkSync(link.includes("/") ? "../config/mine" : "config/mine", join(here.root, link));
+    here.ok("init", "--yes"); steady(here); here.ok("remove");
+    assert.deepEqual([read(here.root, "config/mine"), linkOf(here, link)], ["", undefined], link);
+  }
+});
+
+test("a skill whose folder is a link loses only the link, and becomes a whole folder when it is written", () => {
+  const dir = ".toscanini/skills/toscanini-verification", original = read("skills/toscanini-verification/SKILL.md");
+  const linked = () => {
+    const here = started(withChecker());
+    mkdirSync(join(here.root, "mine")); renameSync(join(here.root, dir), join(here.root, "mine/skill")); symlinkSync("../../mine/skill", join(here.root, dir));
+    here.put("mine/skill/later.md", "Later."); steady(here);
+    return here;
+  };
+  const kept = (here) => [read(here.root, "mine/skill/SKILL.md"), read(here.root, "mine/skill/later.md"), linkOf(here, dir)];
+  const task = linked(), away = linked(), forced = linked(), edited = linked();
+  begin(task, "s1"); follow(task, [build()]); begin(task, "s2");
+  assert.deepEqual(kept(task), [original, "Later.", true], "a task needs it");
+  task.ok("task", "cancel", "enough", "--session", "s1"); begin(task, "s3");
+  assert.deepEqual(kept(task), [original, "Later.", undefined]);
+  steady(task);
+  away.ok("remove");
+  assert.deepEqual([...kept(away), ...there(away, ".toscanini/skills")], [original, "Later.", undefined, false]);
+  forced.put("mine/skill/SKILL.md", "Mine."); assert.match(forced.ok("update"), /kept/);
+  assert.deepEqual(kept(forced), ["Mine.", "Later.", true]);
+  forced.ok("update", "--force"); steady(forced);
+  assert.deepEqual([...kept(forced), read(forced.root, READS), readdirSync(join(forced.root, dir)).includes("later.md")], ["Mine.", "Later.", false, original, false]);
+  edited.put("mine/skill/SKILL.md", "Mine.");
+  assert.doesNotMatch(edited.ok("remove"), /kept/);
+  assert.deepEqual(kept(edited), ["Mine.", "Later.", undefined]);
+});
+
+test("a new version of a skill behind a link comes whole and leaves the folder it led to as it was", apart(async (root) => {
+  for (const inner of ["", "/docs"]) {
+    const dir = `.toscanini/skills/ui${inner}`, web = gitHub(["SKILL.md", "docs/a.md", "docs/b.md"].map((file) => `ui/${file}`)), skill = (...files) => gitHub(files.map((file) => `ui/${file}`));
+    const out = join(root, "mine"), all = () => readdirSync(out, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => [entry.name, read(entry.parentPath ?? entry.path, entry.name)]).sort();
+    await update(root, web, [reader("one", { ...onGitHub("ui"), id: "github:ui" })]);
+    renameSync(join(root, dir), out); symlinkSync(join(root, "mine"), join(root, dir));
+    writeFileSync(join(out, "later.md"), "Later.");
+    const before = all();
+    // Only one file is new, and one is gone.
+    const { conflicts } = await update(root, skill("SKILL.md", "docs/a.md", "docs/later.md"), [reader("one", { ...onGitHub("ui"), id: "github:ui", sha: "f".repeat(40) })]);
+    assert.deepEqual([conflicts, all(), lstatSync(join(root, dir)).isSymbolicLink()], [[], before, false], inner);
+    assert.deepEqual(readdirSync(join(root, ".toscanini/skills/ui"), { recursive: true }).sort(), ["SKILL.md", "docs", "docs/a.md", "docs/later.md"]);
+    assert.deepEqual(Object.keys(readLock(root).files).filter((path) => /skills/.test(path)).sort(), ["SKILL.md", "docs/a.md", "docs/later.md"].map((file) => `.toscanini/skills/ui/${file}`));
+    honest(root);
+    rmSync(root, { recursive: true }); mkdirSync(root);
+  }
+}));
+
+test("where the folder of all skills is a link, a skill that was there before stays the person's", () => {
+  const here = started(withChecker());
+  const first = () => { rmSync(join(here.root, ".toscanini/skills"), { recursive: true, force: true }); here.put("shared/toscanini-verification/SKILL.md", read("skills/toscanini-verification/SKILL.md")); here.put("shared/other/SKILL.md", "Other."); symlinkSync("../shared", join(here.root, ".toscanini/skills")); };
+  here.ok("remove"); mkdirSync(join(here.root, ".toscanini"), { recursive: true }); first();
+  here.ok("init", "--yes"); steady(here);
+  follow(here, [build()]); here.ok("update"); steady(here); here.ok("remove");
+  assert.deepEqual([read(here.root, "shared/toscanini-verification/SKILL.md"), read(here.root, "shared/other/SKILL.md")], [read("skills/toscanini-verification/SKILL.md"), "Other."]);
+  // A link for only this skill goes with it.
+  rmSync(join(here.root, ".toscanini/skills")); mkdirSync(join(here.root, ".toscanini/skills")); symlinkSync("../../shared/toscanini-verification", join(here.root, ".toscanini/skills/toscanini-verification"));
+  here.ok("init", "--yes", "--flow", "Small"); steady(here); here.ok("remove");
+  assert.deepEqual(there(here, "shared/toscanini-verification/SKILL.md", ".toscanini/skills"), [true, false]);
+  // What Toscanini wrote there itself is still taken away.
+  const mine = started(withChecker()); renameSync(join(mine.root, ".toscanini/skills"), join(mine.root, "shared")); symlinkSync("../shared", join(mine.root, ".toscanini/skills"));
+  steady(mine); follow(mine, [build()]); mine.ok("update");
+  assert.deepEqual([...there(mine, "shared/toscanini-verification"), linkOf(mine, ".toscanini/skills")], [false, true]);
+});
+
+test("a task that starts after the last look of init stops it, with nothing written", () => {
+  const here = started(withChecker()), args = ["task", "start", "First", "--type", "feature", "--session", "s1"];
+  // The first lock of the project that init takes is the one to write.
+  const late = `data:text/javascript,${encodeURIComponent(`import fs from "node:fs"; import { spawnSync } from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; const usual = fs.mkdirSync; fs.mkdirSync = (path, ...more) => { if (String(path).endsWith("runtime/.lock")) { fs.mkdirSync = usual; syncBuiltinESMExports(); const out = spawnSync(process.execPath, ${JSON.stringify(["--import", offline, cli, ...args])}, { encoding: "utf8" }); if (out.status) throw new Error(out.stderr); } return usual(path, ...more); }; syncBuiltinESMExports();`)}`;
+  const { status, stderr } = spawnSync(process.execPath, ["--import", offline, "--import", late, cli, "init", "--for", "codex", "--yes"], { cwd: here.root, encoding: "utf8", env: here.env });
+  assert.match(stderr, /changed before your answer, so nothing was written/); assert.notEqual(status, 0);
+  assert.deepEqual([...there(here, CHECKER), readLock(here.root).tools], [true, ["claude", "codex"]]);
+  here.ok("init", "--for", "codex", "--yes");
+  assert.deepEqual(there(here, CHECKER), [true]);
+});
+
+test("of a skill whose SKILL.md is a link only the skill is copied, and a linked folder comes whole", async () => {
+  const home = mkdtempSync(join(tmpdir(), "user-")), root = mkdtempSync(join(tmpdir(), "copy-")), file = (path, text) => write(join(home, path), text), link = (to, path) => symlinkSync(to, join(home, ".claude/skills", path));
+  file("notes/text.md", "One."); file("notes/private.txt", "x"); file("whole/SKILL.md", "Three."); file("whole/references/a.md", "a"); file("other/SKILL.md", "Two."); file("other/references/b.md", "b");
+  for (const name of ["one", "two"]) file(`.claude/skills/${name}/references/own.md`, "own");
+  link("../../../notes/text.md", "one/SKILL.md"); link("../../../other/SKILL.md", "two/SKILL.md"); link("../../whole", "three");
+  const ref = (name) => ({ id: `computer:${name}`, title: name, source: "computer" });
+  const { files, problems } = await collectSkills(small([step("build", ["one", "two", "three"].map((name) => agent(name, { skill: ref(name) })))]), { root, home });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(Object.fromEntries(Object.entries(files).map(([path, text]) => [path.slice(".toscanini/skills/".length), String(text)])), {
+    "one/SKILL.md": "One.", "one/references/own.md": "own", "two/SKILL.md": "Two.", "two/references/own.md": "own", "three/SKILL.md": "Three.", "three/references/a.md": "a",
+  });
+});
+
+test("naming a folder leaves out nobody who would join for a file in it", () => {
+  const globs = { screens: ["**/*.tsx"], styles: ["src/components/*.css"], deep: ["src/**/forms/*.ts"], server: ["server/**"], docs: ["*.md"] };
+  const here = started(small([step("plan", Object.entries(globs).map(([id, list]) => agent(id, { when: { globs: list } }))), build()]), { "src/components/a.ts": "a", "src/v1.2/a.ts": "a", "Makefile": "all:" });
+  const joins = (...paths) => {
+    here.ok("task", "start", "Look", "--type", "feature", "--session", "s1");
+    const next = here.ok("task", "files", ...paths, "--session", "s1");
+    here.ok("task", "cancel", "enough", "--session", "s1");
+    return Object.keys(globs).filter((id) => next.includes(`- toscanini-${id} `));
+  };
+  for (const path of ["src/components", "./src/components", "src/components/", "src//components", join(here.root, "src/components")]) assert.deepEqual(joins(path), ["screens", "styles", "deep"], path);
+  for (const path of [".", "./", here.root]) assert.deepEqual(joins(path), Object.keys(globs), path);
+  assert.deepEqual(joins("src/new"), ["screens", "deep"], "a folder that is not there yet");
+  assert.deepEqual(joins("src/v1.2"), ["screens", "deep"], "a folder with a dot in its name");
+  assert.deepEqual(joins("server/new.d/"), ["screens", "server"]);
+  assert.deepEqual(joins("./README.md"), ["docs"]);
+  assert.deepEqual(joins("src/components/b.css"), ["styles"], "a file is only that file");
+  assert.deepEqual(joins("Makefile"), []);
+  symlinkSync("server", join(here.root, "api")); mkdirSync(join(here.root, "server")); symlinkSync("shop", join(here.top, "again"));
+  assert.deepEqual(joins("api"), ["screens", "server"], "a link is also what it leads to");
+  for (const path of [join(here.top, "again/src/components"), "../shop/src/components"]) assert.deepEqual(joins(path), ["screens", "styles", "deep"], path);
+  assert.deepEqual(joins("../elsewhere"), ["screens"], "in doubt the agent joins");
+});
+
+test("where one agent runs, a folder brings only the most specific one", () => {
+  const here = started(small([step("build", [agent("dev", { edits: true }), agent("painter", { edits: true, when: { globs: ["**/*.tsx"] } })], "pick-one")]), { "src/a.ts": "a" });
+  begin(here, "s1");
+  const next = here.ok("task", "files", "src", "--session", "s1");
+  assert.match(next, /- toscanini-painter /);
+  assert.doesNotMatch(next, /- toscanini-dev /);
+});
+
+test("a change from before the task that is undone during it counts as changed", () => {
+  const steps = () => small([build(), step("review", [["screens", "tsx"], ["styles", "css"], ["texts", "md"], ["same", "txt"]].map(([id, end]) => agent(id, { when: { globs: [`**/*.${end}`] } })))]);
+  const here = started(steps(), { "page.tsx": "one\n", "read.md": "one\n", "left.txt": "one\n" });
+  here.put("page.tsx", "two\n"); here.put("new.css", "x"); rmSync(join(here.root, "read.md"));
+  // These two were there before too, and the task does nothing to them.
+  here.put("left.txt", "two\n"); here.put("draft.txt", "x");
+  begin(here, "s1"); here.ok("task", "files", "a.js", "--session", "s1");
+  here.git("checkout", "--", "page.tsx", "read.md"); rmSync(join(here.root, "new.css"));
+  here.put(".git/info/exclude", "draft.txt\n");
+  here.says("dev", "VERDICT: APPROVE");
+  const next = here.ok("task", "next", "--session", "s1");
+  for (const id of ["screens", "styles", "texts"]) { assert.match(next, new RegExp(`- toscanini-${id} `)); here.says(id, "VERDICT: APPROVE"); }
+  assert.match(next, /Staying out: same/);
+  here.put("page.tsx", "two\n");
+  assert.match(here.ok("task", "next", "--session", "s1"), /finished[\s\S]*Changed after the last step that edits code[^\n]*: page\.tsx\./);
+});
+
+test("a task that starts while another command waits for a skill keeps its agents", async () => {
+  // GitHub answers only when the file GO is there.
+  const slow = `data:text/javascript,${encodeURIComponent('import { existsSync, writeFileSync } from "node:fs"; const usual = fetch; globalThis.fetch = async (...given) => { writeFileSync(process.env.ASKED, ""); while (!existsSync(process.env.GO)) await new Promise((done) => setTimeout(done, 20)); return usual(...given); };')}`;
+  const flow = JSON.parse(read("studio/data/default-flow.json")), far = flow.steps.flatMap((item) => item.agents).find((item) => item.skill?.repo).skill;
+  for (const args of [["task", "start", "Second", "--type", "feature", "--session", "s2"], ["update"], ["update", "--from", "studio"]]) {
+    const here = started(withChecker()), env = { ...here.env, ASKED: join(here.top, "asked"), GO: join(here.top, "go") };
+    follow(here, [step("build", [agent("dev", { edits: true, skill: far })])]);
+    const child = spawn(process.execPath, ["--import", offline, "--import", slow, cli, ...args], { cwd: here.root, env });
+    let said = "";
+    for (const out of [child.stdout, child.stderr]) out.on("data", (part) => { said += part; });
+    const ended = new Promise((done) => child.on("close", done));
+    while (!existsSync(env.ASKED) && child.exitCode === null) await new Promise((done) => setTimeout(done, 20));
+    // This conversation cannot see Studio, so its task starts with the flow of the repository.
+    const first = spawnSync(process.execPath, ["--import", offline, cli, "task", "start", "First", "--type", "feature", "--session", "s1"], { cwd: here.root, encoding: "utf8", env: { ...here.env, TOSCANINI_HOME: join(here.top, "empty") } });
+    writeFileSync(env.GO, "");
+    assert.deepEqual([first.status, await ended], [0, 0], first.stderr + said);
+    assert.doesNotMatch(said, /removed|remove \.claude\/agents/);
+    assert.deepEqual(there(here, CHECKER, READS), [true, true], args.join(" "));
+    assert.match(here.ok("doctor"), /Everything is in place/);
+    assert.match(here.ok("update"), /up to date/);
+    here.ok("task", "cancel", "enough", "--session", "s1"); here.ok("update");
+    assert.deepEqual(there(here, CHECKER, READS), [false, false]);
+  }
+});
+
+test("an agent of a step already passed stays, with every skill it has", () => {
+  const second = { id: "toscanini:toscanini-architecture", title: "Shape", source: "toscanini" }, dev = ".claude/agents/toscanini-dev.md";
+  const here = started(small([build(), step("review", [agent("checker", { skill: CHECKS, more: [second], onReject: "step:build" })])]));
+  begin(here, "s1"); here.says("dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-checker/);
+  follow(here, [step("build", [agent("maker", { edits: true })])]);
+  here.ok("update");
+  assert.deepEqual(there(here, dev, CHECKER, READS, ".toscanini/skills/toscanini-architecture/SKILL.md"), [true, true, true, true]);
+  here.says("checker", "Broken.\nVERDICT: REJECT");
+  assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-dev/);
+});
+
+test("a task that does not know its coding agent keeps the files of both, and a record from outside the project keeps none", () => {
+  for (const outside of [false, true]) {
+    const here = started(withChecker()), dir = join(here.root, ".toscanini/runtime/tasks");
+    begin(here, "s1");
+    const [id] = readdirSync(dir);
+    writeFileSync(join(dir, id, "task.json"), JSON.stringify({ ...JSON.parse(read(dir, id, "task.json")), tool: null }));
+    if (outside) { renameSync(join(dir, id), join(here.top, "record")); symlinkSync(join(here.top, "record"), join(dir, id)); }
+    follow(here, [build()]); here.ok("update");
+    assert.deepEqual(there(here, CHECKER, ".codex/agents/toscanini-checker.toml"), [!outside, !outside]);
+  }
+});
+
+test("an agent that stayed for a task and was deleted by hand leaves lock.json with the next task", () => {
+  const here = started(withChecker());
+  begin(here, "s1"); follow(here, [build()]); here.ok("update");
+  here.ok("task", "cancel", "enough", "--session", "s1"); rmSync(join(here.root, CHECKER));
+  begin(here, "s2");
+  assert.deepEqual([CHECKER in readLock(here.root).files, ...there(here, READS)], [false, false]);
+});
+
+test("a .claude/CLAUDE.md that is a link to AGENTS.md is one text with it", () => {
+  for (const tools of ["codex", "claude"]) {
+    const here = place({ "AGENTS.md": "# Mine\n" });
+    mkdirSync(join(here.root, ".claude")); symlinkSync("../AGENTS.md", join(here.root, ".claude/CLAUDE.md"));
+    here.ok("init", "--yes", "--for", tools);
+    const first = read(here.root, "AGENTS.md");
+    assert.match(first, /flow:start/);
+    steady(here);
+    assert.deepEqual([read(here.root, "AGENTS.md"), linkOf(here, ".claude/CLAUDE.md")], [first, true]);
+  }
+});
+
+test("a linked .toscanini/.gitignore stays a link", () => {
+  const here = place({ "config/ignore": "mine\n" });
+  mkdirSync(join(here.root, ".toscanini")); symlinkSync("../config/ignore", join(here.root, ".toscanini/.gitignore"));
+  here.ok("init", "--yes"); steady(here);
+  assert.deepEqual([read(here.root, "config/ignore"), linkOf(here, ".toscanini/.gitignore")], ["mine\nruntime/\nreports/\n", true]);
+});
+
+test("outside Git a folder counts after the build too", () => {
+  const here = started(small([build(), step("review", [agent("screens", { when: { globs: ["**/*.tsx"] } })])]), { "src/a.ts": "a" });
+  renameSync(join(here.root, ".git"), join(here.top, "git"));
+  begin(here, "s1"); here.ok("task", "files", "src", "--session", "s1");
+  here.says("dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /- toscanini-screens /);
+});
+
+/** Who joins when a task names one path, from a folder of the project. */
+const joinsFor = (here, path, cwd = ".") => {
+  begin(here, "s1");
+  const { status, stdout, stderr } = here.run(["task", "files", path, "--session", "s1"], { cwd: join(here.root, cwd) });
+  assert.equal(status, 0, stderr);
+  here.ok("task", "cancel", "enough", "--session", "s1");
+  return [...stdout.matchAll(/^- toscanini-(\w+) /gm)].map(([, id]) => id).filter((id) => id !== "dev");
+};
+const watching = (globs, files) => started(small([step("plan", Object.entries(globs).map(([id, glob]) => agent(id, { when: { globs: [glob] } }))), build()]), files);
+
+test("a folder that is not there yet can have a dot in its name", () => {
+  const here = watching({ screens: "**/*.tsx" }, { "src/a.ts": "a" });
+  for (const path of ["src/v2.0", "app/[...slug]", "src/Shop.Api", ".github", "src/ui.kit/"]) assert.deepEqual(joinsFor(here, path), ["screens"], path);
+  for (const path of ["src/new.ts", "src/new.test.js", "song.mp3"]) assert.deepEqual(joinsFor(here, path), [], path);
+  assert.match(here.ok("task", "start", "Look", "--type", "feature", "--session", "s1"), /End a new folder with "\/"/);
+});
+
+test("the typed name of a linked folder counts too", () => {
+  const here = watching({ api: "api/**" }, { "server/a.ts": "a" });
+  symlinkSync("server", join(here.root, "api"));
+  assert.deepEqual(joinsFor(here, "api"), ["api"]);
+});
+
+test("task files reads a path from the folder where it runs, or from the top when it only exists there", () => {
+  const here = watching({ styles: "src/components/*.css", texts: "*.md" }, { "src/components/a.css": "a", "read.md": "a" });
+  for (const path of ["components", "components/", "components/a.css", "components/new.css", ".", "../src/components", "src/components", "src/components/new.css"]) assert.deepEqual(joinsFor(here, path, "src"), ["styles"], path);
+  for (const path of ["read.md", "../read.md"]) assert.deepEqual(joinsFor(here, path, "src"), ["texts"], path);
+  assert.deepEqual(joinsFor(here, "../..", "src/components"), ["styles", "texts"]);
+  const deep = watching({ all: "src/**", screens: "src/**/*.tsx" }, { "src/components/a.css": "a" });
+  writeFileSync(join(deep.top, "lib.ts"), "x");
+  assert.deepEqual(joinsFor(deep, "../lib.ts", "src/components"), ["all"], "not the file beside the project");
+  assert.deepEqual(joinsFor(deep, "ui.kit/", "src"), ["all", "screens"], "a folder that is not there yet");
+});
+
+test("a name that is at the top and can be new in the subfolder counts both ways, and outside the project only the top counts", () => {
+  const here = watching({ web: "apps/web/**", odd: "apps/web/src/src/**", top: "*.json", parts: "components/**", loose: "*.ts", outside: "else/**" }, { "components/a.css": "a", "package.json": "{}", "src/a.ts": "a", "src/deep/b.ts": "b", "apps/web/src/a.ts": "a" });
+  assert.deepEqual(joinsFor(here, "components/", "apps/web/src"), ["web", "parts"]);
+  assert.deepEqual(joinsFor(here, "package.json", "apps/web"), ["web", "top"]);
+  assert.deepEqual(joinsFor(here, "src/a.ts", "apps/web"), ["web"], "at both places");
+  assert.deepEqual(joinsFor(here, "src/deep/b.ts", "apps/web/src"), [], "only at the top");
+  assert.deepEqual(joinsFor(here, "a.ts", "apps/web/src"), ["web"], "only in the subfolder");
+  assert.deepEqual(joinsFor(here, ".", "apps/web"), ["web", "odd"], "this folder, not the project");
+  mkdirSync(join(here.top, "else/components"), { recursive: true });
+  begin(here, "s1");
+  const { stdout } = here.run(["task", "files", "components/a.css", "--session", "s1", "--target", here.root], { cwd: join(here.top, "else") });
+  assert.match(stdout, /- toscanini-parts /); assert.doesNotMatch(stdout, /- toscanini-outside /);
+});
+
+test("a link inside the project counts as changed when what it leads to changes", () => {
+  const here = started(small([build(), step("review", [agent("styles", { when: { globs: ["*.css"] } })])]), { "data.txt": "one" });
+  symlinkSync("data.txt", join(here.root, "new.css"));
+  begin(here, "s1"); here.ok("task", "files", "a.js", "--session", "s1");
+  here.put("data.txt", "two"); here.says("dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /- toscanini-styles /);
+});
+
+test("what is only ignored now did not change, and what left or leads elsewhere did", () => {
+  const here = started(), out = join(here.top, "out"), names = ["kept", "left", "swapped", "same", "moved", "gone"];
+  mkdirSync(out); writeFileSync(join(out, "new.css"), "x");
+  for (const name of ["kept", "left", "swapped"]) { here.git("init", "-q", name); here.put(`${name}/a.txt`, "a"); }
+  for (const name of ["same", "moved", "gone"]) symlinkSync(out, join(here.root, name));
+  here.put("css/new.css", "x");
+  begin(here, "s1");
+  for (const name of ["left", "swapped", "moved", "gone", "css"]) rmSync(join(here.root, name), { recursive: true });
+  symlinkSync(here.home, join(here.root, "moved")); for (const name of ["css", "swapped"]) symlinkSync(out, join(here.root, name));
+  here.put(".git/info/exclude", [...names, "css"].join("\n"));
+  here.says("clerk", "VERDICT: APPROVE"); here.ok("task", "next", "--session", "s1");
+  const dir = join(here.root, ".toscanini/runtime/tasks"), brief = read(dir, readdirSync(dir)[0], "briefs/dev.md");
+  assert.deepEqual([...brief.split("## Files this task changed so far")[1].matchAll(/^- (.+)$/gm)].map(([, path]) => path).sort(), ["css/new.css", "gone", "left/", "moved", "swapped/"]);
+});
+
+test("a path that is at the top and in the subfolder counts for the agents of both", () => {
+  const here = watching({ web: "apps/web/**", top: "src/**" }, { "src/a.ts": "a", "apps/web/src/a.ts": "a" });
+  assert.deepEqual(joinsFor(here, "src/a.ts", "apps/web"), ["web", "top"]);
+});
+
+test("a new file in a new folder counts from the subfolder and from the top", () => {
+  const here = watching({ web: "apps/web/**", top: "fresh/**" }, { "apps/web/a.ts": "a" });
+  assert.deepEqual(joinsFor(here, "fresh/a.css", "apps/web"), ["web", "top"]);
+});
+
+test("each tool gets its own hooks when its settings lead to the other file through a second link", () => {
+  const here = place({ ".codex/hooks.json": MODEL, "config/x": "" });
+  mkdirSync(join(here.root, ".claude"));
+  symlinkSync("../.codex/hooks.json", join(here.root, "config/l.json"));
+  symlinkSync("../config/l.json", join(here.root, ".claude/settings.json"));
+  here.ok("init", "--yes");
+  assert.deepEqual([hooksIn(here, HOOK_FILES.claude), hooksIn(here, HOOK_FILES.codex)], ["claude", "codex"]);
+  steady(here);
+});
+
+test("each tool gets its own hooks when the folder of its settings is a link", () => {
+  const here = place({ ".codex/hooks.json": MODEL });
+  mkdirSync(join(here.root, "deep/er"), { recursive: true });
+  symlinkSync("deep/er", join(here.root, ".claude"));
+  symlinkSync("../../.codex/hooks.json", join(here.root, "deep/er/settings.json"));
+  here.ok("init", "--yes");
+  assert.deepEqual([hooksIn(here, HOOK_FILES.claude), hooksIn(here, HOOK_FILES.codex)], ["claude", "codex"]);
+  steady(here);
 });
