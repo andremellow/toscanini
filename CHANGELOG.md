@@ -19,6 +19,7 @@
 - A task in the project that cannot be read no longer lets edits through or stops the other tasks. When it is the task of the conversation, the edit is refused with the reason.
 - Studio: History shows every task the projects on this computer ran. It has the path from agent to agent, each time the task went back and why, how long each step took and how long it waited for you. Pointing at a step lights the same path in the drawing of the flow, as the flow was when the task started. Tasks in other working copies of a project (Git worktrees) are there too.
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
+- Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
 
 ## 0.10.8

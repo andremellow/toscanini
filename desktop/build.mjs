@@ -38,6 +38,8 @@ async function build(work) {
   const { electron: electronVersion } = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).devDependencies;
   const [made] = await packager({ ...TARGET, dir: app, out: join(work, "out"), name: NAME, appBundleId: "dev.toscanini.studio", appVersion: version, electronVersion, icon: join(here, "icon.icns"), asar: false, prune: false, quiet: true });
   const bundle = join(made, `${NAME}.app`);
+  // The licenses of Electron and of what is in it come beside the app, and have to go where the app goes. Before signing, which seals what is inside.
+  for (const [from, to] of [["LICENSE", "LICENSE.electron"], ["LICENSES.chromium.html", "LICENSES.chromium.html"]]) cpSync(join(made, from), join(bundle, "Contents/Resources", to));
   if (process.platform === "darwin") {
     run("codesign", ["--force", "--deep", "--sign", "-", bundle]);
     run("codesign", ["--verify", "--deep", "--strict", bundle]);
