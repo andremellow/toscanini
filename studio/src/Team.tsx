@@ -2,7 +2,8 @@ import { useState } from "react";
 import { refOf } from "./AddAgent";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { agentsOf, asMember, COLORS, listed, newAgent, patchAgent, sharedFlows, worksIn, type Agent, type Flow, type Member, type SavedFlow, type Skill } from "./model";
+import { agentsOf, asMember, COLORS, eachOnce, listed, newAgent, patchAgent, sharedFlows, skillsOf, worksIn, type Agent, type Flow, type Member, type SavedFlow, type Skill } from "./model";
+import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Chosen, SkillPicker } from "./SkillPicker";
 import { Choices, Confirm, Dialog, Face, messageOf, Problem, SaveState, showPicked, type Saving } from "./ui";
@@ -35,20 +36,20 @@ export function Team({ state, id, team, saving, onFlow, go }: Props) {
 }
 
 function Teammate({ state, member, team, saving, go }: { state: State; member: Member; team: TeamActions; saving: Saving; go: (hash: string) => void }) {
-  const [tab, setTab] = useState<"memory" | "rules" | "instructions">("memory");
-  const [technology, setTechnology] = useState<string | null>(null);
+  const [tab, setTab] = useState<"memory" | "rules" | "instructions" | "skill">("memory");
   const [facing, setFacing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [problem, setProblem] = useState("");
   const edit = (patch: Partial<Member>) => team.edit(member.id, patch);
   const run = (work: Promise<void>) => { work.catch((error) => setProblem(messageOf(error))); };
   const { posts, projects } = worksIn(member.id, state.flows, state.projects);
+  const skills = eachOnce(skillsOf(member).map(({ skill }) => skill));
   return (
     <section className="teammate" aria-label={member.name}>
       <div className="hero" style={{ background: member.color }}>
         <div className="who"><button type="button" className="face-button" aria-label="Change the icon" title="Change the icon" onClick={() => setFacing(true)}><Face face={member.face} color={member.color} size={64} inverted /><small>Change</small></button>
           <div className="grow"><input className="name" aria-label="Name" maxLength={60} value={member.name} onChange={(event) => edit({ name: event.target.value })} /><input className="about-line" aria-label="What they do" maxLength={200} value={member.about} onChange={(event) => edit({ about: event.target.value })} placeholder="What they do, in one line" /></div></div>
-        <SkillBox state={state} who={member} technology={technology} onTechnology={setTechnology} onChange={edit} />
+        <SkillBox state={state} who={member} onChange={edit} />
         <div className="works"><p>Works in</p>
           {posts.length ? <ul>{posts.map(({ flow, steps }) => <li key={flow.id}><a href={flow.project ? `#/project/${flow.project}` : `#/flow/${flow.id}`}>{flow.name}</a>, {steps.length ? listed(steps) : "on the bench"}</li>)}</ul> : <p>No flow yet. Open a flow, press + and pick {member.name} from your team.</p>}
           {projects.length > 0 && <p>For {projects.map((project, at) => <span key={project.id}>{at > 0 && (at === projects.length - 1 ? " and " : ", ")}<a href={`#/project/${project.id}`}>{project.name}</a></span>)}.</p>}</div>
@@ -56,10 +57,11 @@ function Teammate({ state, member, team, saving, go }: { state: State; member: M
         {problem && <p className="hint wrong" role="alert">{problem}</p>}
       </div>
       <div className="below" style={{ background: `${member.color}1A` }}>
-        <Choices label="About this teammate" value={tab} options={[["memory", "Memory"], ["rules", "Rules"], ["instructions", "Instructions"]]} onChange={setTab} />
+        <Choices label="About this teammate" value={tab} options={[["memory", "Memory"], ["rules", "Rules"], ["instructions", "Instructions"], ["skill", skills.length > 1 ? "Skills" : "Skill"]]} onChange={setTab} />
         {tab === "memory" && <Memory member={member} state={state} team={team} here={null} />}
         {tab === "rules" && <><p className="quiet">What {member.name} checks in every flow. A flow or a project can add its own.</p><RuleList rules={member.rules} onChange={(rules) => edit({ rules })} /></>}
-        {tab === "instructions" && <><textarea className="mono tall" aria-label="Instructions" spellCheck={false} value={member.instructions} onChange={(event) => edit({ instructions: event.target.value })} placeholder={`How ${member.name} works, in your words.`} /><p className="quiet">They read this first, in every flow.</p></>}
+        {tab === "instructions" && <><textarea className="mono tall" aria-label="Instructions" spellCheck={false} value={member.instructions} onChange={(event) => edit({ instructions: event.target.value })} placeholder={`How ${member.name} works, in your words.`} /><p className="quiet">They read this first, in every flow. It is your own text. The skill is separate, in the next tab.</p></>}
+        {tab === "skill" && <SkillsOf state={state} skills={skills} none={`${member.name} has no skill yet.`} />}
       </div>
       <footer className="panel-foot"><SaveState saving={saving} /></footer>
       {facing && <Dialog title={`Icon of ${member.name}`} onClose={() => setFacing(false)}><FacePicker face={member.face} color={member.color} onChange={edit} /></Dialog>}
@@ -86,9 +88,9 @@ function NewTeammate({ state, team, onFlow, onClose, onDone }: { state: State; t
       <Choices label="Where they come from" value={from} options={[["new", "A new one"], ["agent", "An agent you have"]]} onChange={setFrom} />
       <Problem>{problem}</Problem>
       {from === "new" ? <>
-        <p className="quiet">A skill to start with. You can add others for each technology later.</p>
+        <p className="quiet">A skill to start with. You can add as many as you want later.</p>
         <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} /></div>
-        <Chosen skill={skill} onClear={() => setSkill(null)} />
+        <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
         <form className="row foot" onSubmit={(event) => { event.preventDefault(); if (name.trim()) start(); }}><label htmlFor="teammate-name">Name</label><input id="teammate-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="Laravel Principal" /><button className="solid" disabled={busy || !name.trim()}>{skill ? "Add to team" : "Add without a skill"}</button></form>
       </> : <>
         <p className="quiet">The agent stays where it is in the flow, and from now on it is this teammate.</p>

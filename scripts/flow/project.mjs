@@ -11,6 +11,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from "node:f
 import { dirname, join } from "node:path";
 import { cleanFlow, isId } from "../studio/flow.mjs";
 import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, toscaniniHome, version, write } from "./common.mjs";
+import { technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
 
@@ -125,8 +126,8 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
   inside(root, RUNTIME);
   const lock = readLock(root) ?? { files: {}, skills: {}, tools: TOOLS };
   const using = tools ?? lock.tools;
-  collected ??= await collectSkills(config.flow, { root, projects, previous: lock.skills, fetcher });
-  const { skills, files, problems } = collected;
+  collected ??= await collectSkills(config.flow, { root, technologies: technologiesOf(config.areas), projects, previous: lock.skills, written: lock.files, force, fetcher });
+  const { skills, saved, files, kept, problems } = collected;
   const owned = { ...files, ".toscanini/flow.json": json(config), ".toscanini/flow.md": flowText(config.flow, { types: typesOf(config) }) };
   for (const step of config.flow.steps) for (const agent of step.agents) {
     const text = agentText(config.flow, step, agent, { areas: config.areas, skills });
@@ -143,17 +144,17 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
   }
   for (const [path, hash] of Object.entries(lock.files)) {
     if (path in owned) continue;
-    const now = read(root, path);
-    if (!now) continue;
-    if (digest(now) === hash || force) changes.push({ path, action: "remove" });
+    const now = read(root, path), stays = kept.includes(path);
+    if (!now) { if (stays) hashes[path] = hash; continue; }
+    if (digest(now) === hash || (force && !stays)) changes.push({ path, action: "remove" });
     else { conflicts.push(path); hashes[path] = hash; }
   }
   const parts = shared(root, using, config);
   for (const [path, content] of Object.entries(parts)) {
     const now = read(root, path), next = Buffer.from(content);
-    if (now ? !now.equals(next) : next.length) changes.push({ path, action: now ? "update" : "create", content: next });
+    if (now ? !now.equals(next) : next.length) changes.push({ path, action: !next.length ? "remove" : now ? "update" : "create", content: next });
   }
-  const next = json({ schemaVersion: 1, toscanini: version, tools: using, digest: flowDigest(config), skills, files: Object.fromEntries(Object.entries(hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b))) });
+  const next = json({ schemaVersion: 1, toscanini: version, tools: using, digest: flowDigest(config), skills: saved, files: Object.fromEntries(Object.entries(hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b))) });
   if (read(root, LOCK)?.toString("utf8") !== next) changes.push({ path: LOCK, action: "update", content: next });
   return { changes, conflicts, problems, tools: using, config, collected, uses: [...Object.keys(owned), ...Object.keys(parts).filter((path) => parts[path].length)] };
 }
@@ -169,7 +170,7 @@ export function apply(root, { changes, config }, studio) {
   for (const path of [RUNTIME, ...changes.map((change) => change.path)]) inside(root, path);
   locked(join(root, RUNTIME), () => {
     for (const { path, action, content } of changes) {
-      if (action === "remove" || !content?.length) { rmSync(join(root, path), { force: true }); tidy(root, path); } else write(join(root, path), content);
+      if (action === "remove") { rmSync(join(root, path), { force: true }); tidy(root, path); } else write(join(root, path), content);
     }
   });
   if (config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });

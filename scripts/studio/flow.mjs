@@ -78,9 +78,13 @@ export function rejectFrom(value, steps) {
   return build ? BACK + build.id : "ask";
 }
 
+/** The skills beyond the first ones, each with the technology it is for. The rules are in changes.mjs. */
+export const cleanMore = (value) => list(value ?? [], "more skills", LIMIT.skills).flatMap((item) => (item ? [{ ...cleanSkill(item), ...(item.for ? { for: id(item.for, "technology") } : {}) }] : []));
+
 export function cleanAgent(value) {
   const skills = {}, given = Object.entries(value.skills ?? {});
-  if (given.length > LIMIT.skills) throw new Error(`An agent can have at most ${LIMIT.skills} skills`);
+  const more = cleanMore(value.more);
+  if (given.length + more.length > LIMIT.skills) throw new Error(`An agent can have at most ${LIMIT.skills} skills`);
   for (const [tech, skill] of given) if (skill) skills[id(tech, "technology")] = cleanSkill(skill);
   return {
     id: id(value.id, "agent id"),
@@ -90,6 +94,7 @@ export function cleanAgent(value) {
     about: optional(value.about, "agent description"),
     skill: cleanSkill(value.skill),
     skills,
+    ...(more.length ? { more } : {}),
     when: cleanWhen(value.when),
     edits: value.edits === true,
     onReject: cleanReject(value.onReject ?? "ask"),
@@ -100,9 +105,9 @@ export function cleanAgent(value) {
 }
 /** Someone of the team: who they are and all they bring to any flow. */
 export function cleanMember(value) {
-  const { name, color, face, about, skill, skills, instructions, rules } = cleanAgent({ ...value, id: "member" });
+  const { name, color, face, about, skill, skills, more, instructions, rules } = cleanAgent({ ...value, id: "member" });
   if (!name.trim()) throw new Error("This teammate needs a name");
-  return { name, color, face, about, skill, skills, instructions, rules };
+  return { name, color, face, about, skill, skills, ...(more ? { more } : {}), instructions, rules };
 }
 export function cleanLesson(value) {
   const lesson = text(value, "lesson", 4000).trim();
@@ -145,7 +150,8 @@ export function cleanFlow(value) {
 
 /** What a project changes in one agent: only the parts that are there. */
 function cleanPart(value) {
-  const all = cleanAgent({ id: "agent", name: "", ...value });
+  // An empty list of more skills is a choice: this project does not want the ones of the flow.
+  const all = { more: [], ...cleanAgent({ id: "agent", name: "", ...value }) };
   return Object.fromEntries(Object.entries(all).filter(([key]) => Object.hasOwn(value, key)));
 }
 function cleanLayout(value) {
