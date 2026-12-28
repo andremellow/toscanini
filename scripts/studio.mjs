@@ -38,8 +38,11 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const name = person?.account ?? "", time = Date.now();
     // On the web everything comes back from the shared copy, so a room nobody used for a while can go.
     if (web) for (const [other, { busy, used }] of rooms) if (!busy && other !== name && (time - used > 10 * 60_000 || rooms.size > 200)) forget(other);
-    if (!rooms.has(name)) rooms.set(name, { ...openRoom(person), busy: 0, writes: 0, gone: false });
-    return Object.assign(rooms.get(name), { used: time });
+    if (!rooms.has(name)) { const owner = person && { ...person }; rooms.set(name, { ...openRoom(owner), owner, busy: 0, writes: 0, gone: false }); }
+    const room = rooms.get(name);
+    // The newest visit speaks for the room.
+    if (person && person.born > room.owner.born) Object.assign(room.owner, person);
+    return Object.assign(room, { used: time });
   };
 
   function openRoom(person) {
@@ -129,6 +132,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const send = (status, value, headers = {}) => reply(status, { "Content-Type": TYPES[".json"], ...headers }, JSON.stringify(value), who);
     try {
       const answer = await gate?.(request);
+      if (answer?.closed) forget(answer.account);
       if (answer?.status) return reply(answer.status, answer.headers, answer.body, answer.account);
       const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
@@ -169,6 +173,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       return send(200, result, writing && mine() === alone ? { "Toscanini-Changed": `${before} ${sync.status().changed}` } : {});
     } catch (error) {
       if (web && inside(error)) console.error(error);
+      if (web && error.stale && rooms.get(who) === room) forget(who);
       if (response.headersSent) return response.destroy();
       return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: web && inside(error) ? "Studio could not do this. Reload the page and try again" : error.message });
     } finally {

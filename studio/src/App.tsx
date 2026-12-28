@@ -194,7 +194,7 @@ export function App() {
           {(["projects", "flows", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", team: "Team", skills: "Skills" }[page]}</a>)}
         </nav>
         <SaveState saving={saving} full />
-        {state.web && <a className="link" href="/auth/logout">Sign out</a>}
+        {state.web && <><a className="link" href="/auth/computers">Account</a><a className="link" href="/auth/logout">Sign out</a></>}
       </header>
       {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
       {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}

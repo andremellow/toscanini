@@ -21,18 +21,23 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
   const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), strangers = createLimit(strangersADay, DAY);
   // The page with the computers always opens, also when one of them used up the day.
   const own = createLimit(300, DAY);
+  const closings = createLimit(5, DAY);
   const enough = () => new Error("This account did too much today. It goes on by itself in a while");
+  /** What was asked by a visit or a computer from before the account was deleted does not count for the one that starts after it. */
+  function stillOpen(counter, born) { if (counter?.closed >= born) throw Object.assign(new Error("This account was deleted"), { stale: true }); }
   return {
     /** Takes what changed in one place and answers with all that came after `since`. A change is only taken when it was made
         on the version that is here (`base`): the others come back in the answer, for that place to settle. What does not fit
-        comes back in `full`, and does not hold the others. With `whole`, all of it goes in or nothing does. */
-    async exchange(account, since, changes, { whole = false } = {}) {
+        comes back in `full`, and does not hold the others. With `whole`, all of it goes in or nothing does.
+        `born` is when the visit or the computer that asks started. */
+    async exchange(account, since, changes, { whole = false, born } = {}) {
       const done = [], refused = [], full = [];
       let latest = null, copy, stored = false;
       for (let attempt = 0; changes.length; attempt += 1) {
         done.length = refused.length = full.length = 0;
         if (!mayRead(account, 1 + changes.length)) throw enough();
         const [counter, ...now] = await drive.read([place(account), ...changes.map((change) => thing(account, change))]);
+        stillOpen(counter, born);
         const writes = [];
         // `things` counts every document, and `gone` the ones that are only the mark of something deleted.
         // `copy` tells this shared copy from another one that starts over with the same numbers.
@@ -54,14 +59,14 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
         if (!writes.length) break;
         if (!mayWrite(account, 1 + writes.length)) throw enough();
         // The counter is written with the rest, and only if nobody else wrote it meanwhile. So two places never get the same number.
-        if (await drive.write([[place(account), { seq, things, gone, bytes, copy }, counter], ...writes])) break;
+        if (await drive.write([[place(account), { seq, things, gone, bytes, copy, ...(counter?.closed ? { closed: counter.closed } : {}) }, counter], ...writes])) break;
         if (attempt === 5) throw new Error("Too many changes at the same time. Try again");
       }
       if (latest !== null && copy !== undefined && !stored) copy = undefined;
       if (!mayRead(account)) throw enough();
       const news = await drive.after(`${place(account)}/things`, since), known = new Set(news.map(({ kind, id }) => `${kind}:${id}`));
       mayRead(account, news.length);
-      if (latest === null && since) { mayRead(account); const counter = (await drive.read([place(account)]))[0]; latest = counter?.seq ?? 0; copy = counter?.copy; }
+      if (latest === null) { mayRead(account); const counter = (await drive.read([place(account)]))[0]; stillOpen(counter, born); latest = counter?.seq ?? 0; copy = counter?.copy; }
       return { account, done, full, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))], ...(latest === null ? {} : { seq: latest, ...(copy ? { copy } : {}) }) };
     },
     pass: (account) => drive.pass?.(account, place(account)) ?? null,
@@ -74,10 +79,12 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
       return found?.account ? found : null;
     },
     /** Only once: a link that was used never works again, also after its computer was disconnected. Returns what went wrong. */
-    async addComputer(mark, value) {
+    async addComputer(mark, value, born) {
       const tooMany = "Your account has too many computers. Disconnect one first.", { account } = value;
       if ((await this.computers(account)).length >= MOST_COMPUTERS) return tooMany;
       if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark, true))?.account === account ? "" : "This link was already used. Run toscanini login again.";
+      // The account may have been deleted meanwhile, too late for it to see this computer.
+      if ((await this.closed(account)) >= born) { await this.removeComputer(mark, account); return "This account was deleted."; }
       // Several at the same moment may all have seen the last free place.
       if ((await this.computers(account)).length <= MOST_COMPUTERS) return "";
       await this.removeComputer(mark, account);
@@ -92,6 +99,37 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
       if (!own(account)) throw enough();
       await drive.write([[`computers/${mark}`, { account: "", at: new Date().toISOString() }]]);
     },
+    /** Deletes an account. First it is closed, so nothing that is on its way can still go in, and then its things go. Whatever
+        stops this in the middle, `clear` goes on from there. What stays is that this id was closed, and when. */
+    async close(account) {
+      if (!closings(account)) throw enough();
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const counter = (await drive.read([place(account)]))[0], seq = counter?.seq ?? 0, closed = Date.now();
+        // An open page hears the number grow and asks. A computer that connects again sees another `copy`, and tells everything again.
+        if (await drive.write([[place(account), { seq: seq + 1, things: 0, gone: 0, bytes: 0, copy: randomBytes(9).toString("base64url"), closed, left: "yes", upTo: seq }, counter]])) return closed;
+      }
+      throw new Error("Too many changes at the same time. Try again");
+    },
+    /** Deletes what is still there from before the account was closed, and nothing of what came after. */
+    async clear(account) {
+      const counter = (await drive.read([place(account)]))[0];
+      if (counter?.left !== "yes") return;
+      const computers = (await drive.where("computers", "account", account)).filter(({ at }) => !(Date.parse(at) > counter.closed));
+      if (computers.length) await drive.write(computers.map(({ id }) => [`computers/${id}`, { account: "", at: new Date().toISOString() }]));
+      for (let attempt = 0; ; attempt += 1) {
+        const old = (await drive.after(`${place(account)}/things`, 0)).filter(({ seq }) => seq <= counter.upTo);
+        if (!old.length) break;
+        if (attempt === 5) throw new Error("This account could not be emptied");
+        // Only as it was read: another server may be doing the same, and the person may have started again after that.
+        for (let at = 0; at < old.length; at += 400) await drive.write(old.slice(at, at + 400).map((item) => [thing(account, item), null, item]));
+      }
+      const { left, upTo, ...rest } = counter;
+      // When someone else wrote it meanwhile, it is looked at again.
+      if (!await drive.write([[place(account), rest, counter]])) await this.clear(account);
+    },
+    /** The accounts that were still being deleted when a server stopped. */
+    async clearAll() { for (const { id } of await drive.where("accounts", "left", "yes")) await this.clear(id); },
+    closed: async (account) => (await drive.read([place(account)]))[0]?.closed ?? 0,
     /** A visit someone signed out of. The cookie alone would go on working until its last day. */
     endVisit: (visit, until) => drive.write([[`ended/${visit}`, { until }]]),
     visitEnded: async (visit) => !!(await drive.read([`ended/${visit}`]))[0],
