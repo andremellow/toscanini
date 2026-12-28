@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { mapAgents } from "./studio/changes.mjs";
 import { cleanFlow } from "./studio/flow.mjs";
+import { connectWith } from "./studio/link.mjs";
 import { check, linkKey, localAddresses } from "./studio/network.mjs";
 import { activity, inspectFolder, installedIn, resolveFolder } from "./studio/projects.mjs";
 import { flowOnGitHub, localSkills, skillsOnGitHub, skillText } from "./studio/skills.mjs";
@@ -16,6 +17,8 @@ const pages = join(root, "studio", "dist");
 const data = (name) => JSON.parse(readFileSync(join(root, "studio", "data", name), "utf8"));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json; charset=utf-8" };
 const DEFAULT_PORT = 4400;
+const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
+const STORED = ["flows", "projects", "members", "lessons"];
 
 async function body(request) {
   const chunks = [];
@@ -28,45 +31,56 @@ async function body(request) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
 }
 
-/** On the web, `gate` answers for whoever is not signed in, and nothing that looks at this computer's folders exists. */
-export function createStudio({ home, userHome, fetcher, lan = false, web = false, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
-  const store = openStore(home, data("default-flow.json"));
-  const key = lan ? linkKey(store.root) : null;
-  const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items, userHome));
-  // In a flow from someone else, nobody is from this team.
-  const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
-  const publicSkill = ({ file, ...skill }) => skill;
+/** On the web, `gate` answers for whoever is not signed in, each person has their own Studio, and nothing that looks at this computer's folders exists. */
+export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
+  const rooms = new Map();
+  const roomOf = (person) => { const name = person?.account ?? ""; if (!rooms.has(name)) rooms.set(name, openRoom(person)); return rooms.get(name); };
 
-  const routes = {
-    "GET /api/state": () => {
-      const flows = store.flows(), projects = store.projects(), team = store.team();
-      return {
-        version, web, folder: web ? "" : store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), problems: [...flows.problems, ...projects.problems, ...team.problems],
-        skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
-      };
-    },
-    "GET /api/activity": () => Object.fromEntries(store.projects().items.map((project) => [project.id, activity(project.path)])),
-    "GET /api/found": () => ({ folders: installedIn(store.projects().items.map((project) => project.path), userHome) }),
-    "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
-    "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),
-    "POST /api/github/skills": async ({ input }) => ({ skills: await skillsOnGitHub(input.link, fetcher) }),
-    "POST /api/github/flow": async ({ input }) => { const found = await flowOnGitHub(input.link, fetcher); return { ...found, flow: strangers(found.flow) }; },
-    "POST /api/check-flow": ({ input }) => ({ flow: strangers(input.flow), scripts: [] }),
-    "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
-    "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
-    "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
-    "POST /api/projects": ({ input }) => store.createProject({ ...input.project, path: resolveFolder(input.project?.path) }),
-    "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
-    "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
-    "POST /api/members": ({ input }) => store.createMember(input.member),
-    "PUT /api/members/:id": ({ id, input }) => store.saveMember(id, input.member, input.rev),
-    "DELETE /api/members/:id": ({ id }) => { store.removeMember(id); return {}; },
-    "POST /api/lessons": ({ input }) => store.addLesson(input.lesson),
-    "PUT /api/lessons/:id": ({ id, input }) => store.saveLesson(id, input.lesson, input.rev),
-    "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
-  };
+  function openRoom(person) {
+    const store = openStore(person ? join(home, person.account) : home, data("default-flow.json"));
+    const sync = store.sync(web ? { connect: () => web.connect(person), passing: true, place: "the web" } : { connect: connectWith(home, { fetcher }) });
+    const folders = () => store.projects().items.filter(hasFolder).map(({ path }) => path);
+    const skills = () => (web ? localSkills(join(root, "skills"), [], null) : localSkills(join(root, "skills"), store.projects().items.filter(hasFolder), userHome));
+    // In a flow from someone else, nobody is from this team.
+    const strangers = (flow) => mapAgents(cleanFlow(flow), (agent) => ({ ...agent, member: "" }));
+    const publicSkill = ({ file, ...skill }) => skill;
 
-  if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    const routes = {
+      "GET /api/state": () => {
+        const flows = store.flows(), projects = store.projects(), team = store.team();
+        return {
+          version, web: !!web, sync: sync.status(), folder: web ? "" : store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), problems: [...flows.problems, ...projects.problems, ...team.problems],
+          skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
+        };
+      },
+      "GET /api/pulse": () => sync.lately(),
+      "GET /api/activity": () => Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, activity(project.path)])),
+      "GET /api/found": () => ({ folders: installedIn(folders(), userHome) }),
+      "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
+      "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),
+      "POST /api/github/skills": async ({ input }) => ({ skills: await skillsOnGitHub(input.link, fetcher) }),
+      "POST /api/github/flow": async ({ input }) => { const found = await flowOnGitHub(input.link, fetcher); return { ...found, flow: strangers(found.flow) }; },
+      "POST /api/check-flow": ({ input }) => ({ flow: strangers(input.flow), scripts: [] }),
+      "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
+      "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
+      "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
+      "POST /api/projects": ({ input }) => store.createProject({ ...input.project, path: resolveFolder(input.project?.path) }),
+      "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
+      "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
+      "POST /api/members": ({ input }) => store.createMember(input.member),
+      "PUT /api/members/:id": ({ id, input }) => store.saveMember(id, input.member, input.rev),
+      "DELETE /api/members/:id": ({ id }) => { store.removeMember(id); return {}; },
+      "POST /api/lessons": ({ input }) => store.addLesson(input.lesson),
+      "PUT /api/lessons/:id": ({ id, input }) => store.saveLesson(id, input.lesson, input.rev),
+      "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
+    };
+
+    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    return { store, sync, routes };
+  }
+
+  const key = lan ? linkKey(roomOf().store.root) : null;
+  if (!web) roomOf();
 
   function page(path, response) {
     let file = join(pages, normalize(decodeURIComponent(path)));
@@ -87,7 +101,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = false
     const send = (status, value) => { response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(JSON.stringify(value)); };
     try {
       const answer = await gate?.(request);
-      if (answer) { response.writeHead(answer.status, { "Cache-Control": "no-store", ...answer.headers }); return response.end(answer.body); }
+      if (answer?.status) { response.writeHead(answer.status, { "Cache-Control": "no-store", ...answer.headers }); return response.end(answer.body); }
       const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
       if (cookie) { response.writeHead(302, { "Set-Cookie": cookie, Location: "/", "Cache-Control": "no-store" }); return response.end(); }
@@ -98,14 +112,19 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = false
       }
       if (request.method !== "GET" && !/^application\/json\b/.test(request.headers["content-type"] ?? "")) return send(415, { error: "Send JSON" });
       const [, , group, id] = url.pathname.split("/");
+      const { routes, sync } = roomOf(answer?.person);
       const route = routes[`${request.method} ${url.pathname}`] ?? (id && url.pathname.split("/").length === 4 ? routes[`${request.method} /api/${group}/:id`] : undefined);
       if (!route) return send(404, { error: "Not found" });
-      return send(200, await route({ query: url.searchParams, id, input: request.method === "GET" ? null : await body(request) }));
+      // On the web the shared copy is the only one that lasts, so nothing is shown or called saved without it.
+      if (web && (url.pathname === "/api/state" || STORED.includes(group))) await sync.now();
+      const result = await route({ query: url.searchParams, id, input: request.method === "GET" ? null : await body(request) });
+      if (STORED.includes(group) && request.method !== "GET") { const sent = sync.now(); if (web) await sent; else sent.catch(() => {}); }
+      return send(200, result);
     } catch (error) {
       return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: error.message });
     }
   });
-  server.on("close", () => store.close());
+  server.on("close", () => { for (const { store } of rooms.values()) store.close(); });
   return Object.assign(server, { key });
 }
 

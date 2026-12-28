@@ -16,6 +16,7 @@ import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./ch
 import { cleanFlow, cleanLesson, cleanMember, cleanWhen, isId, rejectFrom, slugify } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
+import { createSync, flowBody } from "./sync.mjs";
 
 export class Conflict extends Error {}
 export class NotFound extends Error {}
@@ -80,10 +81,11 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     const flow = cleanFlow({ ...body, steps: body.steps.map((step) => ({ ...step, agents: pick(step.agents) })), bench: pick(body.bench) });
     return { id, rev: body.rev, project, ...dress(flow, team()) };
   }
+  const withIds = (flow) => { const ids = (list) => list.map((agent) => agent.id); return { ...flow, steps: flow.steps.map((step) => ({ ...step, agents: ids(step.agents) })), bench: ids(flow.bench) }; };
   /** `rev` counts every save of the flow or of any agent in it. */
   function writeFlow(id, value, rev, project = "") {
-    const flow = cleanFlow(value), agents = [...flow.steps.flatMap((step) => step.agents), ...flow.bench], ids = (list) => list.map((agent) => agent.id);
-    records.put("flow", id, { ...flow, steps: flow.steps.map((step) => ({ ...step, agents: ids(step.agents) })), bench: ids(flow.bench), rev, ...(project ? { project } : {}) });
+    const flow = cleanFlow(value), agents = agentsOf(flow);
+    records.put("flow", id, { ...withIds(flow), rev, ...(project ? { project } : {}) });
     for (const agent of agents) records.put("agent", agentKey(id, agent.id), agent, id);
     for (const { body } of records.list("agent", id)) if (!agents.some((agent) => agent.id === body.id)) records.remove("agent", agentKey(id, body.id));
     return { id, rev, project, ...flow };
@@ -120,9 +122,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return dressProject({ id, rev: saved.rev, path: records.get("folder", id)?.body.path ?? "", ...project }, team());
   }
   function writeProject(id, value) {
-    if (!value.path || typeof value.path !== "string") throw new Error("The project needs a folder");
     records.put("project", id, cleanProject(value));
-    records.put("folder", id, { path: value.path });
+    // A project that came from another computer has no folder here.
+    if (value.path) records.put("folder", id, { path: value.path });
     return readProject(id);
   }
   const at = (path) => records.list("folder").find(({ body }) => realPath(body.path) === realPath(path))?.id;
@@ -191,6 +193,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       });
     },
     createProject: (value) => records.together(() => {
+      if (!value.path || typeof value.path !== "string") throw new Error("The project needs a folder");
       if (at(value.path)) throw new Error("This folder is already in Studio");
       const flow = readFlow(value.flow ?? usualFlow());
       canFollow(flow, "");
@@ -245,6 +248,11 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return writeLesson(id, { ...current, text: value.text, project: value.project });
     }),
     removeLesson: (id) => records.together(() => { readLesson(id); records.remove("lesson", id); }),
+    /** What keeps this Studio equal to the account of the person. See sync.mjs. */
+    sync(options) {
+      const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);
+      return createSync({ records, freeId, untouched: flowBody(withIds(flow), agentsOf(flow).sort(byId)), ...options });
+    },
     close: () => records.close(),
   };
 }

@@ -36,6 +36,7 @@
     "scripts/report.mjs",
     "scripts/studio.mjs",
     "scripts/studio",
+    "scripts/web.json",
     "scripts/flow",
     "studio/dist",
     "studio/data"

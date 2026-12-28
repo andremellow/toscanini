@@ -31,6 +31,7 @@ Usage:
                                        use one of your flows in this project
   toscanini studio [--port PORT] [--lan] [--no-open]
                                        design flows and see your projects
+  toscanini login | logout             keep Studio here equal to studio.toscanini.dev
   toscanini update [--from studio|project] [--dry-run]
                                        bring the project's files up to date
   toscanini doctor                     check the project's files
@@ -472,6 +473,10 @@ async function main() {
   if (process.argv[2] === "studio") {
     const { studioCommand } = await import("./studio.mjs");
     return studioCommand(process.argv.slice(3));
+  }
+  if (["login", "logout"].includes(process.argv[2])) {
+    const { loginCommand, logoutCommand } = await import("./studio/link.mjs");
+    return process.argv[2] === "login" ? loginCommand((await import("./flow/studio.mjs")).withStudio) : logoutCommand();
   }
   const { positional, options } = parse(process.argv.slice(2));
   if (options.version) return showVersion(options.target, true);

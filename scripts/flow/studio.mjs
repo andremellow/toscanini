@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { apply, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
@@ -51,18 +52,24 @@ export async function freshen(root) {
     return await withStudio(async (store) => {
       const project = studioProject(store, root);
       if (!project) return "";
-      keepLessons(root, store.projectFlow(project.id));
-      const studio = studioConfig(store, project), state = compare(root, studio);
-      if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
-      // A newer Toscanini may write these files in a better way, even when the flow is the same.
-      if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store), studio);
-      if (state !== "studio") return "";
-      const next = await planned(root, studio, store);
-      apply(root, next, studio);
-      return `The flow was updated from Toscanini Studio.${next.conflicts.length ? ` These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : ""}\n\n`;
+      // What was changed on the web counts too. Without a connection, the task uses what is here.
+      await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
+      return freshenNow(store, root, studioProject(store, root));
     });
   } catch (error) {
     // Codex keeps commands away from the home folder. There the check happens when the conversation starts.
     return checkedLately(root) ? "" : `Note: Toscanini could not check Studio for changes (${error.message}). This task uses the flow in the repository.\n\n`;
   }
+}
+async function freshenNow(store, root, project) {
+  if (!project) return "";
+  keepLessons(root, store.projectFlow(project.id));
+  const studio = studioConfig(store, project), state = compare(root, studio);
+  if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
+  // A newer Toscanini may write these files in a better way, even when the flow is the same.
+  if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store), studio);
+  if (state !== "studio") return "";
+  const next = await planned(root, studio, store);
+  apply(root, next, studio);
+  return `The flow was updated from Toscanini Studio.${next.conflicts.length ? ` These files were changed by hand and stayed: ${next.conflicts.join(", ")}.` : ""}\n\n`;
 }

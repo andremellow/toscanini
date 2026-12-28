@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Studio can run on a server, behind a WorkOS login that only lets chosen emails in: `docs/web.md`. It is a trial: what is changed there is not kept yet. The website can be on the same server, at its own address.
+- Studio can run on a server, behind a WorkOS login that only lets chosen emails in: `docs/web.md`. What is there is kept in Firestore. The website can be on the same server, at its own address.
+- `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
 
 ## 0.10.5

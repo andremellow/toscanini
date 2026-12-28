@@ -1,8 +1,10 @@
 import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
+/** What keeps this place equal to the account. `changed` grows when something arrives from elsewhere. */
+export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string };
 export type State = {
-  version: string; web: boolean; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
+  version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; problems: { name: string; message: string }[];
   skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
 };
 export type FoundFolder = { name: string; path: string };
@@ -26,6 +28,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   state: () => call<State>("GET", "/api/state"),
+  pulse: () => call<Sync>("GET", "/api/pulse"),
   activity: () => call<Activity>("GET", "/api/activity"),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),

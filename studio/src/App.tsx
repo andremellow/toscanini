@@ -51,6 +51,23 @@ export function App() {
     } catch (error) { setProblem(messageOf(error)); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // Something may arrive from the web, or from the computer. What is being edited here is not touched by it.
+  useEffect(() => {
+    let asking = false;
+    const look = async () => {
+      if (document.hidden || asking || !latest.current) return;
+      asking = true;
+      try {
+        const sync = await api.pulse(), news = sync.changed !== latest.current.sync.changed;
+        put((now) => ({ ...now, sync: { ...sync, changed: now.sync.changed } }));
+        if (news && !queue.current.dirty.size && !queue.current.busy) { await load(); setVersion((now) => now + 1); }
+      } catch { /* the next save or load says it */ }
+      asking = false;
+    };
+    const timer = setInterval(look, 8000);
+    document.addEventListener("visibilitychange", look);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", look); };
+  }, [load, put]);
   useEffect(() => { const change = () => setRoute(readRoute()); addEventListener("hashchange", change); return () => removeEventListener("hashchange", change); }, []);
 
   // Every edit is saved on its own, one request at a time, always with the newest version of what changed.
@@ -118,7 +135,8 @@ export function App() {
         <SaveState saving={saving} full />
         {state.web && <a className="link" href="/auth/logout">Sign out</a>}
       </header>
-      {state.web && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
+      {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
+      {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}
       {problem && <div className="bar bad" role="alert"><span>{problem}</span><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></div>}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={`${project?.id ?? flow.id} ${version}`} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />

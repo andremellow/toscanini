@@ -14,7 +14,7 @@ const servers = [];
 after(() => servers.forEach((server) => server.close()));
 
 /** Studio on the web with a made-up WorkOS, which checks what it gets like the real one. */
-async function web(user = { email: "Me@Example.com", email_verified: true }, options = {}) {
+async function web(user = { id: "user_1", email: "Me@Example.com", email_verified: true }, options = {}) {
   const asked = [];
   let challenge = "";
   const fetcher = async (url, { body }) => {
@@ -75,7 +75,7 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
 });
 
 test("an account of another product, or an email nobody confirmed, does not come in", async () => {
-  for (const user of [{ email: "other@example.com", email_verified: true }, { email: "me@example.com", email_verified: false }, { email: "me@example.com" }, undefined, {}]) {
+  for (const user of [{ id: "user_2", email: "other@example.com", email_verified: true }, { email: "me@example.com", email_verified: false }, { email: "me@example.com" }, undefined, {}]) {
     const answer = await (await web(user ?? null)).signIn();
     assert.equal(answer.status, 403);
     assert.ok(!answer.cookies.length && answer.text.includes("Use another account"));

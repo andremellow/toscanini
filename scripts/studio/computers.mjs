@@ -1,0 +1,68 @@
+// The computers of a person, on the server. `toscanini login` makes a secret that never leaves that computer except to talk to
+// this server, and opens a page here with its fingerprint. When the person says yes, the fingerprint is kept with their account.
+
+import { createHash } from "node:crypto";
+import { isId } from "./flow.mjs";
+import { isKind } from "./sync.mjs";
+
+export const fingerprint = (secret) => createHash("sha256").update(secret).digest("base64url");
+/** What the person compares between the terminal and the page. */
+export const wordsOf = (mark) => createHash("sha256").update(mark).digest("hex").slice(0, 8).toUpperCase().replace(/(.{4})/, "$1-");
+const isMark = (value) => /^[\w-]{43}$/.test(value ?? "");
+const safe = (text) => String(text).slice(0, 80).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
+
+async function read(request, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) { size += chunk.length; if (size > limit) throw new Error("Too much at once"); chunks.push(chunk); }
+  return Buffer.concat(chunks).toString("utf8");
+}
+function cleanChanges(value) {
+  const { since, changes } = JSON.parse(value);
+  if (!Number.isInteger(since) || since < 0 || !Array.isArray(changes) || changes.length > 200) throw new Error("This is not a list of changes");
+  return { since, changes: changes.map(({ kind, id, base, body }) => {
+    if (!isKind(kind) || !isId(id) || !Number.isInteger(base) || !(body === null || typeof body === "string")) throw new Error("This is not a list of changes");
+    if (body !== null) JSON.parse(body);
+    return { kind, id, base, body };
+  }) };
+}
+
+export function createComputers({ hub, origin, allowed, page }) {
+  const json = (status, value) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(value) });
+  const html = (status, ...words) => ({
+    status,
+    // Without its own policy here, the browser would not say where the form comes from.
+    headers: { "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
+    body: page(...words),
+  });
+
+  return {
+    /** The page where the person says yes. */
+    async link(request, query, person) {
+      if (request.method === "GET") {
+        const mark = query.get("id"), name = query.get("name") || "A computer";
+        if (!isMark(mark)) return html(400, "This link is not complete", "Run <code>toscanini login</code> again and open the whole link.", "/", "Open Studio");
+        return html(200, `Connect ${safe(name)}?`, `Your terminal shows <strong>${wordsOf(mark)}</strong>. If it shows something else, or you did not run <code>toscanini login</code> just now, close this page: whoever sent you here would get your flows.</p>
+<form method="post" action="/auth/link"><input type="hidden" name="id" value="${mark}"><input type="hidden" name="name" value="${safe(name)}"><button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #1a1a1a; color: #fff">Connect</button></form><p>`, "/", "Not now");
+      }
+      // A browser always says where a form comes from.
+      if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
+      const form = new URLSearchParams(await read(request, 2000)), mark = form.get("id");
+      if (!isMark(mark)) return json(400, { error: "This link is not complete" });
+      await hub.addComputer(mark, { account: person.account, email: person.email, name: (form.get("name") ?? "").slice(0, 80), at: new Date().toISOString() });
+      return html(200, "Connected", "Go back to the terminal. Your flows, team and lessons are on their way.", "/", "Open Studio");
+    },
+    /** What a computer asks, with its secret. */
+    async ask(request, path) {
+      const [, secret] = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? "") ?? [], mark = secret && fingerprint(secret);
+      const computer = mark && await hub.computer(mark);
+      if (!computer || !allowed.has(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
+      if (path === "/auth/computer" && request.method === "GET") return json(200, { account: computer.account, email: computer.email });
+      if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); return json(200, {}); }
+      if (path !== "/api/sync" || request.method !== "POST") return json(404, { error: "Not found" });
+      let asked;
+      try { asked = cleanChanges(await read(request, 5 * 1024 * 1024)); } catch (error) { return json(400, { error: error.message }); }
+      return json(200, await hub.exchange(computer.account, asked.since, asked.changes));
+    },
+  };
+}

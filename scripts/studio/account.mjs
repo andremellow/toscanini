@@ -2,6 +2,7 @@
 // other products use the same WorkOS users, so having an account there is not enough.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createComputers } from "./computers.mjs";
 
 const WORKOS = "https://api.workos.com/user_management";
 const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60;
@@ -10,14 +11,15 @@ const now = () => Math.floor(Date.now() / 1000);
 const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
 <body style="font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 20vh auto; padding: 0 1.5rem"><h1 style="font-size: 1.4rem">${title}</h1><p>${text}</p><p><a href="${link}">${action}</a></p></body></html>`;
 
-/** Answers for every request before Studio sees it. Nothing means the person is signed in and may go on. */
-export function createAccount({ url, clientId, emails, secret, fetcher = fetch }) {
+/** Answers for every request before Studio sees it, or says which `person` is signed in and may go on. */
+export function createAccount({ url, clientId, emails, secret, hub, fetcher = fetch }) {
   const { origin, host, protocol } = new URL(url), secure = protocol === "https:";
   const allowed = new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean));
   if (!clientId) throw new Error("The WorkOS client id is missing");
   if (!allowed.size) throw new Error("Say which emails may come in");
   if ((secret ?? "").length < 32) throw new Error("The secret needs at least 32 characters");
   if (!secure && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) throw new Error("Studio on the web needs an https address");
+  const computers = createComputers({ hub, origin, allowed, page });
 
   const sign = (use, text) => createHmac("sha256", secret).update(`${use}:${text}`).digest("base64url");
   // `__Host-` makes the browser refuse the cookie from any other address or without https.
@@ -43,10 +45,10 @@ export function createAccount({ url, clientId, emails, secret, fetcher = fetch }
   // It comes from the state, so it does not have to be kept anywhere.
   const verifierOf = (state) => sign("verifier", state);
 
-  function signIn() {
+  function signIn(next = "") {
     const state = randomBytes(24).toString("base64url");
     const ask = { client_id: clientId, redirect_uri: `${origin}/auth/callback`, response_type: "code", provider: "authkit", state, code_challenge: createHash("sha256").update(verifierOf(state)).digest("base64url"), code_challenge_method: "S256" };
-    return go(`${WORKOS}/authorize?${new URLSearchParams(ask)}`, [seal("sign_in", { state }, SIGN_IN)]);
+    return go(`${WORKOS}/authorize?${new URLSearchParams(ask)}`, [seal("sign_in", { state, next }, SIGN_IN)]);
   }
 
   async function arrive(request, query) {
@@ -64,8 +66,8 @@ export function createAccount({ url, clientId, emails, secret, fetcher = fetch }
     if (answer.user?.email_verified !== true || !allowed.has(email)) {
       return { ...show(403, "This account cannot open Studio", "Studio on the web is not open to everyone yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
     }
-    // Projects are still only on the computer, so it opens on the flows.
-    return go("/#/flows", [cookie("sign_in", "", 0), seal("session", { email, session }, SESSION)]);
+    if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
+    return go(started.next || "/#/flows", [cookie("sign_in", "", 0), seal("session", { account: answer.user.id, email, session }, SESSION)]);
   }
 
   return async function account(request) {
@@ -75,10 +77,12 @@ export function createAccount({ url, clientId, emails, secret, fetcher = fetch }
     if (request.headers.origin && request.headers.origin !== origin) return refuse(403, "Requests from other sites are refused");
     if (reading && pathname === "/auth/login") return signIn();
     if (reading && pathname === "/auth/callback") return arrive(request, searchParams);
-    const person = open(request, "session");
+    if (request.headers.authorization) return computers.ask(request, pathname);
+    const person = open(request, "session"), welcome = person && allowed.has(person.email);
     if (reading && pathname === "/auth/logout") return go(leaving(person?.session), [cookie("session", "", 0)]);
     // The list counts on every request, so an old visit does not outlive it.
-    if (person && allowed.has(person.email)) return null;
+    if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
+    if (welcome) return { person };
     return reading && !/^\/(api|assets)\//.test(pathname) ? go("/auth/login") : refuse(401, "Your visit has ended. Reload the page to sign in again.");
   };
 }
