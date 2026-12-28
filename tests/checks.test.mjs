@@ -1,50 +1,12 @@
 // What comes before and after agents and steps: the instructions they read, and what Toscanini itself runs.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
 import { checksFor, testsIn } from "../scripts/flow/checks.mjs";
 import { cleanAround, cleanFlow, cleanProject, keepAround } from "../scripts/studio/flow.mjs";
-import { openStore } from "../scripts/studio/store.mjs";
-
-const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
-const read = (...path) => readFileSync(join(...path), "utf8");
-// Fails while app.js says BAD, and says how many times it ran.
-const SUITE = `const { readFileSync, appendFileSync } = require("node:fs"); appendFileSync(process.env.RAN, "x"); const bad = readFileSync("app.js", "utf8").includes("BAD"); console.log(bad ? "1 failing: totals are wrong" : "all good"); process.exit(bad ? 1 : 0);`;
-const FILES = { "app.js": "one\n", "suite.cjs": SUITE, "package.json": '{ "scripts": { "test": "node suite.cjs" } }\n' };
-
-const agent = (id, more = {}) => ({ id, name: id, color: "#000000", face: "plain", about: "", skill: null, skills: {}, when: {}, edits: false, onReject: "ask", instructions: `Do ${id}.`, rules: [], ...more });
-const step = (id, agents, more = {}) => ({ id, name: id, kind: "custom", mode: "together", agents, ...more });
-const flowOf = (...steps) => ({ schemaVersion: 1, name: "Small", about: "", origin: "", steps, bench: [] });
-const small = (build = { after: { tests: true } }) => flowOf(step("build", [agent("dev", { edits: true })], build), step("review", [agent("rev", { onReject: "step:build" })]), step("qa", [agent("tester", { onReject: "step:build" })]));
-
-function started(flow = small(), files = FILES) {
-  const top = realpathSync(mkdtempSync(join(tmpdir(), "toscanini-checks-"))), root = join(top, "shop"), home = join(top, "home"), ran = join(top, "ran");
-  mkdirSync(root); mkdirSync(home); writeFileSync(ran, "");
-  const env = { ...process.env, RAN: ran, HOME: home, TOSCANINI_HOME: join(home, ".toscanini"), CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", CLAUDE_PROJECT_DIR: "" };
-  const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
-  const put = (path, text) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text); };
-  const run = (args, input = "") => spawnSync(process.execPath, ["--import", offline, cli, ...args], { cwd: root, encoding: "utf8", input, env });
-  const ok = (...args) => { const out = run(args); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
-  const no = (...args) => { const out = run(args); assert.notEqual(out.status, 0, out.stdout); return out.stderr; };
-  const hook = (event, more = {}) => { const out = run(["hook", "claude"], JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: root, ...more })); assert.equal(out.status, 0, out.stderr); return out.stdout ? JSON.parse(out.stdout) : null; };
-  const says = (id, text = "Done.\nVERDICT: APPROVE") => { hook("SubagentStart", { agent_type: `toscanini-${id}`, agent_id: id }); hook("SubagentStop", { agent_type: `toscanini-${id}`, agent_id: id, last_assistant_message: text }); };
-  const next = () => ok("task", "next", "--session", "s1");
-  const answers = (words, ...how) => { hook("UserPromptSubmit", { prompt: words }); return ok("task", "answer", words, ...how, "--session", "s1"); };
-  const task = () => { const all = join(root, ".toscanini/runtime/tasks"); return JSON.parse(read(all, readdirSync(all).at(-1), "task.json")); };
-  const times = () => read(ran).length;
-  const store = openStore(env.TOSCANINI_HOME); try { store.createFlow(flow); } finally { store.close(); }
-  git("init", "-q", "-b", "main");
-  for (const [path, text] of Object.entries(files)) put(path, text);
-  git("add", "."); git("commit", "-qm", "first");
-  ok("init", "--flow", "Small", "--yes");
-  git("add", "."); git("commit", "-qm", "toscanini");
-  hook("SessionStart", { source: "startup" });
-  return { top, root, env, git, put, run, ok, no, hook, says, next, answers, task, times, begin: () => ok("task", "start", "Fix totals", "--type", "feature", "--session", "s1"), report: () => read(root, ".toscanini/runtime/tasks", task().id, "report.md") };
-}
+import { FILES, read, small, started } from "./checks-place.mjs";
 
 test("a task does not end while the project's tests fail, whatever the agents say", () => {
   const here = started();
@@ -117,6 +79,7 @@ test("a command is allowed once on each computer, and asked again when what it d
   here.ok("task", "cancel", "enough", "--session", "s1");
   here.begin();
   assert.equal(here.task().status, "open", "known already");
+  assert.equal(here.times(), 1, "and what passed with these files does not run again");
   here.ok("task", "cancel", "enough", "--session", "s1");
   here.put("package.json", '{ "scripts": { "test": "node suite.cjs && echo other" } }\n');
   assert.match(here.begin(), /echo other/);
@@ -133,10 +96,8 @@ test("a check before a step stops it, and one after a step that edits nothing go
 
   const flow = small({}); flow.steps[2].agents[0].after = { check: "node suite.cjs" };
   const after = started(flow);
-  after.begin(); after.put("app.js", "BAD\n"); after.says("dev"); after.next(); after.says("rev"); after.next(); after.says("tester"); after.next();
-  assert.equal(after.task().status, "waiting", "asked only when it is about to run");
-  after.answers("yes", "--go-on");
-  assert.equal(after.task().flow.steps[after.task().at].id, "build");
+  after.begin(); after.answers("yes", "--go-on"); after.put("app.js", "BAD\n"); after.says("dev"); after.next(); after.says("rev"); after.next(); after.says("tester"); after.next();
+    assert.equal(after.task().flow.steps[after.task().at].id, "build");
 });
 
 test("nobody edits while a check runs, and a slow one is waited for", () => {
@@ -203,6 +164,8 @@ test("a version that does not know before and after does not erase them", () => 
   assert.equal(keepAround("flow", null, old), old);
 
   const project = cleanProject({ name: "shop", areas: [], types: null, flow: "small", base: flow, changes: { agents: { rev: { before: { text: "Mine." } } }, added: [] } });
+  const other = { ...project, flow: "another", base: { ...cleanFlow(small({})) }, changes: { agents: {}, added: [] } };
+  assert.equal(keepAround("project", project, other), other, "another flow has its own");
   const stale = { ...drop(project), base: { ...drop(flow), steps: flow.steps.map((one) => ({ ...drop(one), agents: one.agents.map(drop) })) }, changes: { agents: { rev: { edits: true } }, added: [] } };
   const back = keepAround("project", project, stale);
   assert.deepEqual(back.changes.agents.rev, { edits: true, before: { text: "Mine." } });

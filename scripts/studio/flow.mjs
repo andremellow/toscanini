@@ -197,14 +197,15 @@ export function cleanProject(value) {
   return { name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
 }
 
-/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. Whoever still
-    has them puts them back, in what is still there. */
+/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
+    puts them back from the one it had, `mine`, in what is still there. */
 export function keepAround(kind, mine, arrived) {
   if (!mine || !arrived) return arrived;
   const back = (list, from) => list.map((one) => { const old = from.find((other) => other.id === one.id); return old ? { ...one, ...bothSides(old) } : one; });
   const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
   if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
-  if (kind !== "project") return arrived;
+  // In another flow, a step or an agent with the same id is not the same one.
+  if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.
   const inAll = (given, old) => { const agents = (one) => [...one.steps.flatMap((step) => step.agents), ...one.bench], from = agents(old); return old.around && !given.around ? { ...flow(given, old), steps: back(given.steps, old.steps).map((step) => ({ ...step, agents: back(step.agents, from) })), bench: back(given.bench, from) } : given; };
   const base = inAll(arrived.base, mine.base);

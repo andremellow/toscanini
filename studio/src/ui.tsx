@@ -72,7 +72,7 @@ export function usePanelWidth(): [number, React.ReactNode] {
   const NARROW = 352, KEY = "toscanini.panel";
   const [width, setWidth] = useState(() => Number(localStorage.getItem(KEY)) || NARROW);
   const start = useRef<{ x: number; width: number } | null>(null);
-  const widest = useSyncExternalStore(onResize, limit);
+  const widest = useSyncExternalStore(onResize, limit, limit);
   const resize = (to: number) => { const next = Math.max(NARROW, Math.min(widest, Math.round(to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
   return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={Math.min(width, widest)} aria-valuemin={NARROW} aria-valuemax={widest} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
     onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width: Math.min(width, widest) }; }}

@@ -428,8 +428,12 @@ export function follow(project: Project, flow: Flow): Pick<Project, "base" | "ch
   const kept = lost.map((id) => findAgent(now, id)!);
   const added = [...project.changes.added, ...kept];
   const base = bare(flow);
+  // A project with its own steps still follows what comes before and after each one, where it did not change that.
+  const own = project.changes.layout, old = (id: string) => project.base.steps.find((step) => step.id === id), fresh = (id: string) => base.steps.find((step) => step.id === id);
+  const sides = (step: Omit<Step, "agents">) => { const [was, is] = [old(step.id), fresh(step.id)], side = (key: "before" | "after") => (was && is && same(step[key] ?? {}, was[key] ?? {}) ? is[key] : step[key]); return { before: side("before"), after: side("after") }; };
+  const layout = own && { ...own, steps: own.steps.map((step) => ({ ...step, ...sides(step) })) };
   const mine = (id: string, change: Partial<Agent>): Partial<Agent> => { const own = findAgent(now, id); if (!own) return change; if (!staysApart(project, flow, id)) return changesSkills(change) ? { ...change, skill: own.skill, skills: own.skills, more: own.more ?? [] } : change; return { ...change, ...personOf(own), instructions: own.instructions, rules: own.rules, member: "" }; };
-  const changes: Changes = { ...project.changes, agents: Object.fromEntries(Object.entries(project.changes.agents).filter(([id]) => !lost.includes(id)).map(([id, change]) => [id, mine(id, change)])), added };
+  const changes: Changes = { ...project.changes, ...(layout ? { layout } : {}), agents: Object.fromEntries(Object.entries(project.changes.agents).filter(([id]) => !lost.includes(id)).map(([id, change]) => [id, mine(id, change)])), added };
   if (kept.length && !changes.layout) {
     let next = applyChanges(base, { ...changes, added: project.changes.added });
     for (const agent of kept) {

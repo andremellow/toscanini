@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { applyChanges } from "./changes.mjs";
-import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, keepAround } from "./flow.mjs";
+import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
 import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
 
@@ -173,8 +173,7 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
       else if (body === null || (first && mine !== null && untouched.includes(markOf(body)))) return false; // edited here, and deleted or never edited there: this one goes up
       else if (mine !== null) keepCopy(kind, id, mine);
     }
-    // What an earlier version dropped goes back in, and up again in the next round.
-    if (body !== null) KINDS[kind].write(records, id, keepAround(kind, JSON.parse(mine), JSON.parse(body)));
+    if (body !== null) KINDS[kind].write(records, id, JSON.parse(body));
     else { KINDS[kind].remove?.(records, id, at); records.remove(kind, id, at); }
     return true;
   }

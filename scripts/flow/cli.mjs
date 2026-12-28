@@ -267,6 +267,9 @@ export async function taskCommand(args) {
     if (action === "answer") {
       const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
       if (go.length !== 1) throw new Error("Choose one: --again, --back <step>, --go-on or --without");
+      // Toscanini hears the person only in their own conversation, and a yes to a command stays for later.
+      const own = strange(root, values.session);
+      if (own && values["go-on"] && task.question?.allow) throw new Error(`This conversation is ${own}, and the task is under another session, where nobody can tell what the person said. Take it first: toscanini task take ${task.id} --session ${own}`);
       going = tasks.answer(root, task, rest.join(" "), { go: go[0] });
       return "";
     }

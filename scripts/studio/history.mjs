@@ -65,13 +65,17 @@ function visitsOf(task, now = Date.now()) {
     // Who stops a task that waits leaves the question there.
     const waiting = state === "waiting" || (state === "cancelled" && Boolean(task.question)), last = Math.max(start, ...results.map((result) => time(result.at)));
     // Between the last agent and the answer the task was only waiting for the person.
-    const worked = (heard.length || waiting ? last : end) - start, waited = heard.length || waiting ? end - last : 0;
+    // Toscanini may ask before the agents and check after them, so where it did, only the time of the question itself is waiting.
+    const checks = task.checks?.some((check) => check.step === step), from = (question) => (question.asked && (checks || question.allow) ? Math.max(start, time(question.asked)) : last);
+    const asked = [...heard.map((answer) => [from(answer), time(answer.at)]), ...(waiting ? [[from({ ...task.question, asked: task.question?.at }), end]] : [])];
+    const exact = checks || heard.some(({ allow }) => allow) || task.question?.allow;
+    const waited = exact ? asked.reduce((sum, [from, to]) => sum + Math.max(0, to - from), 0) : asked.length ? end - last : 0, worked = end - start - waited;
     // Agents that change code run one after the other, so each one starts when the one before ended.
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { move, record, start } from "../scripts/flow/task.mjs";
+import { answer, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
@@ -427,4 +427,28 @@ test("toscanini history lists the tasks, brings records in and records what got 
   const [kept] = mac.store.misses();
   assert.deepEqual([kept.level, kept.why, kept.agents, kept.learned], ["P2", "Nobody tried [code]", [{ id: "reviewer", name: "The reviewer", why: "One window only" }], [{ text: "Open two", done: true }, { text: "Open three", done: false }]]);
   for (const [args, wanted] of [[["missed", "nothing"], /has no task nothing/], [["missed", task.id, "--title", "x"], /--why/], [["missed", task.id, "--title", "x", "--why", "y", "--link", "http://a.b/c"], /https:/], [["missed", task.id, "--title", "x", "--why", "y", "--level", "P9"], /P1, P2 or P3/], [["missed", task.id, "--title", "x", "--why", "y", "--agent", "ghost=z"], /dev, reviewer/], [["--project", "Nobody"], /no project called/], [["what"], /Unknown/]]) assert.match(run(...args).stderr, wanted);
+});
+
+test("what a check found shows in History, and no command, instruction or output goes with it", () => {
+  const home = temporary("home"), root = temporary("project"), old = process.env.TOSCANINI_HOME, store = openStore(home); closing.push(() => store.close());
+  const flow = cleanFlow({ ...FLOW, steps: FLOW.steps.map((step, at) => (at ? step : { ...step, before: { text: "PRIVATE words" }, after: { check: "echo PRIVATE; exit 1" }, agents: step.agents.map((one) => ({ ...one, after: { text: "PRIVATE too" } })) })) });
+  mkdirSync(join(root, ".toscanini")); writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow, areas: [], types: null }));
+  const project = store.useProject({ path: root, name: "Shop" });
+  try {
+    process.env.TOSCANINI_HOME = home;
+    let task = start(root, { title: "Login", type: "feature" });
+    assert.ok(task.question.allow);
+    const go = () => { for (let n = 0; n < 400 && task.needs === "checks" && task.status === "open"; n += 1) { spawnSync("sleep", ["0.05"]); task = move(root, readTask(root, task.id)); } };
+    task.question.at = new Date(Date.now() - 60_000).toISOString(); task.started = new Date(Date.now() - 61_000).toISOString();
+    task = answer(root, task, "yes", { go: "on" }); go();
+    // It failed before the task too, unless nobody knows.
+    task.usual = {}; record(root, task, "dev", { verdict: "approve", text: "Fine", witnessed: true }); task = move(root, task); go();
+    assert.equal(task.history[0].checked, true);
+    const [first] = oneTask(store, project.id, task.id).visits;
+    assert.deepEqual([first.state, first.to, first.checked, first.answers], ["back", "build", true, []], "a yes to a command sends nothing back");
+    assert.ok(first.waited >= 59_000 && first.worked < 30_000, `${first.waited} ${first.worked}`);
+    collect(store);
+    assert.doesNotMatch(JSON.stringify(store.runs()), /PRIVATE/);
+    assert.match(JSON.stringify(store.runs()), /Login/);
+  } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
 import { labelsOf } from "./labels";
-import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -395,6 +395,18 @@ describe("before and after", () => {
     expect(beside(findAgent(applyChanges(own, without), "qa")!.after)).toBe("");
     const quiet = JSON.parse(JSON.stringify(diff(flow, patchStep(flow, "build", { after: undefined }))));
     expect(find(applyChanges(flow, quiet), "build").after).toBeUndefined();
+  });
+  it("reaches a project with its own steps, where it did not change them", () => {
+    const old = structuredClone(flow); delete find(old, "build").after;
+    const own = project(old, patchStep(patchStep(old, "plan", { name: "Think" }), "qa", { after: { check: "mine" } }));
+    const next = structuredClone(flow); find(next, "qa").after = { check: "theirs" };
+    const now = follow(own, next), runs = applyChanges(now.base, now.changes);
+    expect([find(runs, "plan").name, find(runs, "build").after, find(runs, "qa").after]).toEqual(["Think", { tests: true }, { check: "mine" }]);
+  });
+  it("sends it to the closest one before, and keeps the mark that a flow has had some", () => {
+    const two = patchAgent(flow, "qa", { edits: true });
+    expect(fixerOf(two, find(two, "journeys"))?.id).toBe("qa");
+    expect(bare({ ...flow, around: true }).around).toBe(true);
   });
   it("joins two steps with what both had", () => {
     const twice = patchStep(flow, "qa", { name: "Build", before: { text: "b" }, after: { tests: true, check: "x" } }), one = find(joinSteps(twice, "Build"), "build");

@@ -16,6 +16,7 @@ function one({ command, cwd }) {
     let output = "", late = false, over = false;
     // Test tools that watch the files go on forever, unless they are told that nobody is there.
     const child = spawn(command, { cwd, shell: true, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { CI: "true", ...process.env } });
+    run.child = child.pid; save();
     const kill = () => { try { if (process.platform === "win32") child.kill(); else process.kill(-child.pid, "SIGKILL"); } catch { /* it is over */ } };
     const limit = setTimeout(() => { late = true; kill(); }, run.limit);
     const end = (code, more = "") => { if (over) return; over = true; clearTimeout(limit); kill(); done({ code: late ? null : code, late, seconds: Math.round((Date.now() - start) / 1000), output: (output + more).replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trim().slice(-KEEP) }); };
@@ -26,6 +27,7 @@ function one({ command, cwd }) {
   });
 }
 
+run.pid = process.pid;
 save();
 const beat = setInterval(save, 4000);
 for (const check of run.checks) { run.results.push(await one(check)); save(); }
