@@ -5,6 +5,16 @@
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
+- `toscanini remove`, `update` and `doctor` use the project named in `--target=PATH`. Before, only `--target PATH` worked, and the other form changed the project of the current folder.
+- The commands of the earlier version accept `--target=PATH` too.
+- An empty `--target` is refused in every command. Before, some commands used the current folder.
+- When `--target` is given twice, `remove`, `update` and `doctor` use the last one, like the other commands. Before, they used the first.
+- `toscanini remove`, `update`, `doctor` and `task` stop at the top of the Git repository they run in. A repository, worktree or submodule inside another project no longer uses the outer project's flow.
+- `toscanini remove` shows the folder it works on, and in a terminal it asks first. `--yes` skips the question.
+- When the project changes while `remove` or `init` waits for an answer, nothing is changed, and a message says to run it again. With `--force`, the files it shows are replaced as they are at that moment.
+- `toscanini update` in a folder without Toscanini says so. Before, it installed the earlier version there.
+- Files stay inside the project. The flow, the lock, the tasks and the earlier version's manifest that come with a repository are checked before they are used, and links that lead out of the project are refused with a message. A personal `CLAUDE.local.md` may still be a link.
+- `toscanini init` changes Studio only after the yes, and after the files are written. What it shows before the question, and with `--dry-run`, is what it writes, with what each teammate brings.
 
 ## 0.10.5
 

@@ -1,14 +1,13 @@
 // What Claude Code and Codex tell Toscanini while they work, and where it says no.
 
 import { realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { json, PREFIX, projectRoot, write } from "./common.mjs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { PREFIX, projectRoot } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { currentStep, findAgent, hear, inTurn, pending, readSession, record, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { currentStep, findAgent, hear, inTurn, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 
 const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
-const store = (root, task) => write(join(root, ".toscanini", "runtime", "tasks", task.id, "task.json"), json(task));
 
 function editedFiles(input) {
   const given = input.tool_input ?? {};

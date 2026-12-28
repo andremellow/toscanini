@@ -139,6 +139,7 @@ export function serveReport(path, port = 0) {
 export async function reportCommand(args) {
   const {values} = parseArgs({args, options:{manifest:{type:'string'},target:{type:'string',default:'.'},serve:{type:'boolean',default:false},port:{type:'string',default:'0'},help:{type:'boolean',default:false}},strict:true});
   if (values.help) { console.log('toscanini report --manifest PATH [--target PATH] [--serve] [--port PORT]'); return; }
+  if (!values.target) throw new Error('--target requires a path');
   if (!values.manifest) throw new Error('report requires --manifest PATH');
   const port = Number(values.port);
   if (!Number.isInteger(port) || port<0 || port>65535) throw new Error('port must be between 0 and 65535');

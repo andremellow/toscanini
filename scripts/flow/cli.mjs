@@ -5,15 +5,17 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { parseArgs } from "node:util";
-import { digest as hash, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
+import { mapAgents, whole } from "../studio/changes.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { adopt, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 
-const classic = (root) => existsSync(join(root, ".toscanini", "manifest.json"));
+const MANIFEST = ".toscanini/manifest.json";
+const classic = (root) => existsSync(join(root, MANIFEST));
 
 async function choose(question, options) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -25,9 +27,9 @@ async function choose(question, options) {
     }
   } finally { rl.close(); }
 }
-async function yes(question) {
+async function yes(question, usual = true) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try { return !/^n/i.test((await rl.question(`${question} [Y/n] `)).trim()); } finally { rl.close(); }
+  try { return new RegExp(usual ? "^(?!n)" : "^y", "i").test((await rl.question(`${question} ${usual ? "[Y/n]" : "[y/N]"} `)).trim()); } finally { rl.close(); }
 }
 
 function toolsFrom(value) {
@@ -43,6 +45,10 @@ function show({ changes, conflicts, problems = [] }) {
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
+/** What was shown is what is done. A person can edit the files while a question waits. */
+const sameChanges = (a, b) => isDeepStrictEqual([a?.changes, a?.conflicts, a?.tools], [b?.changes, b?.conflicts, b?.tools]);
+const changed = (what) => `The flow or its files changed before your answer, so nothing was ${what}. Run this again.`;
+
 export async function initCommand(args) {
   const { values } = parseArgs({ args, options: { target: { type: "string", default: "." }, flow: { type: "string" }, for: { type: "string" }, yes: { type: "boolean", short: "y", default: false }, "dry-run": { type: "boolean", default: false }, replace: { type: "boolean", default: false }, force: { type: "boolean", default: false } }, strict: true });
   const root = repositoryOf(values.target), talk = process.stdin.isTTY && process.stdout.isTTY && !values.yes;
@@ -50,34 +56,46 @@ export async function initCommand(args) {
   if (classic(root) && !values.replace) throw new Error("This project has the earlier Toscanini, with fixed agents. Both together would give your agents two different sets of orders.\nTo change it to a flow, run: toscanini init --replace --dry-run, and then without --dry-run.\nFiles that were changed by hand there are kept.");
   await withStudio(async (store) => {
     const old = classic(root) ? retireClassic(root) : null;
-    let project = studioProject(store, root);
+    const known = studioProject(store, root);
     const here = existsSync(join(root, ".toscanini", "flow.json"));
-    let config;
-    if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
-      config = readFlow(root);
-      console.log(`This project already has the flow "${config.flow.name}", from its repository. It stays as it is.${project ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
+    const keep = here && !values.flow && (!known || ["project", "both"].includes(compare(root, studioConfig(store, known))));
+    let pick = null;
+    if (keep) {
+      console.log(`This project already has the flow "${readFlow(root).flow.name}", from its repository. It stays as it is.${known ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
     } else {
       const flows = store.flows().items;
-      let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === project?.flow);
+      let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === known?.flow);
       if (values.flow && !flow) throw new Error(`There is no flow called "${values.flow}". You have: ${flows.map((item) => item.name).join(", ")}`);
       if (!flow) flow = flows.length > 1 && talk ? flows[await choose("Which flow should this project use?", flows.map((item) => item.name))] : flows.find((item) => item.id === "toscanini-flow") ?? flows[0];
-      if (!project || values.flow) {
-        if (values["dry-run"]) config = projectConfig({ flow, areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
-        else if (!project) project = store.useProject({ path: root, flow: flow.id });
-        else if (project.flow !== flow.id) project = store.saveProject(project.id, { ...project, flow: flow.id, base: flow, changes: {} }, project.rev);
-      }
-      config ??= studioConfig(store, project);
+      if (!known || (values.flow && known.flow !== flow.id)) pick = flow.id;
     }
-    const next = await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force });
+    // The flow as it will be written. Studio itself changes only after the files are in the project.
+    const look = () => {
+      const project = studioProject(store, root);
+      if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
+      const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
+      if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
+      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
+      return { project, flow, config };
+    };
+    const { project, flow, config } = look();
+    const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
+    const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
-    if (old) show(old);
+    if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
+    const now = look();
+    if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
+    if (!sameChanges(await planning(next.collected), next) || !sameChanges(classic(root) ? retireClassic(root) : null, old)) throw new Error(changed("written"));
     if (old) apply(root, old);
-    project ??= adopt(store, root, config);
     // The earlier version had its part in files the flow also uses, so what is left is read again.
-    apply(root, old ? await planned(root, config, store, { tools: toolsFrom(values.for), force: values.force }) : next, studioConfig(store, project));
+    apply(root, old ? await planning(next.collected) : next);
+    const saved = !pick ? project ?? adopt(store, root, config)
+      : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev)
+      : store.useProject({ path: root, flow: pick, areas: config.areas });
+    apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     const out = ignored(root, next.changes.map((change) => change.path));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
@@ -87,10 +105,10 @@ export async function initCommand(args) {
 
 /** The earlier installer wrote a hash of each file, so a file that a person changed is recognized and stays. */
 function retireClassic(root) {
-  const manifest = readJson(join(root, ".toscanini", "manifest.json"), {});
+  const manifest = readJson(inside(root, MANIFEST), {});
   const changes = [], conflicts = [];
   for (const [path, { sha256 }] of Object.entries(manifest.files ?? {})) {
-    const full = join(root, path);
+    const full = inside(root, path, MANIFEST);
     if (!existsSync(full)) continue;
     if (path === "AGENTS.md") {
       const text = readFileSync(full, "utf8"), rest = text.replace(/<!-- toscanini:start -->[\s\S]*?<!-- toscanini:end -->\n?/, "").trim();
@@ -98,7 +116,7 @@ function retireClassic(root) {
     } else if (hash(readFileSync(full)) === sha256) changes.push({ path, action: "remove" });
     else conflicts.push(path);
   }
-  changes.push({ path: ".toscanini/manifest.json", action: "remove" });
+  changes.push({ path: MANIFEST, action: "remove" });
   return { changes, conflicts };
 }
 
@@ -166,10 +184,13 @@ export async function taskCommand(args) {
   }));
 }
 
-export function removeCommand(root, { dryRun }) {
+export async function removeCommand(root, { dryRun, yes: sure }) {
   const next = removal(root);
+  console.log(`Toscanini in ${root}\n`);
   show(next);
   if (dryRun) return console.log("\nNothing was removed.");
+  if (process.stdin.isTTY && process.stdout.isTTY && !sure && !(await yes("\nTake Toscanini out of this project?", false))) return console.log("Nothing was removed.");
+  if (!sameChanges(removal(root), next)) throw new Error(changed("removed"));
   apply(root, next);
   console.log("\nToscanini is out of this project. Your flows are still in Studio.");
 }

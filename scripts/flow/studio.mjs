@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
-import { json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { apply, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
+import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
+import { apply, checkRuntime, compare, flowDigest, plan, projectConfig, readFlow, readLock } from "./project.mjs";
 
 export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
@@ -35,8 +35,9 @@ export async function withStudio(work) {
 export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items, ...options });
 
 // What the people of the team have learned stays on this computer: it goes into the brief of a task, never into the repository.
-const lessonsFile = (root) => join(root, ".toscanini", "runtime", "lessons.json");
+const lessonsFile = (root) => inside(root, ".toscanini/runtime/lessons.json");
 function keepLessons(root, flow) {
+  checkRuntime(root);
   const agents = {};
   for (const agent of flow.steps.flatMap((step) => step.agents)) if (agent.lessons?.length) agents[agent.id] = agent.lessons.map(({ text, project }) => ({ text, everywhere: !project }));
   write(lessonsFile(root), json({ at: Date.now(), agents }));
@@ -63,8 +64,8 @@ export async function freshen(root) {
 }
 async function freshenNow(store, root, project) {
   if (!project) return "";
-  keepLessons(root, store.projectFlow(project.id));
   const studio = studioConfig(store, project), state = compare(root, studio);
+  keepLessons(root, store.projectFlow(project.id));
   if (state === "both") return "Note: the flow in Studio and the one in this repository are different. This task uses the repository's. Tell the person to choose with 'toscanini update --from studio' or '--from project'.\n\n";
   // A newer Toscanini may write these files in a better way, even when the flow is the same.
   if (state !== "studio" && newer(version, readLock(root)?.toscanini)) apply(root, await planned(root, readFlow(root), store), studio);
