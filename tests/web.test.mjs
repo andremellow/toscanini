@@ -278,7 +278,7 @@ test("a person deletes their account: all of it goes, everywhere, and nobody els
   assert.deepEqual([await team(mine), await computer(key)], [["Ana"], 200], "asking deletes nothing");
 
   const gone = await say("/auth/delete", mine, "sure=Delete");
-  assert.deepEqual([gone.status, /Nothing of it is left/.test(gone.text)], [200, true]); assert.match(gone.cookies[0], /session=; .*Max-Age=0/);
+  assert.deepEqual([gone.status, /web is gone/.test(gone.text)], [200, true]); assert.match(gone.cookies[0], /session=; .*Max-Age=0/);
   const again = await web(user, options);
   for (const server of [call, again.call]) for (const cookie of [mine, phone]) assert.equal((await server("GET", "/api/state", { cookie })).status, 401);
   assert.deepEqual([await computer(key), await computer("o".repeat(43)), await team(other)], [401, 200, ["Ana"]]);
@@ -295,6 +295,18 @@ test("a person deletes their account: all of it goes, everywhere, and nobody els
   assert.deepEqual(await team((await again.session())), ["Bia"]);
   await say("/auth/delete", back, "sure=delete"); const third = await enter("user_1");
   assert.deepEqual([(await again.json("GET", "/api/state", { cookie: third })).body.members, (await again.call("GET", "/api/state", { cookie: back })).status], [[], 401]);
+});
+
+test("a save that was still arriving stays out of the account that started after it, also on another server", async () => {
+  const drive = memoryDrive(), one = await web(undefined, { drive }), two = await web(undefined, { drive }), old = await one.session(), text = JSON.stringify({ member: { name: "Old" } });
+  assert.equal((await two.call("GET", "/api/state", { cookie: old })).status, 200);
+  const late = connect(two.port(), "127.0.0.1"); let heard = ""; late.on("data", (part) => { heard += part; });
+  late.write(`POST /api/members HTTP/1.1\r\nHost: ${HOST}\r\nCookie: ${old}\r\nContent-Type: application/json\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n${text.slice(0, 5)}`);
+  await new Promise((done) => setTimeout(done, 50));
+  await one.call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": 11 }, raw: "sure=delete" });
+  const cookie = await one.session(); assert.equal((await two.call("POST", "/api/members", { cookie, body: { member: { name: "New" } } })).status, 200);
+  late.write(text.slice(5)); await new Promise((done) => late.on("close", done)); assert.match(heard, /401/);
+  for (const { json } of [one, two]) assert.deepEqual((await json("GET", "/api/state", { cookie })).body.members.map(({ name }) => name), ["New"]);
 });
 
 test("a deletion that was still arriving takes nothing of the account that started after it", async () => {

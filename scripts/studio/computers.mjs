@@ -70,7 +70,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
     },
     /** The page where a person deletes their account. `close` does it, and says if everything is already gone. */
     async remove(request, person, close, out) {
-      const gone = (all) => html(200, "Your account is deleted", all ? "Nothing of it is left on the web." : "It is closed, and what is left of it is being deleted now.", out, "Sign out of WorkOS too");
+      const gone = (all) => html(200, "Your account is deleted", all ? "Everything of it on the web is gone." : "It is closed, and what is left of it is being deleted now.", out, "Sign out of WorkOS too");
       // The button pressed twice, or in another window.
       if (hub.wasClosed(person.account, person.born)) return { ...gone(false), closed: true };
       const ask = (note = "") => html(note ? 400 : 200, "Delete your account?", `Everything of ${safe(person.email)} on the web is deleted for good: flows, team, lessons and projects. Nobody can bring it back.</p>
@@ -81,7 +81,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
       const sure = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("sure") ?? "";
       if (sure.trim().toLowerCase() !== "delete") return ask("Write the word delete first.");
       let all;
-      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "This did not finish", "The server could not tell if your account was deleted. Try again in a while.", "/auth/delete", "Try again"); }
+      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "This did not finish", error.known ? `Your account was not deleted. ${error.message}` : "The server could not tell if your account was deleted. Try again in a while.", "/auth/delete", "Try again"); }
       return { ...gone(all), account: person.account, closed: true };
     },
     /** What a computer asks, with its secret. */

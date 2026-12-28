@@ -38,11 +38,8 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const name = person?.account ?? "", time = Date.now();
     // On the web everything comes back from the shared copy, so a room nobody used for a while can go.
     if (web) for (const [other, { busy, used }] of rooms) if (!busy && other !== name && (time - used > 10 * 60_000 || rooms.size > 200)) forget(other);
-    if (!rooms.has(name)) { const owner = person && { ...person }; rooms.set(name, { ...openRoom(owner), owner, busy: 0, writes: 0, gone: false }); }
-    const room = rooms.get(name);
-    // The newest visit speaks for the room.
-    if (person && person.born > room.owner.born) Object.assign(room.owner, person);
-    return Object.assign(room, { used: time });
+    if (!rooms.has(name)) rooms.set(name, { ...openRoom(person), busy: 0, writes: 0, gone: false });
+    return Object.assign(rooms.get(name), { used: time });
   };
 
   function openRoom(person) {

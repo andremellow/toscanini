@@ -518,6 +518,19 @@ test("deleting an account goes on after Firestore fails, whatever failed, and on
   broken.after = ""; await hub.clearAll(); assert.deepEqual([await left("a"), (await hub.computers("a")).length], [0, 0]);
 });
 
+test("a deletion waits for a clean-up that looked too early, and the listener goes when its pass is over", async () => {
+  const real = memoryDrive(), forgotten = [], born = Date.now() - 1000; let slow = null, fails = true;
+  const drive = { ...real, async read(paths) { const found = await real.read(paths); if (slow) { const wait = slow; slow = null; await wait; } return found; }, async forget(account) { if (fails) throw new Error("not now"); forgotten.push(account); } };
+  const hub = createHub(drive), left = async () => (await real.after("accounts/a/things", 0)).length;
+  await hub.exchange("a", 0, [{ kind: "member", id: "ana", base: 0, body: JSON.stringify({ name: "Ana" }) }], { born });
+  let go; slow = new Promise((done) => { go = done; }); const early = hub.clear("a"); await new Promise((done) => setImmediate(done));
+  await hub.close("a", born); const mine = hub.clear("a"), other = hub.clear("a"); go(); await Promise.all([early, mine, other]); assert.equal(await left(), 0);
+  await hub.clearAll(); const [counter] = await real.read(["accounts/a"]); assert.equal(counter.heard, "yes");
+  await real.write([["accounts/a", { ...counter, closed: Date.now() - 2 * 60 * 60_000 }]]);
+  await hub.clearAll(); assert.deepEqual(forgotten, []); fails = false; await hub.clearAll(); await hub.clearAll();
+  assert.deepEqual([forgotten, (await real.read(["accounts/a"]))[0].heard], [["a"], undefined]);
+});
+
 test("a computer that connects again to a deleted account brings its things back, and the web never does", async () => {
   const drive = newDrive(), hub = createHub(drive), when = { born: Date.now() - 1000 }, place = (passing) => {
     const store = openStore(temporary("home")); closing.push(() => store.close());

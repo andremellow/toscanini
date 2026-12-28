@@ -12,6 +12,8 @@ const MARKS_PER_THING = 10;
 // Everyone shares what Firebase gives in a day, so one account cannot use it all.
 const DAY = 24 * 60 * 60_000, READS = 15_000, WRITES = 5000, STRANGERS = 10_000;
 const MOST_COMPUTERS = 20;
+// A little more than a page may listen with one pass.
+const PASS = 65 * 60_000;
 const sizeOf = (thing) => Buffer.byteLength(thing?.body ?? "");
 const alive = (thing) => !!thing && thing.body !== null;
 
@@ -103,7 +105,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
     },
     async computers(account) {
       if (!own(account)) throw enough();
-      return drive.where("computers", "account", account);
+      return (await drive.where("computers", "account", account)).filter((computer) => !(bornOf(computer) <= shut.get(account)));
     },
     /** Its mark stays, without anything of the person, so nobody can use the link again. */
     async removeComputer(mark, account) {
@@ -113,7 +115,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
     /** Deletes an account. First it is closed, so nothing that is on its way can still go in, and then its things go. Whatever
         stops this in the middle, `clear` goes on from there. What stays is that this id was closed, and when. */
     async close(account, born) {
-      if (!closings(account)) throw enough();
+      if (!closings(account)) throw Object.assign(new Error("You did this many times today. Try again tomorrow."), { known: true });
       let trouble;
       for (let attempt = 0; attempt < 6; attempt += 1) {
         const counter = await counterOf(account), seq = counter?.seq ?? 0, closed = Date.now();
@@ -126,8 +128,12 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
     },
     /** Deletes what is still there from before the account was closed, and nothing of what came after. */
     clear(account) {
-      if (!clearing.has(account)) clearing.set(account, this.empty(account).finally(() => clearing.delete(account)));
-      return clearing.get(account);
+      const running = clearing.get(account);
+      // The one that is running may have looked before the account was closed, so everyone who comes meanwhile shares one more.
+      if (running) return running.next ??= running.done.catch(() => {}).then(() => this.clear(account));
+      const done = this.empty(account).finally(() => clearing.delete(account));
+      clearing.set(account, { done });
+      return done;
     },
     async empty(account) {
       const counter = await counterOf(account);
@@ -141,15 +147,21 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
         // Only as it was read: another server may be doing the same, and the person may have started again after that.
         for (let at = 0; at < old.length; at += 400) await drive.write(old.slice(at, at + 400).map((item) => [thing(account, item), null, item]));
       }
-      // Whoever only listened for news has a name in Firebase too. Without it nothing of the person is left there.
-      await drive.forget?.(account).catch((error) => console.error(`A listener could not be deleted: ${error.message}`));
       const { left, upTo, ...rest } = counter;
+      // A page that listened has a name in Firebase too, and its pass still works for an hour. So that goes later.
+      if (drive.forget) rest.heard = "yes";
       // When someone else wrote it meanwhile, it is looked at again.
       if (!await drive.write([[place(account), rest, counter]])) await this.empty(account);
     },
     /** The accounts that were still being deleted when a server stopped. */
     async clearAll() {
       for (const { id } of await drive.where("accounts", "left", "yes")) await this.clear(id).catch((error) => console.error(`An account is not empty yet: ${error.message}`));
+      if (drive.forget) for (const { id, closed } of await drive.where("accounts", "heard", "yes")) if (Date.now() - closed > PASS) await this.unhear(id).catch((error) => console.error(`A listener could not be deleted yet: ${error.message}`));
+    },
+    async unhear(account) {
+      await drive.forget(account);
+      const counter = await counterOf(account), { heard, ...rest } = counter;
+      await drive.write([[place(account), rest, counter]]);
     },
     closed: async (account) => (await counterOf(account))?.closed ?? 0,
     /** The same, only from what this server has seen. */
