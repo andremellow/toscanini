@@ -28,7 +28,10 @@ export function technologiesIn(path) {
   const found = [];
   if (has("composer.json")) {
     const composer = object(join(path, "composer.json"));
-    found.push({ ...composer.require, ...composer["require-dev"] }["laravel/framework"] ? "laravel" : "php");
+    const needs = Object.keys(composer.require ?? {}), develops = Object.keys(composer["require-dev"] ?? {});
+    // A package made for Laravel asks for parts of it, or tests with Testbench, and not for the whole framework.
+    const laravel = [...needs, ...develops].includes("laravel/framework") || needs.some((name) => name.startsWith("illuminate/")) || develops.includes("orchestra/testbench");
+    found.push(laravel ? "laravel" : "php");
   }
   if (has("package.json")) {
     const manifest = object(join(path, "package.json"));
@@ -58,20 +61,34 @@ export function technologiesIn(path) {
 // A folder that follows a flow has flow.json. The ones from before that have manifest.json.
 const hasToscanini = (path) => ["flow.json", "manifest.json"].some((name) => existsSync(join(path, ".toscanini", name)));
 
+const SAMPLES = /^(examples?|samples?|demos?|fixtures|templates?|playgrounds?)$/i;
+const OWN_BUILD = ["pom.xml", "settings.gradle", "settings.gradle.kts"];
 export function inspectFolder(path) {
   const full = resolveFolder(path);
   const areas = technologiesIn(full).map((technology) => ({ dir: "/", technology }));
-  const whole = areas.some((area) => ["flutter", "react-native"].includes(area.technology));
-  const look = (relative, depth) => {
+  const whole = (found) => found.some((technology) => ["flutter", "react-native"].includes(technology));
+  const top = areas.map((area) => area.technology);
+  // One level at a time, so that the many parts of one folder do not hide the next folder.
+  const todo = whole(top) ? [] : [{ relative: "", level: 1, around: [], kotlin: top.includes("kotlin") }];
+  for (const { relative, level, around, kotlin } of todo) {
+    if (areas.length >= 20) break;
     for (const name of folders(join(full, relative))) {
-      if (SKIP.has(name) || areas.length >= 20) continue;
+      // An Xcode project looks like a folder, and has one more inside.
+      if (SKIP.has(name) || /\.(xcodeproj|xcworkspace)$/.test(name) || areas.length >= 20) continue;
       const dir = relative ? `${relative}/${name}` : name;
-      const here = technologiesIn(join(full, dir));
+      // A part of a Kotlin project may not say its language. One with a build of its own is another project.
+      const part = kotlin && !OWN_BUILD.some((file) => existsSync(join(full, dir, file)));
+      const found = technologiesIn(join(full, dir)).map((technology) => (part && technology === "java" ? "kotlin" : technology));
+      // The parts of an app, such as app/ in an Android folder, are not folders of their own.
+      // Three folders down, one that only repeats the top folder adds nothing.
+      const above = level === 3 && !around.length ? top : around;
+      const here = found.join() === above.join() ? [] : found;
       areas.push(...here.map((technology) => ({ dir: `${dir}/`, technology })));
-      if (!here.length && depth > 1) look(dir, depth - 1);
+      // The third level is only for folders that group others, such as sdk/laravel: inside packages/a there are its parts and samples.
+      const deeper = level === 1 ? !whole(found) : level === 2 && !found.length && !dir.split("/").some((part) => SAMPLES.test(part));
+      if (deeper) todo.push({ relative: dir, level: level + 1, around: found.length ? found : around, kotlin: found.length ? found.includes("kotlin") : kotlin });
     }
-  };
-  if (!whole) look("", 2);
+  }
   return { path: full, name: basename(full), areas, toscanini: hasToscanini(full) };
 }
 

@@ -2,7 +2,25 @@
 
 ## Unreleased
 
+- When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
+- What one step found stays in the brief until that step passes, also when another step rejects after it.
+- In a "Pick one" Build with an agent for each folder, each developer reads which findings are first for the others, and still fixes whatever they say about its own folders. A finding from an agent that checks none of their folders goes to all.
+- A task started with a `--session` that is not this conversation warns at once, with the command that solves it. When a task is open under another session, the refusal of an edit and of `toscanini task` names it.
+- `toscanini task take <id>` gives an open task to this conversation, with what was already done, and the report says so. It is only for the conversation's own work, started under a wrong session or before the conversation was cleared. `toscanini task list` shows the session of each task.
+- When product code changes in a step where no agent changes code, for example by a shell command, `toscanini task next` says which files, and the report keeps it with the step. It stops nothing and does not say who did it. Of a repository inside the project the report says that it is not known.
+- A task in the project that cannot be read no longer lets edits through or stops the other tasks. When it is the task of the conversation, the edit is refused with the reason.
+- Studio: History shows every task the projects on this computer ran. It has the path from agent to agent, each time the task went back and why, how long each step took and how long it waited for you. Pointing at a step lights the same path in the drawing of the flow, as the flow was when the task started. Tasks in other working copies of a project (Git worktrees) are there too. None of it goes to the web.
+
+## 0.10.8
+
 - Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.
+- The specialist follows the folders a task touches. In a "Pick one" step, a project with Laravel, Swift and Kotlin in different folders gets the agent for the folder of the files, and a task in two folders gets one for each, in turn when they change code. The brief of each one says which folders are theirs. When the task goes back to Build, the files that changed count beside the planned ones. Before, the first specialist of the list always joined. Studio shows the same.
+- A file outside the folders with a technology, such as `docs/protocol.md`, brings the general agents and not the specialists, unless a specialist has a file pattern that matches it. When a task touches only such files and nobody else could join a step, any technology counts there, so the step is not passed over.
+- When a step depends on technology and the files can change who joins, Toscanini asks first which files will change. This is so when the project has more than one technology, or has one that is not for the whole project and the step also has a general agent. It says the folders it knows, with their technology, and where to add one.
+- Toscanini also finds the technologies inside a folder that has one of its own, such as `odkey/ios` beside `odkey/package.json`. Flutter and React Native folders stay whole, and a module of a Kotlin project counts as Kotlin.
+- It looks three folders down, so `odkey/ios/App` and `odkey/sdk/laravel` are found. The third level counts only inside folders that have no technology of their own and are not samples.
+- A package made for Laravel, with `illuminate/*` or `orchestra/testbench` in `composer.json`, counts as Laravel and not as PHP.
+- `toscanini task files odkey/android` now matches a pattern like `odkey/android/**` without the last slash, also for a folder that does not exist yet. A full path, a path typed inside a folder of the project and a pattern like `odkey/**` work too, and a path outside the project is refused.
 - Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
 
 ## 0.10.7
@@ -29,7 +47,7 @@
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio: an answer that takes long no longer takes back what was typed meanwhile. When something was also changed elsewhere, the page asks which one stays.
 - An agent can have at most 40 skills.
-- Limits for long requests. A link to GitHub can have at most 2,000 characters.
+- Studio and the website answer soon, however long a link, an address, a name or a date is, however many agents are the same teammate, and however much comes back after it was deleted. In an account on the web, each agent and each step counts as 500 bytes more than its text. A link to GitHub can have at most 2,000 characters.
 - Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
 - `toscanini remove`, `update` and `doctor` use the project named in `--target=PATH`. Before, only `--target PATH` worked, and the other form changed the project of the current folder.
 - The commands of the earlier version accept `--target=PATH` too.
@@ -46,8 +64,8 @@
 - When `.claude/settings.json` and `.codex/hooks.json` are one file through a link, it stays so while one coding agent is used. With both, the link becomes a file of its own, so neither runs the hooks of the other. What you had in the file stays in both.
 - When a file of Toscanini's own, such as an agent, or the folder of a skill is a link, only the link is replaced or removed, never what it leads to. Where `.toscanini/skills` itself is a link, a skill that was already there stays yours.
 - When only the `SKILL.md` of a skill on this computer is a link, a project gets its text and the files of the skill's own folder, and nothing from the folder it leads to. References that are only there do not come. A skill folder that is a link still comes whole.
-- `toscanini task files` with a folder, `.` or a full path brings in every agent that is for files that can be in it. Before, agents that join by file patterns stayed out. A path that is not there yet is a file when its name ends like one, as `page.tsx`. With `/` at the end it is always a folder.
-- `toscanini task files` in a subfolder reads the paths from there. A path that only exists from the top of the project still works, and a name that can be meant both ways counts both ways.
+- `toscanini task files` with a folder or `.` brings in every agent that is for files that can be in it. Before, agents that join by file patterns stayed out. A path that is not there yet is a file when its name ends like one, as `page.tsx`. With `/` at the end it is always a folder.
+- `toscanini task files` in a subfolder: a name that can be meant from there and from the top of the project counts both ways, so nobody who is for one of them stays out.
 - A file that had changes before a task and is put back or deleted during it counts as changed by the task. One that is only ignored by Git now does not.
 
 ## 0.10.5

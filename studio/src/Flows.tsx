@@ -22,7 +22,7 @@ export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; m
       {techs.length > 0 && <div className="chips"><span>Has something special for</span>{techs.map((id) => <Tech key={id} id={id} />)}</div>}
       <ol>
         {flow.steps.map((step) => (
-          <li key={step.id}><h3>{step.name}{step.agents.length > 1 && <span className="quiet"> {step.mode === "pick-one" ? "only the one that fits" : step.agents.filter((agent) => agent.edits).length > 1 ? "one after the other" : "at the same time"}</span>}</h3>
+          <li key={step.id}><h3>{step.name}{step.agents.length > 1 && <span className="quiet"> {step.mode === "pick-one" ? "only the one that fits each folder" : step.agents.filter((agent) => agent.edits).length > 1 ? "one after the other" : "at the same time"}</span>}</h3>
             {step.agents.map((agent) => { const when = [condition(agent) && `if ${condition(agent)}`, typesOf(flow, agent)].filter(Boolean).join(", "); return (
               <div key={agent.id} className="peek-agent"><Face face={agent.face} color={agent.color} size={26} /><p><strong>{agent.name}</strong>{when && <span className="when">{when}</span>}{agent.edits && <span className="when">edits files</span>}<br />{agent.about || agent.instructions.split("\n")[0].slice(0, 160) || "Nothing to follow yet"}</p></div>); })}
             {step.approval && <p className="stops">{step.agents.length ? "Then it waits for your OK" : "It waits for your OK"}</p>}

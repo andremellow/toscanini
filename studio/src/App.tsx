@@ -6,7 +6,8 @@ import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { History } from "./History";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
@@ -14,11 +15,11 @@ import { StepDialog } from "./StepDialog";
 import { TypeDialog } from "./TypeDialog";
 import { Face, Icon, messageOf, SaveState, type Saving, usePhone } from "./ui";
 
-/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id> */
-type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project"; id: string };
+/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id>, #/history/<project>/<task> */
+type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; task: string };
 function readRoute(): Route {
-  const [, page, id = ""] = location.hash.split("/");
-  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" ? { page, id } : { page: "projects", id: "" };
+  const [, page, id = "", task = ""] = location.hash.split("/");
+  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" || page === "history" ? { page, id, task } : { page: "projects", id: "", task: "" };
 }
 /** A made-up task to try the flow with. Its parts are independent: a new screen can come with a database change. */
 type Sample = { type: string; technology: string; changes: string[] };
@@ -191,7 +192,7 @@ export function App() {
       <header className="top">
         <strong className="brand">Toscanini</strong>
         <nav aria-label="Main">
-          {(["projects", "flows", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", team: "Team", skills: "Skills" }[page]}</a>)}
+          {(["projects", "flows", "history", "team", "skills"] as const).filter((page) => page !== "history" || !state.web).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
         </nav>
         <SaveState saving={saving} full />
         {state.web && <><a className="link" href="/auth/computers">Account</a><a className="link" href="/auth/logout">Sign out</a></>}
@@ -202,7 +203,7 @@ export function App() {
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" && !state.web ? <History state={state} project={route.id} task={route.task} go={go} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
   );
 }
@@ -232,9 +233,10 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const type = types.find((item) => item.id === typeId) ?? null;
   // Without a simulation, only the chosen type of work and the project's own technologies decide who is out.
   const known = home ? areas : null;
+  const sampled = sample && ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)];
   const task: Task = sample
-    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)] }
-    : { type: type?.id ?? null, technologies: known, files: null };
+    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: sampled, places: home && !sample.technology ? everywhere(home.areas, sampled) : undefined }
+    : { type: type?.id ?? null, technologies: known, files: null, places: home ? everywhere(home.areas, null) : undefined };
   const simulate = (on: boolean) => { setRunning(-1); setSample(on ? { type: type?.id ?? types[0]?.id ?? "", technology: home ? "" : state.projects[0]?.areas[0]?.technology ?? "laravel", changes: [] } : null); };
   const trySample = (part: Partial<Sample>) => { setRunning(-1); setSample((now) => now && { ...now, ...part }); };
   const chosen = findAgent(doc, selected) ?? null;

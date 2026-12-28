@@ -5,7 +5,7 @@ import { NewFlow, Tech } from "./Flows";
 import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, TECHNOLOGIES, type Area, type Project, type SavedFlow } from "./model";
 import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
 
-const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
+export const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
 
 /** Who uses Toscanini on this computer, and with what. A project gets here from its own folder, not from a form. */
 export function Projects({ state, reload, onProject }: { state: State; reload: () => Promise<void>; onProject: (project: Project) => void }) {
@@ -62,6 +62,7 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
     <li>
       <div><strong>{project.name}</strong><span className="quiet path">{project.path || (state.web ? "" : "On another computer")}</span>
         {!now ? null : now.missing ? <span className="problem">The folder is not there anymore</span> : now.last ? <span>{now.last.role.replace(/[-_]/g, " ")}: {now.last.state} <span className="quiet">{ago(now.last.at)}</span></span> : <span className="quiet">{now.installed ? "No tasks yet" : "Toscanini is not installed here"}</span>}
+        {now?.last && <a href={`#/history/${project.id}`} aria-label={`History of ${project.name}`}>History</a>}
         <button type="button" className="link" aria-label={`Edit ${project.name}`} onClick={() => setOpen("edit")}>Name and folders</button></div>
       <div className="uses">
         <label htmlFor={`flow-${project.id}`}>Flow</label>

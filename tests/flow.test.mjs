@@ -8,7 +8,7 @@ import test from "node:test";
 import Database from "libsql";
 import { pathToFileURL } from "node:url";
 import { digest } from "../scripts/flow/common.mjs";
-import { joining, whyOut } from "../scripts/flow/join.mjs";
+import { joining, touched, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
@@ -607,7 +607,7 @@ test("the steps run in order, edits are refused outside their step, and verdicts
   here.put("app.js", "three\n");
   here.says("dev", "Fixed.\nVERDICT: APPROVE");
   here.ok("task", "next", "--session", "s1");
-  assert.ok(!read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`).includes("Leaks"), "a reviewer does not read what the other one said");
+  assert.match(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`), /From hunter, in review\n\nLeaks/, "after the task came back, a reviewer reads what the other one found");
   here.says("rev", "VERDICT: APPROVE"); here.says("hunter", "VERDICT: APPROVE");
   here.put("app.js", "four\n");
   const end = here.ok("task", "next", "--session", "s1");
@@ -686,6 +686,717 @@ test("who joins follows the type of work, the planned files and then the real on
   assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-look/);
   here.says("look", "Ugly.\nVERDICT: REJECT");
   assert.match(here.ok("task", "next", "--session", "s1"), /finished[\s\S]*Rejected but not blocking[\s\S]*Ugly[\s\S]*designer stayed out of plan/);
+});
+
+/** A project with more than one technology, each in its folder, and a specialist for each. The dirs are written as people type them. */
+const AREAS = [{ dir: "relay/", technology: "laravel" }, { dir: "sdk/laravel", technology: "laravel" }, { dir: "./odkey/ios", technology: "swift" }, { dir: "/odkey/mac-agent/", technology: "swift" }, { dir: "odkey/android/", technology: "kotlin" }];
+const team = (kind, more) => [["php", { technologies: ["laravel"] }], ["swift", { technologies: ["swift"] }], ["kotlin", { technologies: ["kotlin"], globs: ["odkey/android/**"] }], ["any", {}]].map(([id, when]) => agent(`${kind}-${id}`, { when, ...more }));
+const byFolder = () => small([step("build", team("dev", { edits: true }), "pick-one"), step("review", team("rev", { onReject: "step:build" }), "pick-one")]);
+function inFolders(flow = byFolder(), areas = AREAS) {
+  const here = started(flow), saved = JSON.parse(read(here.root, ".toscanini/flow.json"));
+  here.put(".toscanini/flow.json", `${JSON.stringify({ ...saved, areas }, null, 2)}\n`);
+  here.ok("update"); here.git("add", "."); here.git("commit", "-qm", "areas", "--allow-empty");
+  return here;
+}
+const called = (said) => [...said.matchAll(/^- toscanini-(\S+) —/gm)].map(([, id]) => id);
+
+test("the specialist follows the folders a task touches, planned and then real", () => {
+  const here = inFolders();
+  const asked = here.ok("task", "start", "Screen", "--type", "feature", "--session", "s1");
+  assert.match(asked, /toscanini task files/);
+  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*"Technologies, by folder"/);
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios/App.swift", "--session", "s1")), ["dev-swift"]);
+  here.put("odkey/ios/App.swift", "x"); here.put("odkey/android/App.kt", "x"); here.put("README.md", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  const review = here.ok("task", "next", "--session", "s1");
+  assert.deepEqual(called(review), ["rev-swift", "rev-kotlin"]);
+  assert.match(review, /rev-php \(only for laravel\)/);
+  here.says("rev-swift", "VERDICT: APPROVE"); here.says("rev-kotlin", "VERDICT: APPROVE");
+  const done = here.ok("task", "next", "--session", "s1");
+  assert.match(done, /dev-kotlin stayed out of build/);
+  assert.doesNotMatch(done, /dev-(php|any) stayed out of build, but/);
+});
+
+test("each folder a task touches gets one agent, in turn when they change code", () => {
+  for (const [files, who] of [
+    [["odkey/ios/a.swift", "relay/a.php"], ["dev-php", "dev-swift"]],
+    [["odkey/ios", "odkey/mac-agent/new"], ["dev-swift"]],
+    [["odkey/android"], ["dev-kotlin"]],
+    [["./odkey/"], ["dev-swift", "dev-kotlin"]],
+    [["."], ["dev-php", "dev-swift", "dev-kotlin"]],
+    [["README.md"], ["dev-any"]],
+    [["README.md", "odkey/ios/a.swift"], ["dev-swift"]],
+    [["odkey/ios-old/a.swift"], ["dev-any"]],
+  ]) {
+    const here = inFolders();
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const said = here.ok("task", "files", ...files, "--session", "s1");
+    assert.deepEqual(called(said), who, files.join(" "));
+    if (who.length > 1) assert.match(said, /one after the other/);
+    here.ok("task", "cancel", "enough", "--session", "s1");
+  }
+});
+
+test("the brief says which folders are for each agent when a step picks more than one", () => {
+  const areas = [{ dir: "/", technology: "node" }, ...AREAS];
+  const briefs = (...files) => {
+    const here = inFolders(byFolder(), areas);
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const said = here.ok("task", "files", ...files, "--session", "s1"), id = said.match(/tasks\/([^/]+)\/briefs/)[1];
+    return Object.fromEntries(called(said).map((who) => [who, read(here.root, `.toscanini/runtime/tasks/${id}/briefs/${who}.md`)]));
+  };
+  const both = briefs("odkey/ios/a.swift", "odkey/mac-agent/b.swift", "odkey/android", "package.json");
+  assert.deepEqual(Object.keys(both), ["dev-swift", "dev-kotlin", "dev-any"]);
+  const mine = { "dev-swift": "`odkey/ios/`, `odkey/mac-agent/`", "dev-kotlin": "`odkey/android/`", "dev-any": "`/`" };
+  for (const who of Object.keys(mine)) for (const [other, dirs] of Object.entries(mine)) {
+    assert.ok(both[who].includes(other === who ? `Do only the part of the task in ${dirs}.` : `- ${dirs}: ${agent(other).name}`), `${who} reads about ${other}`);
+  }
+  assert.doesNotMatch(briefs("odkey/ios", "odkey/mac-agent")["dev-swift"], /Your folders/, "with one agent all of it is theirs");
+});
+
+test("a task that goes back to Build brings who is for what was planned and for what changed", () => {
+  const here = inFolders();
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.put("odkey/android/a.kt", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-kotlin"]);
+  here.says("rev-kotlin", "Wrong.\nVERDICT: REJECT");
+  const again = here.ok("task", "next", "--session", "s1");
+  assert.deepEqual(called(again), ["dev-swift", "dev-kotlin"], "the planned folder still counts, though nothing changed there");
+  const id = again.match(/tasks\/([^/]+)\/briefs/)[1], brief = read(here.root, `.toscanini/runtime/tasks/${id}/briefs/dev-kotlin.md`);
+  assert.match(brief, /only the part of the task in `odkey\/android\/`/);
+  assert.match(brief, /From rev-kotlin\n\nWrong\./);
+  here.says("dev-swift", "VERDICT: APPROVE"); here.says("dev-kotlin", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-kotlin"]);
+  here.says("rev-kotlin", "VERDICT: APPROVE");
+  assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+});
+
+test("before the first Build only what was planned counts, and after it a step before Build sees the changes too", () => {
+  const plan_ = step("plan", team("plan"), "pick-one"), [build, review] = byFolder().steps;
+  for (const one of review.agents) one.onReject = "step:plan";
+  const here = inFolders(small([plan_, build, review]));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["plan-swift"]);
+  here.put("relay/notes.md", "x");
+  here.says("plan-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["dev-swift"]);
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php"]);
+  here.says("rev-php", "VERDICT: REJECT");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["plan-php", "plan-swift"]);
+});
+
+/** Starts a task in the hands of these agents, with what is needed to go on and to read a brief. */
+function atWork(flow, before = () => {}, files) {
+  const here = started(flow, files);
+  before(here);
+  here.next = (...more) => here.ok(...(more.length ? more : ["task", "next"]), "--session", "s1");
+  here.id = here.next("task", "start", "Work", "--type", "feature").match(/tasks\/([^/]+)\//)[1];
+  here.brief = (who) => read(here.root, `.toscanini/runtime/tasks/${here.id}/briefs/${who}.md`);
+  here.task = (change) => { const path = `.toscanini/runtime/tasks/${here.id}/task.json`, task = JSON.parse(read(here.root, path)); if (change) { change(task); here.put(path, JSON.stringify(task)); } return task; };
+  /** Each one says yes, or no with these words, and the task goes on. */
+  here.turn = (said) => { for (const [who, words] of Object.entries(said)) here.says(who, words ? `${words}\nVERDICT: REJECT` : "VERDICT: APPROVE"); return here.next(); };
+  here.person = (words, ...how) => { here.hook("UserPromptSubmit", { prompt: words }); return here.next("task", "answer", words, ...how); };
+  /** What the command in the brief shows, run as an agent would. */
+  here.shown = (who) => { const [, args] = here.brief(who).match(/`git (diff --no-renames [^`]+)`/) ?? assert.fail(here.brief(who)); return here.git(...args.split(" ")); };
+  return here;
+}
+const build = (more) => step("build", [agent("dev", { edits: true, ...more })]);
+const checks = (id, ...agents) => step(id, agents.map((who) => agent(who, { onReject: "step:build" })));
+const since = (brief) => [...(brief.split("### What changed since then")[1] ?? "").split("\n## ")[0].matchAll(/^- (.+)$/gm)].map(([, path]) => path);
+
+test("who looks again reads who found what, and sees what the fix changed", () => {
+  const here = atWork(small([build(), checks("review", "rev", "hunter")]), ({ put }) => { put("mine.txt", "mine\n"); put("old.js", "staged\n"); }, { "app.js": "one\n", "gone.js": "bye\n", "from.js": "a\nb\nc\n", "same.js": "s\n" });
+  here.git("add", "old.js");
+  here.put("app.js", "two\n"); here.put("new.js", "new\n"); here.put("early.js", "early\n");
+  here.turn({ dev: "" });
+  assert.doesNotMatch(here.brief("rev"), /came back/);
+  const index = readFileSync(join(here.root, ".git/index")), refs = here.git("for-each-ref"), head = here.git("rev-parse", "HEAD");
+  here.turn({ rev: "", hunter: "Leaks at app.js:1." });
+  assert.match(here.brief("dev"), /Must be fixed or answered now\n\n### From hunter\n\nLeaks/);
+  assert.doesNotMatch(here.brief("dev"), /came back/);
+  here.put("app.js", "three\n"); here.put("new.js", "newer\n"); here.put("mine.txt", "mine, changed\n"); here.put("fix é.js", "fix\n");
+  rmSync(join(here.root, "gone.js")); rmSync(join(here.root, "early.js")); renameSync(join(here.root, "from.js"), join(here.root, "to.js"));
+  here.turn({ dev: "" });
+  for (const who of ["rev", "hunter"]) {
+    assert.match(here.brief(who), /## The task came back[\s\S]*### From hunter, in review\n\nLeaks at app\.js:1/);
+    assert.doesNotMatch(here.brief(who), /Must be fixed/);
+    assert.deepEqual(since(here.brief(who)).sort(), ["app.js", "early.js", "fix é.js", "from.js", "gone.js", "mine.txt", "new.js", "to.js"]);
+  }
+  const shown = here.shown("rev");
+  assert.match(shown, /-two\n\+three/); assert.match(shown, /-new\n\+newer/); assert.match(shown, /-mine\n\+mine, changed/); assert.match(shown, /\+fix/);
+  assert.deepEqual(readFileSync(join(here.root, ".git/index")), index, "the person's index stays as it was");
+  assert.equal(here.git("for-each-ref"), refs); assert.equal(here.git("rev-parse", "HEAD"), head);
+});
+
+test("in a project without a commit, what the fix changed is seen too", () => {
+  const here = place();
+  here.studio((store) => store.createFlow(small([build(), checks("review", "rev")])));
+  here.ok("init", "--flow", "Small", "--yes");
+  rmSync(join(here.root, ".git"), { recursive: true }); here.git("init", "-q");
+  here.ok("task", "start", "X", "--type", "feature");
+  const done = (who, verdict) => { here.ok("task", "done", who, verdict, "Words."); return here.ok("task", "next"); };
+  done("dev", "approve"); done("rev", "reject"); here.put("app.js", "two\n"); here.put("new.js", "x\n");
+  const id = done("dev", "approve").match(/tasks\/([^/]+)\//)[1];
+  assert.deepEqual(since(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`)), ["app.js", "new.js"]);
+});
+
+test("QA and Review rejecting in turn: each reads what was found since its own last look", () => {
+  const here = atWork(small([build(), checks("qa", "tester"), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Breaks." });
+  here.put("app.js", "two\n"); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From tester, in qa\n\nBreaks\./);
+  here.turn({ tester: "" });
+  assert.match(here.brief("rev"), /first time[\s\S]*From tester, in qa\n\nBreaks\.[\s\S]*- app\.js/, "the first look of Review comes after a fix");
+  here.turn({ rev: "Ugly." });
+  here.put("b.js", "b\n"); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From rev, in review\n\nUgly\./);
+  assert.doesNotMatch(here.brief("tester"), /Breaks/);
+  assert.deepEqual(since(here.brief("tester")), ["b.js"]);
+  here.turn({ tester: "Breaks again." });
+  assert.match(here.brief("dev"), /From rev\n\nUgly\.[\s\S]*From tester\n\nBreaks again\./, "what Review found is not approved yet, so it is still there");
+  here.put("c.js", "c\n"); here.turn({ dev: "" }); here.turn({ tester: "" });
+  assert.match(here.brief("rev"), /Ugly\.[\s\S]*Breaks again\./);
+  assert.deepEqual(since(here.brief("rev")), ["b.js", "c.js"]);
+});
+
+test("who joins only now compares with the last look of the step, and a finding stays when who found it is out", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" });
+  here.turn({ css: "Too red." });
+  rmSync(join(here.root, "a.css")); here.put("a.js", "a");
+  assert.deepEqual(called(here.turn({ dev: "" })), ["js"]);
+  assert.match(here.brief("js"), /without you[\s\S]*From css, in review\n\nToo red\./);
+  assert.deepEqual(since(here.brief("js")), ["a.css", "a.js"]);
+});
+
+test("what the person changes while deciding is seen, with --again, --back and after an approval", () => {
+  const flow = small([build(), step("review", [agent("rev")])]);
+  for (const how of [["--again"], ["--back", "build"]]) {
+    const here = atWork(flow);
+    here.turn({ dev: "" }); here.turn({ rev: "Which one?" });
+    here.put("app.js", "by hand\n");
+    here.person("The first", ...how);
+    if (how[1]) here.turn({ dev: "" });
+    assert.match(here.brief("rev"), /From rev, in review\n\nWhich one\?/);
+    assert.deepEqual(since(here.brief("rev")), ["app.js"], how.join(" "));
+  }
+  flow.steps[1].approval = true;
+  const here = atWork(flow);
+  here.turn({ dev: "" }); here.turn({ rev: "" });
+  here.put("app.js", "by hand\n"); here.person("Look again", "--again");
+  assert.match(here.brief("rev"), /came back[\s\S]*The person sent it back/);
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("without a state to compare with, the brief says who found what and that the changes are not known", () => {
+  const unknown = /Leaks\.[\s\S]*What changed since then is not known/;
+  for (const change of [(task) => { for (const entry of task.history) delete entry.tree; }, (task) => { for (const entry of task.history) entry.tree = "1".repeat(40); }]) {
+    const here = atWork(small([build(), checks("review", "rev")]));
+    here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+    here.task(change); here.turn({ dev: "" });
+    assert.match(here.brief("rev"), unknown);
+  }
+  // A task that an earlier version left waiting for the person.
+  const waiting = atWork(small([build(), step("review", [agent("rev")])]));
+  waiting.turn({ dev: "" }); waiting.turn({ rev: "Leaks." });
+  waiting.task((task) => { delete task.tree; for (const entry of task.history) delete entry.tree; });
+  waiting.person("Again", "--again");
+  assert.match(waiting.brief("rev"), unknown);
+  // Outside Git, and with more files than Toscanini keeps.
+  const outside = started(small([build(), checks("review", "rev")]));
+  rmSync(join(outside.root, ".git"), { recursive: true });
+  outside.ok("task", "start", "X", "--type", "feature", "--session", "s1");
+  const next = (who, words) => { outside.says(who, words); return outside.ok("task", "next", "--session", "s1"); };
+  next("dev", "VERDICT: APPROVE"); next("rev", "Leaks.\nVERDICT: REJECT");
+  const id = next("dev", "VERDICT: APPROVE").match(/tasks\/([^/]+)\//)[1];
+  assert.match(read(outside.root, `.toscanini/runtime/tasks/${id}/briefs/rev.md`), unknown);
+  const many = atWork(small([build(), checks("review", "rev")]));
+  for (let n = 0; n <= 2000; n += 1) many.put(`many/${n}`, "x");
+  const objects = () => many.git("count-objects");
+  const before = objects();
+  many.turn({ dev: "" }); many.turn({ rev: "Leaks." }); many.turn({ dev: "" });
+  assert.match(many.brief("rev"), unknown);
+  assert.equal(objects(), before, "nothing is written when it is too much");
+});
+
+test("a state of the files comes from the task only as a Git id", () => {
+  for (const change of [(task) => { task.history[0].tree = "--output=x"; }, (task) => { task.tree = "HEAD; x"; }]) {
+    const here = atWork(small([build(), checks("review", "rev")]));
+    here.turn({ dev: "" });
+    here.task(change);
+    assert.match(here.no("task", "next", "--session", "s1"), /task\.json cannot be used/);
+  }
+});
+
+test("a folder in place of a file, a repository inside, a link and a big file do not stop the comparison", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "a": "file\n", "b/c": "file\n" });
+  mkdirSync(join(here.root, "inner")); spawnSync("git", ["init", "-q"], { cwd: join(here.root, "inner") });
+  symlinkSync("nowhere", join(here.root, "link")); here.put("big.bin", "x".repeat(6 * 1024 * 1024));
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  rmSync(join(here.root, "a")); here.put("a/in.js", "in\n");
+  rmSync(join(here.root, "b"), { recursive: true }); here.put("b", "file now\n");
+  rmSync(join(here.root, "link")); symlinkSync("app.js", join(here.root, "link"));
+  here.put("big.bin", "y".repeat(6 * 1024 * 1024));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["a", "a/in.js", "b", "b/c", "big.bin", "link"]);
+  const shown = here.shown("rev");
+  assert.ok(shown.length < 5000); assert.match(shown, /\+Toscanini kept no copy of this file/);
+  assert.match(here.brief("rev"), /inner\/[^\n]*repository of its own/);
+});
+
+test("the person's Git settings do not change the comparison, and it runs none of their hooks", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), ({ git, put, top }) => {
+    put(".gitattributes", "*.up filter=up\n"); put("text.txt", "one\ntwo\n"); put("x.up", "abc\n");
+    git("add", "."); git("commit", "-qm", "more");
+    for (const [name, value] of [["core.autocrlf", "true"], ["core.safecrlf", "true"], ["core.splitIndex", "true"], ["commit.gpgSign", "true"], ["diff.external", "false"], ["diff.noprefix", "true"], ["filter.up.clean", "tr a-z A-Z"], ["core.hooksPath", join(top, "hooks")]]) git("config", name, value);
+    mkdirSync(join(top, "hooks")); writeFileSync(join(top, "hooks/post-index-change"), `#!/bin/sh\necho "$GIT_INDEX_FILE" >> '${join(top, "ran")}'\n`, { mode: 0o755 });
+  });
+  const shared = () => readdirSync(join(here.root, ".git")).filter((name) => name.startsWith("sharedindex"));
+  const before = shared();
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  here.put("text.txt", "one\r\nthree\r\n"); here.put("x.up", "abd\n");
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["text.txt", "x.up"]);
+  const shown = here.shown("rev");
+  assert.match(shown, / one\n-two\n\+three\n/, "only the line that changed, not every line ending");
+  assert.match(shown, /\+ABD/, "a file is kept as Git itself would keep it");
+  assert.deepEqual(shared(), before);
+  assert.ok(!existsSync(join(here.top, "ran")) || !read(here.top, "ran").includes("toscanini-"), "a hook never sees the temporary index");
+});
+
+test("each developer of a step by folder knows which finding is theirs, and one that nobody claims goes to all", () => {
+  const flow = byFolder();
+  flow.steps.push(checks("last", "all"));
+  const here = inFolders(flow);
+  const next = (...more) => here.ok("task", ...more, "--session", "s1");
+  next("start", "Work", "--type", "feature");
+  const id = next("files", "odkey/ios", "odkey/android").match(/tasks\/([^/]+)\/briefs/)[1];
+  const brief = (who) => read(here.root, `.toscanini/runtime/tasks/${id}/briefs/${who}.md`), part = (who, title) => brief(who).split(`## ${title}`)[1]?.split("\n## ")[0] ?? "";
+  const yes = (...all) => { for (const who of all) here.says(who, "VERDICT: APPROVE"); return next("next"); };
+  here.put("odkey/ios/a.swift", "x"); here.put("odkey/android/a.kt", "x");
+  yes("dev-swift", "dev-kotlin");
+  here.says("rev-swift", "Bad swift.\nVERDICT: REJECT"); here.says("rev-kotlin", "Bad kotlin.\nVERDICT: REJECT"); next("next");
+  assert.match(part("dev-swift", "Must be fixed"), /Bad swift/); assert.doesNotMatch(part("dev-swift", "Must be fixed"), /Bad kotlin/);
+  assert.match(part("dev-swift", "Found by who checks the other folders"), /Whatever it says about your folders, `odkey\/ios\/`, is yours to fix[\s\S]*From rev-kotlin, who checks `odkey\/android\/`, with dev-kotlin for the rest\n\nBad kotlin/);
+  assert.match(part("dev-kotlin", "Must be fixed"), /Bad kotlin/); assert.doesNotMatch(part("dev-kotlin", "Must be fixed"), /Bad swift/);
+  // What rev-swift found can be about the other folder, so nobody reads that it is not theirs.
+  assert.match(part("dev-kotlin", "Found by who checks the other folders"), /Whatever it says about your folders, `odkey\/android\/`, is yours to fix[\s\S]*Bad swift/);
+  assert.doesNotMatch(brief("dev-kotlin"), /Not yours/);
+  yes("dev-swift", "dev-kotlin"); yes("rev-swift", "rev-kotlin");
+  here.says("all", "Bad words.\nVERDICT: REJECT"); next("next");
+  for (const who of ["dev-swift", "dev-kotlin"]) assert.match(part(who, "Must be fixed"), /part that is in your folders[\s\S]*Bad words/);
+});
+
+test("a step after Build that a rejection is sent to must answer it, and the steps passed again only check it", () => {
+  const flow = small([build(), checks("qa", "tester"), checks("extra", "more"), step("review", [agent("rev", { onReject: "step:qa" })])]);
+  const here = atWork(flow), must = (who) => here.brief(who).split("## Must be fixed or answered now")[1]?.split("\n## ")[0] ?? "";
+  here.turn({ dev: "" }); here.turn({ tester: "" }); here.turn({ more: "" });
+  assert.deepEqual(called(here.turn({ rev: "No test for empty names." })), ["tester"]);
+  assert.match(must("tester"), /From rev\n\nNo test for empty names\./);
+  assert.equal(here.brief("tester").split("No test for empty names").length, 2, "it is said once");
+  here.turn({ tester: "" });
+  assert.equal(must("more"), ""); assert.match(here.brief("more"), /From rev, in review\n\nNo test for empty names\./);
+  // The one it was sent to rejects too: after the fix it still has to answer.
+  here.turn({ more: "" }); here.turn({ rev: "Still none." }); here.turn({ tester: "Breaks." }); here.turn({ dev: "" });
+  assert.match(must("tester"), /Still none/); assert.doesNotMatch(must("tester"), /Breaks/);
+  // Sent there by the person.
+  flow.steps[3].agents[0].onReject = "ask";
+  const asked = atWork(flow), all = () => { asked.turn({ dev: "" }); asked.turn({ tester: "" }); asked.turn({ more: "" }); };
+  all(); asked.turn({ rev: "Try it with dates." }); asked.person("Let QA do it", "--back", "qa");
+  assert.match(asked.brief("tester"), /Must be fixed or answered now\n\n### From rev\n\nTry it with dates\./);
+});
+
+test("a folder replaced by a link to one with the same names is seen, and so are the later fixes", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "lib/a.js": "a\n", "lib/deep/b.js": "b\n", "other/a.js": "other\n", "other/deep/b.js": "other\n" });
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  rmSync(join(here.root, "lib"), { recursive: true }); symlinkSync("other", join(here.root, "lib"));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["lib", "lib/a.js", "lib/deep/b.js"]);
+  here.turn({ rev: "Leaks." }); here.put("app.js", "two\n"); here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("changes in a repository inside the project are never told as no change", () => {
+  const inner = (here, ...args) => here.git("-C", "inner", ...args);
+  const repository = (here) => { here.put("inner/in.js", "one\n"); inner(here, "init", "-q"); inner(here, "add", "."); inner(here, "commit", "-qm", "in"); };
+  const followed = (here) => { repository(here); here.git("add", "inner"); here.git("commit", "-qm", "inner"); };
+  for (const before of [repository, followed, (here) => { followed(here); here.put("inner/in.js", "mine\n"); }, (here) => { followed(here); here.git("config", "diff.ignoreSubmodules", "all"); }]) {
+    const here = atWork(small([build(), checks("review", "rev")]), before);
+    here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+    here.put("inner/in.js", "two\n"); here.turn({ dev: "" });
+    assert.match(here.brief("rev"), /No file that Toscanini can compare\.[\s\S]*`inner\/?`[^\n]*repository of its own/);
+  }
+});
+
+test("in a project that is a folder of its Git repository, what the fix changed is seen, also outside the project", () => {
+  const here = place({ "shop/app.js": "one\n", "shop/gone.js": "x\n", "shared/s.js": "s\n" }), shop = join(here.root, "shop");
+  here.studio((store) => store.createFlow(small([build(), checks("review", "rev")])));
+  const ok = (...args) => { const out = here.run(args, { cwd: shop }); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
+  // The flow came first, and the repository around it later.
+  rmSync(join(here.root, ".git"), { recursive: true }); ok("init", "--flow", "Small", "--yes"); here.git("init", "-q"); here.git("add", "."); here.git("commit", "-qm", "flow"); here.git("config", "diff.relative", "true");
+  ok("task", "start", "X", "--type", "feature");
+  const done = (who, verdict) => { ok("task", "done", who, verdict, "Words."); return ok("task", "next"); };
+  done("dev", "approve"); done("rev", "reject");
+  here.put("shop/app.js", "two\n"); here.put("shop/new.js", "new\n"); rmSync(join(shop, "gone.js")); here.put("shared/s.js", "t\n");
+  here.put("shop/.toscanini/flow.json", `${read(shop, ".toscanini/flow.json")}\n`);
+  const id = done("dev", "approve").match(/tasks\/([^/]+)\//)[1], brief = read(shop, `.toscanini/runtime/tasks/${id}/briefs/rev.md`);
+  assert.deepEqual(since(brief), ["shared/s.js", "shop/app.js", "shop/gone.js", "shop/new.js"]);
+  assert.match(brief, /from the top of the Git repository/);
+  const shown = spawnSync("git", brief.match(/`git (diff --no-renames [^`]+)`/)[1].split(" "), { cwd: shop, encoding: "utf8" }).stdout;
+  assert.match(shown, /-one\n\+two/); assert.match(shown, /-s\n\+t/);
+});
+
+test("a big file that was committed is not printed whole when the fix changes it", () => {
+  const big = "0123456789\n".repeat(550_000);
+  const here = atWork(small([build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "data/big.txt": big, "data/less.txt": big, "data/gone.txt": big, "data/same.txt": big });
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." });
+  here.put("data/big.txt", `${big}more\n`); here.put("data/less.txt", "short\n"); rmSync(join(here.root, "data/gone.txt"));
+  here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["data/big.txt", "data/gone.txt", "data/less.txt"]);
+  const shown = here.shown("rev");
+  assert.ok(shown.length < 5000, `${shown.length}`); assert.match(shown, /\+short/);
+  here.turn({ rev: "Leaks." }); here.put("data/big.txt", big); here.turn({ dev: "" });
+  assert.deepEqual(since(here.brief("rev")), ["data/big.txt"], "going back to what was committed is a change too");
+});
+
+test("who looks again after a round without it compares with its own last look, not with the last one of its step", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" }); here.turn({ css: "Too red." });
+  rmSync(join(here.root, "a.css")); here.put("a.js", "a"); here.turn({ dev: "" }); here.turn({ js: "Bad js." });
+  here.put("a.css", "b"); here.turn({ dev: "" });
+  assert.match(here.brief("css"), /Too red\.[\s\S]*Bad js\./);
+  assert.deepEqual(since(here.brief("css")), ["a.css", "a.js"]);
+});
+
+test("who joins for the first time does not read what was solved before the last look of its step", () => {
+  const review = { ...checks("review", "css", "js"), mode: "together" };
+  review.agents[0].when = { globs: ["*.css"] }; review.agents[1].when = { globs: ["*.js"] };
+  const here = atWork(small([build(), checks("qa", "tester"), review]));
+  here.put("a.css", "a"); here.turn({ dev: "" }); here.turn({ tester: "Breaks." });
+  here.put("b.css", "b"); here.turn({ dev: "" }); here.turn({ tester: "" }); here.turn({ css: "Too red." });
+  here.put("a.js", "a"); here.turn({ dev: "" }); here.turn({ tester: "" });
+  assert.doesNotMatch(here.brief("js"), /Breaks/);
+  assert.deepEqual(since(here.brief("js")), ["a.js"]);
+});
+
+test("what the person changes at a stop without agents is seen by who looks after it", () => {
+  const here = atWork(small([build(), { ...step("stop", []), approval: true }, checks("review", "rev")]));
+  here.put("app.js", "a\n"); here.turn({ dev: "" });
+  here.put("app.js", "by hand\n"); here.person("Change it", "--back", "build");
+  here.turn({ dev: "" }); here.person("Good", "--go-on");
+  assert.deepEqual(since(here.brief("rev")), ["app.js"]);
+});
+
+test("a task that an earlier version left waiting goes on, and the changes since then are not known", () => {
+  const here = atWork(small([build(), step("qa", [agent("tester")]), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Leaks." });
+  here.task((task) => { delete task.tree; for (const entry of task.history) delete entry.tree; });
+  here.put("app.js", "by hand\n"); here.person("Fine", "--go-on");
+  here.turn({ rev: "Ugly." }); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /not known/);
+});
+
+test("when a step rejects again, only what it found last must be fixed", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ rev: "First." }); here.turn({ dev: "" }); here.turn({ rev: "Second." });
+  assert.match(here.brief("dev"), /Second/); assert.doesNotMatch(here.brief("dev"), /First\./);
+});
+
+test("with two Build steps, the comparison starts at the last look and not at the first Build", () => {
+  const here = atWork(small([build(), step("build2", [agent("dev2", { edits: true })]), checks("review", "rev")]));
+  here.put("a.js", "a"); here.turn({ dev: "" }); here.put("b.js", "b"); here.turn({ dev2: "" }); here.turn({ rev: "Bad." });
+  here.put("c.js", "c"); here.turn({ dev: "" }); here.turn({ dev2: "" });
+  assert.deepEqual(since(here.brief("rev")), ["c.js"]);
+});
+
+test("files that Git cannot keep leave the changes not known, and the task goes on", () => {
+  const here = atWork(small([build(), checks("review", "rev")]), ({ git, put }) => {
+    put(".gitattributes", "*.up filter=up\n"); git("add", "."); git("commit", "-qm", "m"); git("config", "filter.up.clean", "false"); git("config", "filter.up.required", "true"); });
+  here.put("x.up", "x"); here.turn({ dev: "" }); here.turn({ rev: "Leaks." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /Leaks\.[\s\S]*not known/);
+});
+
+test("with more than 50 MB of changed files the changes are not known", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  for (let n = 0; n < 11; n += 1) here.put(`m${n}`, String(n).repeat(4.8 * 1024 * 1024 / String(n).length));
+  here.turn({ dev: "" }); here.turn({ rev: "Leaks." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /not known/);
+});
+
+test("who looks again reads which finding was only a warning", () => {
+  const here = atWork(small([build(), step("review", [agent("rev", { onReject: "step:build" }), agent("soft", { onReject: "warn" })])]));
+  here.turn({ dev: "" }); here.turn({ rev: "Bad.", soft: "Hm." }); here.turn({ dev: "" });
+  assert.match(here.brief("rev"), /From soft, in review, as a warning\n\nHm/);
+});
+
+test("who looks again reads which finding the person accepted", () => {
+  const here = atWork(small([build(), step("qa", [agent("tester")]), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.turn({ tester: "Slow." }); here.person("Fine", "--go-on"); here.turn({ rev: "Bad." }); here.turn({ dev: "" });
+  assert.match(here.brief("tester"), /From tester, in qa, accepted by the person/);
+});
+
+test("in the first round a reviewer does not read what the other one said", () => {
+  const here = atWork(small([build(), checks("review", "rev", "hunter")]));
+  here.turn({ dev: "" }); here.turn({ hunter: "Leaks." });
+  assert.doesNotMatch(here.brief("rev"), /Leaks|came back/);
+});
+
+test("the paths of `task files` are read from the project or from the folder they are typed in", () => {
+  const here = inFolders();
+  here.put("odkey/ios/a.swift", "x"); here.put("odkey/ios/README.md", "x"); here.put("relay/a.php", "x"); here.put("README.md", "x");
+  symlinkSync(here.root, join(here.top, "link"));
+  const asked = (cwd, ...files) => {
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const out = here.run(["task", "files", ...files, "--session", "s1", "--target", here.root], { cwd });
+    const id = JSON.parse(read(here.root, ".toscanini/runtime/sessions/s1.json")).task, { planned } = JSON.parse(read(here.root, `.toscanini/runtime/tasks/${id}/task.json`));
+    here.ok("task", "cancel", "enough", "--session", "s1");
+    return { ...out, planned, who: called(out.stdout) };
+  };
+  const ios = join(here.root, "odkey/ios");
+  for (const [cwd, typed, path, who] of [
+    [here.root, join(here.root, "odkey/ios/a.swift"), "odkey/ios/a.swift", ["dev-swift"]],
+    [here.root, join(here.top, "link/odkey/ios/New.swift"), "odkey/ios/New.swift", ["dev-swift"]],
+    [here.root, here.root, ".", ["dev-php", "dev-swift", "dev-kotlin"]],
+    [here.root, "/", ".", ["dev-php", "dev-swift", "dev-kotlin"]],
+    [ios, "a.swift", "odkey/ios/a.swift", ["dev-swift"]],
+    [ios, "New.swift", ["odkey/ios/New.swift", "New.swift"], ["dev-swift"]],
+    [ios, ".", "odkey/ios", ["dev-swift"]],
+    [ios, "../android/", "odkey/android/", ["dev-kotlin"]],
+    [ios, "README.md", ["odkey/ios/README.md", "README.md"], ["dev-swift"]],
+    [ios, "relay/a.php", "relay/a.php", ["dev-php"]],
+    [ios, "relay/new/b.php", "relay/new/b.php", ["dev-php"]],
+    [ios, "odkey/ios/New.swift", "odkey/ios/New.swift", ["dev-swift"]],
+    [here.top, "relay/a.php", "relay/a.php", ["dev-php"]],
+  ]) {
+    const out = asked(cwd, typed);
+    assert.deepEqual([out.planned, out.who], [[path].flat(), who], `${typed} in ${cwd}: ${out.stderr}`);
+  }
+  for (const typed of [join(here.top, "other/a.swift"), "../other/a.swift", `${here.root}-old/a.swift`, ""]) {
+    const out = asked(here.root, "odkey/ios/a.swift", typed);
+    assert.equal(out.status, 1, typed);
+    assert.match(out.stderr, typed ? /is outside the project/ : /Name the files/);
+    assert.equal(out.planned, null, "nothing of it is kept");
+  }
+});
+
+test("a path below a file, and a pattern in place of a folder, are planned paths too", () => {
+  for (const [typed, who] of [["app.js/new", ["dev-any"]], ["odkey/**", ["dev-swift", "dev-kotlin"]], ["odkey/*", ["dev-swift", "dev-kotlin"]], ["odkey/**/*.kt", ["dev-swift", "dev-kotlin"]], ["odkey/ios/**", ["dev-swift"]], ["odkey/ios/*.swift", ["dev-swift"]], ["*.md", ["dev-any"]]]) {
+    const here = inFolders();
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    assert.deepEqual(called(here.ok("task", "files", typed, "--session", "s1")), who, typed);
+  }
+  const { technologies } = touched(AREAS, ["odkey/**", "odkey/**/"]);
+  assert.deepEqual(technologies, ["swift", "kotlin"], "nothing of it is outside the folders");
+  const screens = started(small([step("plan", [agent("ui", { when: { globs: ["**/*.tsx"] } })]), step("build", [agent("dev", { edits: true })])]));
+  screens.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(screens.ok("task", "files", "src/*.tsx", "--session", "s1")), ["ui"], "the pattern itself still counts");
+});
+
+test("in a step where all run, a planned folder brings who is for a folder inside it, and nobody gets a part", () => {
+  const together = byFolder();
+  together.steps[0].mode = "together";
+  const here = inFolders(together, [{ dir: "/", technology: "node" }, ...AREAS]);
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  const said = here.ok("task", "files", "odkey", "--session", "s1"), id = said.match(/tasks\/([^/]+)\/briefs/)[1];
+  assert.deepEqual(called(said), ["dev-swift", "dev-kotlin", "dev-any"]);
+  assert.doesNotMatch(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/dev-swift.md`), /Your folders/);
+});
+
+test("outside Git the planned files also decide who reviews", () => {
+  const here = inFolders();
+  rmSync(join(here.root, ".git"), { recursive: true });
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-swift"]);
+  here.says("rev-swift", "VERDICT: REJECT");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["dev-swift"]);
+});
+
+test("why someone stays out is true for each folder", () => {
+  const flow = byFolder(), [build] = flow.steps, docs = agent("docs", { when: { globs: ["docs/**"] } }), odd = agent("odd", { when: { technologies: ["swift"], globs: ["relay/**", "x/**"] } });
+  build.agents.push(docs, odd);
+  const why = (one, ...files) => whyOut({ ...flow, types: [] }, build, one, { type: null, ...touched(AREAS, files) });
+  assert.equal(why(docs, "docs/a.md", "odkey/ios/a"), "no changed file matches docs/** in the folders it could be picked for");
+  assert.equal(why(odd, "relay/a.php", "odkey/ios/a"), "no changed file matches relay/** or its other 1 patterns in the folders it could be picked for");
+  assert.equal(why(docs, "odkey/ios/a"), "no changed file matches docs/**");
+  assert.equal(why(odd, "x/a", "odkey/android/a"), "only for swift, and files outside the folders add nobody here");
+  assert.equal(why(build.agents[3], "relay/a.php", "odkey/ios/a"), "only one agent runs in build for each folder");
+  assert.equal(why(build.agents[3], "relay/a.php"), "only one agent runs in build");
+});
+
+/** `byFolder` with a Review where all run. `general` says whether each step has the agent for any technology. */
+const reviewed = (general = true) => {
+  const flow = byFolder();
+  flow.steps[1].mode = "together";
+  if (!general) for (const step_ of flow.steps) step_.agents.pop();
+  return flow;
+};
+
+test("a file outside the folders brings the general agent, planned and then real", () => {
+  for (const [files, dev, rev, out] of [
+    [["odkey/docs/protocol.md"], ["dev-any"], ["rev-any"], /rev-php \(only for laravel\)/],
+    [["odkey/docs/protocol.md", "relay/a.php"], ["dev-php"], ["rev-php", "rev-any"], /rev-swift \(only for swift\)/],
+  ]) {
+    const here = inFolders(reviewed());
+    assert.match(here.ok("task", "start", "Work", "--type", "feature", "--session", "s1"), /A file outside all of them is of no known technology/);
+    assert.deepEqual(called(here.ok("task", "files", ...files, "--session", "s1")), dev);
+    for (const file of files) here.put(file, "x");
+    here.says(dev[0], "VERDICT: APPROVE");
+    const review = here.ok("task", "next", "--session", "s1");
+    assert.deepEqual(called(review), rev);
+    assert.match(review, out);
+    for (const id of rev) here.says(id, "VERDICT: APPROVE");
+    assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+  }
+});
+
+test("an agent for a technology still joins for a file outside the folders that its own pattern matches", () => {
+  const flow = reviewed();
+  for (const step_ of flow.steps) step_.agents[2].when.globs.push("odkey/docs/**");
+  const who = (step_, ...files) => joining(step_, { type: null, ...touched(AREAS, files) }).map((one) => one.id), [build, review] = flow.steps;
+  assert.deepEqual(who(build, "odkey/docs/a.md"), ["dev-kotlin"]);
+  assert.deepEqual(who(review, "odkey/docs/a.md"), ["rev-kotlin", "rev-any"]);
+  assert.deepEqual(who(review, "odkey/docs/a.md", "relay/a.php"), ["rev-php", "rev-kotlin", "rev-any"]);
+  assert.deepEqual(who(review, "README.md"), ["rev-any"]);
+  assert.deepEqual(who(build, "odkey/docs/a.md", "relay/a.php"), ["dev-php"], "beside a folder, a file outside adds nobody to a step that picks");
+});
+
+test("where a file outside the folders would leave a step with nobody, any technology counts", () => {
+  const here = inFolders(reviewed(false));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  const build = here.ok("task", "files", "README.md", "--session", "s1");
+  assert.deepEqual(called(build), ["dev-php"]);
+  assert.match(build, /dev-swift \(only one agent runs in build\)/);
+  here.put("README.md", "x");
+  here.says("dev-php", "VERDICT: APPROVE");
+  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php", "rev-swift"]);
+
+  const task = (type) => ({ type, ...touched(AREAS, ["README.md"]) }), [step_] = byFolder().steps;
+  step_.agents[3].when.skips = ["small-fix"];
+  assert.deepEqual([null, "feature", "small-fix"].map((type) => joining(step_, task(type))[0].id), ["dev-any", "dev-any", "dev-php"], "each type of work apart");
+});
+
+test("a file outside the folders calls nobody more in a task that touches a folder", () => {
+  const { steps: [build, review] } = reviewed(false), flow = small([build, review]);
+  for (const step_ of flow.steps) step_.agents = step_.agents.slice(0, 1);
+  for (const files of [["odkey/ios/a.swift"], ["odkey/ios/a.swift", "README.md"]]) for (const step_ of flow.steps) {
+    const task = { type: null, ...touched(AREAS, files) };
+    assert.deepEqual(joining(step_, task), [], `${step_.id}: ${files}`);
+    assert.equal(whyOut(flow, step_, step_.agents[0], task), "only for laravel");
+  }
+  assert.deepEqual(joining(review, { type: null, ...touched(AREAS, ["README.md"]) }).map((one) => one.id), ["rev-php"]);
+});
+
+test("nobody is said to have missed files that are for no technology", () => {
+  const here = inFolders(reviewed(false));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["dev-swift"]);
+  here.put("README.md", "x");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  for (const id of called(here.ok("task", "next", "--session", "s1"))) here.says(id, "VERDICT: APPROVE");
+  const done = here.ok("task", "next", "--session", "s1");
+  assert.match(done, /The task is finished/);
+  assert.doesNotMatch(done, /but the files that changed/);
+});
+
+test("an agent that changes code knows whether it is the only one in its step", () => {
+  const text = (...agents) => agentText(small(), step("build", agents), agents[0], { areas: [], skills: {} });
+  const alone = /You are the only one who changes product code/, beside = /Another agent may change product code in this step too/;
+  const one = text(agent("a", { edits: true }), agent("b")), two = text(agent("a", { edits: true }), agent("b", { edits: true }));
+  assert.match(one, alone); assert.doesNotMatch(one, beside);
+  assert.match(two, beside); assert.doesNotMatch(two, alone);
+  const reader = text(agent("a"), agent("b", { edits: true }), agent("c", { edits: true }));
+  assert.match(reader, /Do not change product code/); assert.doesNotMatch(reader, beside);
+});
+
+test("a task where nothing changed does not blame anyone for staying out", () => {
+  const here = inFolders();
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  here.ok("task", "files", "odkey/ios", "--session", "s1");
+  here.says("dev-swift", "VERDICT: APPROVE");
+  const [who, ...more] = called(here.ok("task", "next", "--session", "s1"));
+  assert.deepEqual([who, more], ["rev-php", []], "with no changed file, all the technologies count");
+  here.says(who, "VERDICT: APPROVE");
+  assert.doesNotMatch(here.ok("task", "next", "--session", "s1"), /but the files that changed/);
+});
+
+test("the files are asked for technologies only when they can change who joins", () => {
+  const php = agent("php", { edits: true, when: { technologies: ["laravel"] } }), any = agent("any", { edits: true }), relay = { dir: "relay/", technology: "laravel" };
+  const start = (areas, ...agents) => { const here = inFolders(small([step("build", agents, "pick-one")]), areas); return [here, here.ok("task", "start", "Work", "--type", "feature", "--session", "s1")]; };
+  for (const [areas, agents, who] of [
+    [[], [php, any], ["php", "any"]],
+    [[{ dir: "/", technology: "laravel" }], [php, any], ["php"]],
+    [[{ dir: "./", technology: "laravel" }, relay], [php, any], ["php"]],
+    [[relay], [php, agent("php2", { edits: true, when: { technologies: ["laravel"] } })], ["php"]],
+    [[relay], [php, agent("small", { when: { skips: ["feature"] } })], ["php"]],
+    [[relay], [agent("swift", { when: { technologies: ["swift"] } }), any], ["any"]],
+  ]) assert.deepEqual(called(start(areas, ...agents)[1]), who, JSON.stringify([areas, agents.map((one) => one.id)]));
+  for (const areas of [[relay], [relay, { dir: "sdk/", technology: "laravel" }]]) for (const [file, who] of [["docs/a.md", ["any"]], ["relay/a.php", ["php"]]]) {
+    const [here, asked] = start(areas, php, any);
+    assert.match(asked, /toscanini task files[\s\S]*`relay\/` \(laravel\)/);
+    assert.deepEqual(called(here.ok("task", "files", file, "--session", "s1")), who);
+  }
+  const off = inFolders(small([step("plan", [agent("php", { when: { technologies: ["laravel"], skips: ["small-fix"] } }), agent("any")]), step("build", [agent("dev", { edits: true })])]));
+  assert.deepEqual(called(off.ok("task", "start", "Work", "--type", "small-fix", "--session", "s1")), ["any"], "nobody on for this type depends on it");
+  const here = inFolders();
+  rmSync(join(here.root, ".git"), { recursive: true });
+  assert.match(here.ok("task", "start", "Work", "--type", "feature", "--session", "s1"), /toscanini task files/, "also outside Git");
+  assert.deepEqual(called(here.ok("task", "files", "odkey/ios", "--session", "s1")), ["dev-swift"]);
+});
+
+test("a task of a project with one technology, started before the files were asked, goes on after Build", () => {
+  const flow = reviewed(), areas = [{ dir: "relay/", technology: "laravel" }];
+  for (const [inGit, file, who] of [[true, "docs/a.md", ["rev-any"]], [true, null, ["rev-php", "rev-any"]], [false, "docs/a.md", ["rev-any"]]]) {
+    const here = inFolders(flow, areas);
+    if (!inGit) rmSync(join(here.root, ".git"), { recursive: true });
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    const id = JSON.parse(read(here.root, ".toscanini/runtime/sessions/s1.json")).task, path = `.toscanini/runtime/tasks/${id}/task.json`;
+    // As 0.10.7 left it: the first of the list joined and nobody was asked.
+    here.put(path, JSON.stringify({ ...JSON.parse(read(here.root, path)), needs: null, planned: null, joined: ["dev-php"] }));
+    if (file) here.put(file, "x");
+    here.says("dev-php", "VERDICT: APPROVE");
+    let review = here.ok("task", "next", "--session", "s1");
+    if (!inGit) { assert.match(review, /toscanini task files/); review = here.ok("task", "files", file, "--session", "s1"); }
+    assert.deepEqual(called(review), who);
+    for (const one of who) here.says(one, "VERDICT: APPROVE");
+    assert.match(here.ok("task", "next", "--session", "s1"), /The task is finished/);
+  }
+});
+
+test("a planned folder matches a pattern without its last slash, there or not yet", () => {
+  for (const name of ["odkey/android", "./odkey/android/"]) for (const exists of [true, false]) {
+    const here = started(small([step("plan", [agent("kotlin", { when: { globs: ["odkey/android/**"] } })]), step("build", [agent("dev", { edits: true })])]));
+    if (exists) here.put("odkey/android/App.kt", "x");
+    here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+    assert.deepEqual(called(here.ok("task", "files", name, "--session", "s1")), ["kotlin"]);
+  }
+  const here = started(small([step("plan", [agent("ui", { when: { globs: ["app.js/**"] } })]), step("build", [agent("dev", { edits: true })])]));
+  here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
+  assert.deepEqual(called(here.ok("task", "files", "app.js", "--session", "s1")), ["dev"], "a file is not a folder");
+});
+
+test("the files of a task say which technologies count", () => {
+  const nested = [{ dir: "/", technology: "laravel" }, { dir: "app", technology: "react" }, { dir: "app/", technology: "node" }, { dir: "app/ios", technology: "swift" }];
+  const seen = (areas, files) => { const { technologies, places } = touched(areas, files); return [technologies, places?.map((place_) => place_.technologies.join("+"))]; };
+  assert.deepEqual(seen(nested, ["app/ios/a.swift"]), [["swift"], ["swift"]]);
+  assert.deepEqual(seen(nested, ["app/a.js"]), [["react", "node"], ["react+node"]]);
+  assert.deepEqual(seen(nested, ["a.php"]), [["laravel"], ["laravel"]]);
+  assert.deepEqual(seen(nested, ["app/"]), [["react", "node", "swift"], ["react+node", "swift"]]);
+  assert.deepEqual(seen([{ dir: "/", technology: "node" }, ...AREAS], ["odkey"]), [["swift", "kotlin"], ["swift", "swift", "kotlin"]], "the top is not one of the folders inside");
+  assert.deepEqual(seen(AREAS, ["README.md", "relay/a.php"]), [["laravel"], ["laravel"]]);
+  assert.deepEqual(seen(AREAS, ["README.md"]), [[], []]);
+  assert.deepEqual(touched(AREAS, ["README.md", "relay/a.php"]).outside, { files: ["README.md"], technologies: ["laravel", "swift", "kotlin"] });
+  for (const [areas, files] of [[AREAS, ["relay/a.php"]], [nested, ["README.md"]], [AREAS, null], [[], ["a"]]]) assert.ok(!touched(areas, files).outside, "nothing is outside");
+  for (const files of [null, []]) assert.deepEqual(touched(AREAS, files), { technologies: ["laravel", "swift", "kotlin"], files });
+  assert.deepEqual(touched([], ["a"]), { technologies: null, files: ["a"] });
 });
 
 test("without hooks the verdicts are declared, and the report says so", () => {
@@ -789,6 +1500,16 @@ test("the screen and the project agree about who joins", { skip: Number(process.
     const task = { type, technologies, files };
     assert.deepEqual(joining(place_, task).map((item) => item.id), model.joining(place_, task).map((item) => item.id));
     for (const item of place_.agents) if (!joining(place_, task).includes(item)) assert.ok(whyOut(flow, place_, item, task));
+  }
+  const flow = byFolder(), odd = agent("odd", { when: { technologies: ["swift"], globs: ["relay/**"] } });
+  flow.types = []; flow.steps[0].agents.push(odd);
+  assert.equal(model.reason(flow, flow.steps[0], odd, { type: null, ...touched(AREAS, ["relay/a.php", "odkey/ios/a"]) }), "only if relay/** changes in the folders it could be picked for");
+  const docs = agent("docs", { when: { technologies: ["kotlin"], globs: ["docs/**"] } }), only = { ...flow.steps[0], agents: flow.steps[0].agents.filter((one) => one.when.technologies) };
+  assert.equal(model.reason(flow, flow.steps[0], docs, { type: null, ...touched(AREAS, ["docs/a.md", "relay/a.php"]) }), "only for Kotlin, and files outside the folders add nobody here");
+  for (const mode of ["pick-one", "together"]) for (const files of [["docs/a.md"], ["docs/a.md", "relay/a.php"], ["odkey/ios/a.swift"], ["odkey/ios/a.swift", "relay/a.php"], ["odkey"], ["odkey/"], ["docs/"], ["relay/"], ["README.md"], ["README.md", "odkey/android/a.kt"], [], null]) for (const place_ of [...flow.steps, only, { ...only, agents: only.agents.slice(0, 1) }, { ...only, agents: [...only.agents, docs] }]) {
+    const task = { type: null, ...touched(AREAS, files) }, at = { ...place_, mode }, picked = joining(at, task);
+    assert.deepEqual(picked.map((item) => item.id), model.joining(at, task).map((item) => item.id));
+    for (const item of at.agents) { assert.ok(model.reason(flow, at, item, task)); if (!picked.includes(item)) assert.ok(whyOut(flow, at, item, task)); }
   }
 });
 
@@ -1392,8 +2113,8 @@ test("agents that change code run one after the other, and the others at the sam
 });
 
 const CHECKS = { id: "toscanini:toscanini-verification", title: "Checks", source: "toscanini" }, CHECKER = ".claude/agents/toscanini-checker.md", READS = ".toscanini/skills/toscanini-verification/SKILL.md";
-const build = () => step("build", [agent("dev", { edits: true })]);
-const withChecker = () => small([build(), step("review", [agent("checker", { skill: CHECKS, onReject: "step:build" })])]);
+const writing = () => step("build", [agent("dev", { edits: true })]);
+const withChecker = () => small([writing(), step("review", [agent("checker", { skill: CHECKS, onReject: "step:build" })])]);
 /** The project follows another flow from now on, as when it is chosen in Studio. */
 const follow = (here, steps) => here.studio((store) => { const flow = store.createFlow({ ...small(steps), name: "Next" }), project = store.projectAt(here.root); store.saveProject(project.id, { ...project, flow: flow.id, base: flow, changes: {} }, project.rev); });
 const there = (here, ...paths) => paths.map((path) => existsSync(join(here.root, path)));
@@ -1402,7 +2123,7 @@ const begin = (here, session) => here.ok("task", "start", `Task ${session}`, "--
 test("an agent that a running task needs stays with its skill, and goes away after the task", () => {
   const here = started(withChecker());
   begin(here, "s1");
-  follow(here, [build()]);
+  follow(here, [writing()]);
   const said = begin(here, "s2");
   assert.match(said, /updated from Toscanini Studio/);
   assert.doesNotMatch(said, /by hand|removed/);
@@ -1425,7 +2146,7 @@ test("an agent that a running task needs stays with its skill, and goes away aft
 });
 
 test("a task that waits for the person keeps its agents, one never finished does not stop updates, and remove takes all", () => {
-  const here = started(small([step("plan", [agent("checker", { skill: CHECKS })]), build()])), dev = ".claude/agents/toscanini-dev.md";
+  const here = started(small([step("plan", [agent("checker", { skill: CHECKS })]), writing()])), dev = ".claude/agents/toscanini-dev.md";
   begin(here, "s1");
   here.says("checker", "Which one?\nVERDICT: REJECT");
   assert.match(here.ok("task", "next", "--session", "s1"), /until the person decides/);
@@ -1469,7 +2190,7 @@ test("an agent file changed by hand stays after its task too, and the next tasks
   const here = started(withChecker());
   begin(here, "s1");
   here.put(CHECKER, "by hand");
-  follow(here, [build()]);
+  follow(here, [writing()]);
   here.ok("update", "--force");
   assert.equal(read(here.root, CHECKER), "by hand");
   here.ok("task", "cancel", "enough", "--session", "s1");
@@ -1591,7 +2312,7 @@ test("a skill copy that is a link to the person's own file never changes or remo
   const after = (here) => [read(here.root, mine), Boolean(lstatSync(join(here.root, READS), { throwIfNoEntry: false }))];
   const task = linked(text), away = linked(text), forced = linked("Newer.");
   assert.match(task.ok("update"), /up to date/);
-  follow(task, [build()]); begin(task, "s1");
+  follow(task, [writing()]); begin(task, "s1");
   assert.deepEqual(after(task), [text, false]);
   away.ok("remove");
   assert.deepEqual(after(away), [text, false]);
@@ -1680,7 +2401,7 @@ test("a skill whose folder is a link loses only the link, and becomes a whole fo
   };
   const kept = (here) => [read(here.root, "mine/skill/SKILL.md"), read(here.root, "mine/skill/later.md"), linkOf(here, dir)];
   const task = linked(), away = linked(), forced = linked(), edited = linked();
-  begin(task, "s1"); follow(task, [build()]); begin(task, "s2");
+  begin(task, "s1"); follow(task, [writing()]); begin(task, "s2");
   assert.deepEqual(kept(task), [original, "Later.", true], "a task needs it");
   task.ok("task", "cancel", "enough", "--session", "s1"); begin(task, "s3");
   assert.deepEqual(kept(task), [original, "Later.", undefined]);
@@ -1719,7 +2440,7 @@ test("where the folder of all skills is a link, a skill that was there before st
   const first = () => { rmSync(join(here.root, ".toscanini/skills"), { recursive: true, force: true }); here.put("shared/toscanini-verification/SKILL.md", read("skills/toscanini-verification/SKILL.md")); here.put("shared/other/SKILL.md", "Other."); symlinkSync("../shared", join(here.root, ".toscanini/skills")); };
   here.ok("remove"); mkdirSync(join(here.root, ".toscanini"), { recursive: true }); first();
   here.ok("init", "--yes"); steady(here);
-  follow(here, [build()]); here.ok("update"); steady(here); here.ok("remove");
+  follow(here, [writing()]); here.ok("update"); steady(here); here.ok("remove");
   assert.deepEqual([read(here.root, "shared/toscanini-verification/SKILL.md"), read(here.root, "shared/other/SKILL.md")], [read("skills/toscanini-verification/SKILL.md"), "Other."]);
   // A link for only this skill goes with it.
   rmSync(join(here.root, ".toscanini/skills")); mkdirSync(join(here.root, ".toscanini/skills")); symlinkSync("../../shared/toscanini-verification", join(here.root, ".toscanini/skills/toscanini-verification"));
@@ -1727,7 +2448,7 @@ test("where the folder of all skills is a link, a skill that was there before st
   assert.deepEqual(there(here, "shared/toscanini-verification/SKILL.md", ".toscanini/skills"), [true, false]);
   // What Toscanini wrote there itself is still taken away.
   const mine = started(withChecker()); renameSync(join(mine.root, ".toscanini/skills"), join(mine.root, "shared")); symlinkSync("../shared", join(mine.root, ".toscanini/skills"));
-  steady(mine); follow(mine, [build()]); mine.ok("update");
+  steady(mine); follow(mine, [writing()]); mine.ok("update");
   assert.deepEqual([...there(mine, "shared/toscanini-verification"), linkOf(mine, ".toscanini/skills")], [false, true]);
 });
 
@@ -1757,7 +2478,7 @@ test("of a skill whose SKILL.md is a link only the skill is copied, and a linked
 
 test("naming a folder leaves out nobody who would join for a file in it", () => {
   const globs = { screens: ["**/*.tsx"], styles: ["src/components/*.css"], deep: ["src/**/forms/*.ts"], server: ["server/**"], docs: ["*.md"] };
-  const here = started(small([step("plan", Object.entries(globs).map(([id, list]) => agent(id, { when: { globs: list } }))), build()]), { "src/components/a.ts": "a", "src/v1.2/a.ts": "a", "Makefile": "all:" });
+  const here = started(small([step("plan", Object.entries(globs).map(([id, list]) => agent(id, { when: { globs: list } }))), writing()]), { "src/components/a.ts": "a", "src/v1.2/a.ts": "a", "Makefile": "all:" });
   const joins = (...paths) => {
     here.ok("task", "start", "Look", "--type", "feature", "--session", "s1");
     const next = here.ok("task", "files", ...paths, "--session", "s1");
@@ -1775,7 +2496,63 @@ test("naming a folder leaves out nobody who would join for a file in it", () => 
   symlinkSync("server", join(here.root, "api")); mkdirSync(join(here.root, "server")); symlinkSync("shop", join(here.top, "again"));
   assert.deepEqual(joins("api"), ["screens", "server"], "a link is also what it leads to");
   for (const path of [join(here.top, "again/src/components"), "../shop/src/components"]) assert.deepEqual(joins(path), ["screens", "styles", "deep"], path);
-  assert.deepEqual(joins("../elsewhere"), ["screens"], "in doubt the agent joins");
+  for (const path of ["server/**", "server/*"]) assert.deepEqual(joins(path), ["screens", "server"], path);
+});
+
+test("in a step by folder, a planned folder brings who is for files it can have, only in the folders inside it", () => {
+  const flow = small([step("build", [agent("dev", { edits: true }), agent("views", { edits: true, when: { technologies: ["swift"], globs: ["**/*View.swift"] } }), agent("web", { edits: true, when: { globs: ["odkey/site/**"] } })], "pick-one")]);
+  const here = inFolders(flow);
+  for (const [path, who] of [["odkey/ios", ["views"]], ["odkey", ["dev", "views"]], ["odkey/android", ["dev"]], ["odkey/ios/a.swift", ["dev"]], ["odkey/site", ["web"]], ["docs", ["dev"]]]) {
+    begin(here, "s1");
+    assert.deepEqual(called(here.ok("task", "files", path, "--session", "s1")).sort(), who, path);
+    here.ok("task", "cancel", "enough", "--session", "s1");
+  }
+});
+
+test("a planned pattern of files brings only who is for them, and the specialist of a folder goes before who may have files there", () => {
+  const areas = [{ dir: "ios", technology: "swift" }, { dir: "api", technology: "laravel" }], when = (id, more) => agent(id, { edits: true, when: more });
+  const together = inFolders(small([step("plan", ["md", "tsx", "php"].map((end) => agent(end, { when: { globs: [`**/*.${end}`] } }))), build()]), areas);
+  const one = inFolders(small([step("build", [when("docs", { globs: ["**/*.md"] }), when("swift", { technologies: ["swift"] }), when("any", {})], "pick-one")]), areas);
+  for (const [here, path, who] of [[together, "**/*.md", ["md"]], [together, "ios/**/*", ["md", "tsx", "php"]], [one, "ios", ["swift"]], [one, "ios/a.md", ["docs"]], [one, "api", ["docs"]]]) {
+    begin(here, "s1");
+    assert.deepEqual(called(here.ok("task", "files", path, "--session", "s1")), who, path);
+    here.ok("task", "cancel", "enough", "--session", "s1");
+  }
+});
+
+test("in a project that is a folder of its Git repository, the files are named from the project", () => {
+  const here = place({ "apps/shop/src/a.js": "a", "other/b.js": "b" }), shop = join(here.root, "apps/shop"), at = { cwd: shop };
+  here.studio((store) => store.createFlow(small([build(), step("review", [agent("scripts", { when: { globs: ["src/*.js"] } }), agent("rest", { when: { globs: ["other/**"] } })])])));
+  const ok = (...args) => { const out = here.run(args, at); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  // The flow came first, and the repository around it later.
+  rmSync(join(here.root, ".git"), { recursive: true }); ok("init", "--flow", "Small", "--yes"); here.git("init", "-q"); here.git("add", "."); here.git("commit", "-qm", "flow");
+  here.put("apps/shop/src/a.js", "changed before");
+  ok("task", "start", "Go", "--type", "feature"); ok("task", "files", "x.md");
+  here.put("apps/shop/src/a.js", "and again"); here.put("other/b.js", "x");
+  ok("task", "done", "dev", "approve", "ok");
+  const next = ok("task", "next");
+  assert.match(next, /- toscanini-scripts /); assert.doesNotMatch(next, /- toscanini-rest /);
+});
+
+test("a folder that becomes a link out of the project is not read through it", () => {
+  const here = started(small([build()]), { "lib/a.js": "a" }), out = join(here.top, "out");
+  mkdirSync(out); writeFileSync(join(out, "a.js"), "secret"); rmSync(join(here.root, "lib"), { recursive: true }); symlinkSync(out, join(here.root, "lib"));
+  begin(here, "s1");
+  const dir = join(here.root, ".toscanini/runtime/tasks");
+  assert.equal(JSON.parse(read(dir, readdirSync(dir)[0], "task.json")).before["lib/a.js"], "gone");
+});
+
+test("a task taken from the other coding agent keeps an agent the flow lost, and its brief names the file that is there", () => {
+  const here = started(withChecker());
+  here.hook("SessionStart", { source: "startup" });
+  begin(here, "s1"); follow(here, [build()]); here.ok("update");
+  here.run(["hook", "codex"], { input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "s2", cwd: here.root, source: "startup" }) });
+  const id = JSON.parse(read(here.root, ".toscanini/runtime/sessions/s1.json")).task;
+  here.ok("task", "take", id, "--session", "s2"); here.ok("update");
+  assert.deepEqual(there(here, CHECKER), [true]);
+  here.run(["task", "done", "dev", "approve", "ok", "--unseen", "--session", "s2"]);
+  assert.match(here.ok("task", "next", "--session", "s2"), /toscanini_checker/);
+  assert.match(read(here.root, `.toscanini/runtime/tasks/${id}/briefs/checker.md`), /`\.claude\/agents\/toscanini-checker\.md`/);
 });
 
 test("where one agent runs, a folder brings only the most specific one", () => {
@@ -1787,7 +2564,7 @@ test("where one agent runs, a folder brings only the most specific one", () => {
 });
 
 test("a change from before the task that is undone during it counts as changed", () => {
-  const steps = () => small([build(), step("review", [["screens", "tsx"], ["styles", "css"], ["texts", "md"], ["same", "txt"]].map(([id, end]) => agent(id, { when: { globs: [`**/*.${end}`] } })))]);
+  const steps = () => small([writing(), step("review", [["screens", "tsx"], ["styles", "css"], ["texts", "md"], ["same", "txt"]].map(([id, end]) => agent(id, { when: { globs: [`**/*.${end}`] } })))]);
   const here = started(steps(), { "page.tsx": "one\n", "read.md": "one\n", "left.txt": "one\n" });
   here.put("page.tsx", "two\n"); here.put("new.css", "x"); rmSync(join(here.root, "read.md"));
   // These two were there before too, and the task does nothing to them.
@@ -1830,7 +2607,7 @@ test("a task that starts while another command waits for a skill keeps its agent
 
 test("an agent of a step already passed stays, with every skill it has", () => {
   const second = { id: "toscanini:toscanini-architecture", title: "Shape", source: "toscanini" }, dev = ".claude/agents/toscanini-dev.md";
-  const here = started(small([build(), step("review", [agent("checker", { skill: CHECKS, more: [second], onReject: "step:build" })])]));
+  const here = started(small([writing(), step("review", [agent("checker", { skill: CHECKS, more: [second], onReject: "step:build" })])]));
   begin(here, "s1"); here.says("dev", "VERDICT: APPROVE");
   assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-checker/);
   follow(here, [step("build", [agent("maker", { edits: true })])]);
@@ -1847,14 +2624,14 @@ test("a task that does not know its coding agent keeps the files of both, and a 
     const [id] = readdirSync(dir);
     writeFileSync(join(dir, id, "task.json"), JSON.stringify({ ...JSON.parse(read(dir, id, "task.json")), tool: null }));
     if (outside) { renameSync(join(dir, id), join(here.top, "record")); symlinkSync(join(here.top, "record"), join(dir, id)); }
-    follow(here, [build()]); here.ok("update");
+    follow(here, [writing()]); here.ok("update");
     assert.deepEqual(there(here, CHECKER, ".codex/agents/toscanini-checker.toml"), [!outside, !outside]);
   }
 });
 
 test("an agent that stayed for a task and was deleted by hand leaves lock.json with the next task", () => {
   const here = started(withChecker());
-  begin(here, "s1"); follow(here, [build()]); here.ok("update");
+  begin(here, "s1"); follow(here, [writing()]); here.ok("update");
   here.ok("task", "cancel", "enough", "--session", "s1"); rmSync(join(here.root, CHECKER));
   begin(here, "s2");
   assert.deepEqual([CHECKER in readLock(here.root).files, ...there(here, READS)], [false, false]);
@@ -1880,7 +2657,7 @@ test("a linked .toscanini/.gitignore stays a link", () => {
 });
 
 test("outside Git a folder counts after the build too", () => {
-  const here = started(small([build(), step("review", [agent("screens", { when: { globs: ["**/*.tsx"] } })])]), { "src/a.ts": "a" });
+  const here = started(small([writing(), step("review", [agent("screens", { when: { globs: ["**/*.tsx"] } })])]), { "src/a.ts": "a" });
   renameSync(join(here.root, ".git"), join(here.top, "git"));
   begin(here, "s1"); here.ok("task", "files", "src", "--session", "s1");
   here.says("dev", "VERDICT: APPROVE");
@@ -1895,7 +2672,7 @@ const joinsFor = (here, path, cwd = ".") => {
   here.ok("task", "cancel", "enough", "--session", "s1");
   return [...stdout.matchAll(/^- toscanini-(\w+) /gm)].map(([, id]) => id).filter((id) => id !== "dev");
 };
-const watching = (globs, files) => started(small([step("plan", Object.entries(globs).map(([id, glob]) => agent(id, { when: { globs: [glob] } }))), build()]), files);
+const watching = (globs, files) => started(small([step("plan", Object.entries(globs).map(([id, glob]) => agent(id, { when: { globs: [glob] } }))), writing()]), files);
 
 test("a folder that is not there yet can have a dot in its name", () => {
   const here = watching({ screens: "**/*.tsx" }, { "src/a.ts": "a" });
@@ -1936,7 +2713,7 @@ test("a name that is at the top and can be new in the subfolder counts both ways
 });
 
 test("a link inside the project counts as changed when what it leads to changes", () => {
-  const here = started(small([build(), step("review", [agent("styles", { when: { globs: ["*.css"] } })])]), { "data.txt": "one" });
+  const here = started(small([writing(), step("review", [agent("styles", { when: { globs: ["*.css"] } })])]), { "data.txt": "one" });
   symlinkSync("data.txt", join(here.root, "new.css"));
   begin(here, "s1"); here.ok("task", "files", "a.js", "--session", "s1");
   here.put("data.txt", "two"); here.says("dev", "VERDICT: APPROVE");
@@ -1986,4 +2763,276 @@ test("each tool gets its own hooks when the folder of its settings is a link", (
   here.ok("init", "--yes");
   assert.deepEqual([hooksIn(here, HOOK_FILES.claude), hooksIn(here, HOOK_FILES.codex)], ["claude", "codex"]);
   steady(here);
+});
+
+const REAL = "11111111-aaaa-bbbb-cccc-222222222222";
+/** A conversation the hooks know by its real id, which the commands also find in the environment. */
+function conversation(flow) {
+  const here = started(flow);
+  here.env.CLAUDE_CODE_SESSION_ID = REAL;
+  here.as = (session, event, more) => here.hook(event, { session_id: session, ...more });
+  here.editAs = (session, path, who) => here.as(session, "PreToolUse", { tool_name: "Edit", tool_input: { file_path: join(here.root, path) }, ...(who ? { agent_type: `toscanini-${who}` } : {}) })?.hookSpecificOutput.permissionDecisionReason ?? "";
+  here.saysAs = (session, who, text) => here.as(session, "SubagentStop", { agent_type: `toscanini-${who}`, agent_id: who, last_assistant_message: text });
+  here.begin = (title, ...more) => { const said = here.ok("task", "start", title, "--type", "feature", ...more); return { said, id: said.match(/tasks\/([^/]+)\/briefs/)[1] }; };
+  here.as(REAL, "SessionStart", { source: "startup" });
+  return here;
+}
+
+test("a task started with a session that is not this conversation warns, with the way out", () => {
+  const here = conversation();
+  const { said, id } = here.begin("Invented", "--session", "my-session");
+  assert.match(said, new RegExp(`^Warning: .*my-session.*${REAL}[\\s\\S]*toscanini task take ${id} --session ${REAL}`));
+  assert.doesNotMatch(here.begin("Mine").said, /Warning/, "without --session");
+  here.ok("task", "cancel", "no");
+  assert.doesNotMatch(here.begin("Mine too", "--session", REAL).said, /Warning/);
+  here.as("s2", "SessionStart", { source: "startup" });
+  assert.doesNotMatch(here.begin("For another conversation", "--session", "s2").said, /Warning/, "the hooks have seen it");
+  here.env.CLAUDE_CODE_SESSION_ID = "";
+  assert.doesNotMatch(here.begin("From a script", "--session", "script").said, /Warning/, "no conversation to compare with");
+});
+
+test("a task open under a wrong session is named by the refusals and goes on after take", () => {
+  const here = conversation(), { id } = here.begin("Invented", "--session", "my-session");
+  here.ok("task", "done", "clerk", "approve", "Plan A", "--session", "my-session"); here.ok("task", "next", "--session", "my-session");
+  for (const refusal of [here.editAs(REAL, "app.js", "dev"), here.no("task", "next")]) {
+    assert.match(refusal, /no open task/);
+    assert.match(refusal, new RegExp(`"Invented" \\(${id}, session my-session`));
+    assert.match(refusal, new RegExp(`only if[\\s\\S]*this conversation's own work[\\s\\S]*toscanini task take <id> --session ${REAL}[\\s\\S]*Otherwise[\\s\\S]*toscanini task start`, "i"));
+  }
+  const said = here.ok("task", "take", id);
+  assert.match(said, /session my-session/); assert.match(said, new RegExp(`toscanini task next --session ${REAL}`));
+  assert.equal(here.editAs(REAL, "app.js", "dev"), "");
+  assert.match(here.ok("task", "next"), /Step 2 of 3: build/, "nothing that was done is lost");
+  assert.match(here.ok("task", "status"), new RegExp(`clerk approved[\\s\\S]*Session ${REAL} took this task from session my-session, in the step build`));
+  assert.match(here.no("task", "next", "--session", "my-session"), /no open task/, "the old session does not act on it anymore");
+  here.saysAs("my-session", "dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next"), /Step 2 of 3: build/);
+  here.saysAs(REAL, "dev", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next"), /Step 3 of 3: review/);
+});
+
+test("two conversations stay apart, and take refuses what it cannot do", () => {
+  const here = conversation();
+  here.as("s2", "SessionStart", { source: "startup" });
+  const mine = here.begin("Mine").id, other = here.begin("Other", "--session", "s2").id;
+  assert.match(here.no("task", "take", other), /"Mine" is still open/);
+  assert.match(here.ok("task", "next", "--session", "s2"), /Task: Other/);
+  assert.match(here.ok("task", "take", mine), /already/);
+  assert.doesNotMatch(here.ok("task", "status"), /took this task/);
+  assert.match(here.ok("task", "list"), /Other.*session s2/);
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /"Other" \([^)]*another conversation[^)]*\)/);
+  assert.match(here.no("task", "take", mine), /is over/);
+  assert.match(here.no("task", "take", "nothing"), /no task/);
+  assert.match(here.no("task", "take"), /Say which task/);
+  here.env.CLAUDE_CODE_SESSION_ID = "";
+  assert.match(here.no("task", "take", other), /--session/);
+  assert.match(here.ok("task", "next", "--session", "s2"), /Task: Other/, "refusals change nothing");
+});
+
+test("a task that waits for the person can be taken, and still waits", () => {
+  const here = conversation(), { id } = here.begin("Asks", "--session", "wrong");
+  here.ok("task", "done", "clerk", "reject", "Which one?", "--session", "wrong"); here.ok("task", "next", "--session", "wrong");
+  here.ok("task", "take", id);
+  assert.match(here.no("task", "answer", "This", "--again"), /has not answered yet/);
+  here.as(REAL, "UserPromptSubmit", { prompt: "This" });
+  assert.match(here.ok("task", "answer", "This", "--again"), /Step 1 of 3: spec/);
+});
+
+const DURING = (name) => new RegExp(`Product code changed during ${name}, where no agent changes code: `);
+
+test("product code changed in a step where nobody changes code is told once, and stays in the report", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]), undefined, { "app.js": "one\n", "lib/a.js": "a\n" });
+  here.put("app.js", "shell\n"); here.put("notes.md", "n\n"); here.put("tests/app.test.js", "t\n");
+  let said = here.turn({ clerk: "" });
+  assert.match(said, /Product code changed during spec, where no agent changes code: app\.js\. /);
+  assert.match(said, /Step 2 of 3: build/, "it does not block");
+  assert.doesNotMatch(here.next(), DURING("spec"), "told once");
+  here.put("lib/a.js", "b\n");
+  assert.doesNotMatch(here.turn({ dev: "" }), /Product code changed/, "Build is where code changes");
+  here.put("lib/a.js", "c\n"); here.put("new.js", "n\n");
+  said = here.turn({ rev: "Leaks." });
+  assert.match(said, /during review, where no agent changes code: lib\/a\.js, new\.js\. /, "also when it goes back");
+  assert.match(said, /Step 2 of 3: build/);
+  here.turn({ dev: "" });
+  const end = here.turn({ rev: "" });
+  assert.match(end, /finished/);
+  const report = read(here.root, `.toscanini/runtime/tasks/${here.id}/report.md`);
+  assert.equal(report.match(/Product code changed during/g).length, 2);
+  assert.match(report, DURING("spec")); assert.match(report, DURING("review"));
+  assert.equal(end.match(/Product code changed during/g).length, 2, "the end says it in the report only");
+});
+
+test("what the person changes while the task waits is not told as changed in the next step", () => {
+  const flow = small([step("spec", [agent("clerk")]), step("look", [agent("eye")]), build()]);
+  flow.steps[0].approval = true;
+  for (const how of ["--go-on", "--again"]) {
+    const here = atWork(flow);
+    here.turn({ clerk: "" });
+    here.put("app.js", "by hand\n");
+    here.person("Yes", how);
+    const said = here.turn({ [how === "--again" ? "clerk" : "eye"]: "" });
+    assert.doesNotMatch(said + here.next("task", "status"), /Product code changed/, how);
+  }
+  const here = atWork(flow);
+  here.put("app.js", "shell\n");
+  assert.match(here.turn({ clerk: "" }), DURING("spec"), "what changed before the question is told with it");
+  here.person("Yes", "--go-on");
+  assert.match(here.next("task", "status"), DURING("spec"));
+});
+
+test("a change while the files of a task are being chosen counts, and so does one in a project inside its repository", () => {
+  const here = place({ "shop/app.js": "one\n", "shop/AGENTS.md": "x\n", "other/b.js": "b\n" });
+  const shop = join(here.root, "shop");
+  here.studio((store) => store.createFlow(small([step("spec", [agent("clerk", { when: { globs: ["**/*.js"] } })]), build()])));
+  here.ok("init", "--flow", "Small", "--yes");
+  renameSync(join(here.root, ".toscanini"), join(shop, ".toscanini"));
+  here.git("add", "."); here.git("commit", "-qm", "toscanini");
+  const run = (...args) => { const out = here.run(["task", ...args, "--session", "s1"], { cwd: shop }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  assert.match(run("start", "X", "--type", "feature"), /task files/);
+  here.put("shop/app.js", "two\n"); here.put("other/b.js", "c\n");
+  run("files", "app.js");
+  run("done", "clerk", "approve", "ok");
+  assert.match(run("next"), /during spec, where no agent changes code: app\.js\. /);
+});
+
+test("when the files cannot be compared, the report says it is not known and `next` says nothing", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build()]));
+  here.task((task) => { task.entry = "1".repeat(40); });
+  here.put("app.js", "shell\n");
+  assert.doesNotMatch(here.turn({ clerk: "" }), /not known|Product code/);
+  assert.match(here.next("task", "status"), /not known whether product code changed during spec/);
+  here.task((task) => { task.entry = "--output=x"; });
+  assert.match(here.no("task", "next", "--session", "s1"), /task\.json cannot be used/);
+});
+
+test("a task of an earlier version, in the middle of a step, goes on", () => {
+  const here = atWork(small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]));
+  here.turn({ clerk: "" }); here.turn({ dev: "" });
+  here.task((task) => { delete task.entry; delete task.notices; for (const entry of task.history) delete entry.changed; });
+  assert.match(here.turn({ rev: "" }), /finished/);
+  assert.doesNotMatch(here.next("task", "status"), /Product code|not known/);
+});
+
+/** What a task that came with the repository can look like when Toscanini cannot use it. */
+const UNUSABLE = [
+  ["it names another task", () => ({ id: "other", status: "open", title: "Brought" })],
+  ["it has no flow", (id) => ({ id, status: "open", title: "Brought" })],
+  ["its steps are no list", (id) => ({ id, status: "open", title: "Brought", flow: { steps: {} }, at: 0 })],
+  ["it is in no step", (id) => ({ id, status: "waiting", title: "Brought", flow: { steps: [] }, at: 3 })],
+  ["it is not a task", () => 5],
+];
+const bring = (here, id, task) => here.put(`.toscanini/runtime/tasks/${id}/task.json`, JSON.stringify(task));
+
+test("a task that cannot be read never lets an edit through, and is no obstacle for the others", () => {
+  for (const [why, make] of UNUSABLE) {
+    const here = conversation();
+    bring(here, "brought", make("brought"));
+    assert.match(here.editAs(REAL, "app.js"), /there is no open task/, `${why}, with no task yet`);
+    const { id } = here.begin("Other", "--session", "wrong");
+    assert.match(here.editAs(REAL, "app.js"), new RegExp(`"Other" \\(${id}`), `${why}, and the ones that can be read are named`);
+    here.begin("Mine"); here.ok("task", "cancel", "stop");
+    assert.match(here.editAs(REAL, "app.js"), /the last one is finished/, `${why}, after a finished task`);
+    assert.match(here.ok("task", "list"), /Other/, why);
+    assert.match(here.no("task", "take", "brought"), /task\.json cannot be used/, why);
+  }
+});
+
+test("when the task of the conversation cannot be read the edit is refused with the reason, and nothing else blocks", () => {
+  for (const [why, make] of UNUSABLE) {
+    const here = conversation(), { id } = here.begin("Mine");
+    bring(here, id, make(id));
+    assert.match(here.editAs(REAL, "app.js", "dev"), /task\.json cannot be used[\s\S]*Delete that folder[\s\S]*toscanini task skip/, why);
+    assert.equal(here.editAs(REAL, "notes.md"), "", "documents go on");
+    for (const event of ["Stop", "SubagentStop", "UserPromptSubmit", "SessionStart"]) {
+      const out = here.run(["hook", "claude"], { input: JSON.stringify({ hook_event_name: event, session_id: REAL, cwd: here.root, agent_type: "toscanini-dev", agent_id: "dev", prompt: "Hello" }) });
+      // Only 2, or a decision in the output, blocks.
+      assert.notEqual(out.status, 2, event); assert.doesNotMatch(out.stdout, /"decision"/, event);
+    }
+    here.ok("task", "skip", "said so");
+    assert.equal(here.editAs(REAL, "app.js"), "", "there is a way out");
+  }
+  const here = conversation();
+  here.put(".toscanini/runtime/sessions/gone.json", "null"); here.begin("Other", "--session", "wrong");
+  here.put(".toscanini/runtime/sessions/wrong.json", "null");
+  assert.match(here.editAs(REAL, "app.js"), /"Other"/, "the session of another task cannot be read");
+  rmSync(join(here.root, ".toscanini/runtime"), { recursive: true }); mkdirSync(join(here.top, "away")); symlinkSync(join(here.top, "away"), join(here.root, ".toscanini/runtime"));
+  assert.match(here.editAs(REAL, "app.js"), /is a link to a place outside/);
+});
+
+test("after a finished task the commands name the one that is open elsewhere", () => {
+  const here = conversation();
+  here.begin("Mine"); here.ok("task", "cancel", "stop");
+  assert.doesNotMatch(here.ok("task", "next") + here.no("task", "ask", "What?"), /Open here/);
+  const { id } = here.begin("Other", "--session", "wrong"), named = new RegExp(`"Other" \\(${id}, session wrong[\\s\\S]*toscanini task take <id> --session ${REAL}`);
+  for (const said of [here.ok("task", "next"), here.ok("task", "status"), here.no("task", "done", "clerk", "approve", "ok"), here.no("task", "ask", "What?")]) assert.match(said, named);
+  here.ok("task", "take", id);
+  assert.doesNotMatch(here.ok("task", "next"), /Open here/);
+});
+
+test("take is refused for an invented session, and a warning also knows the id of Codex", () => {
+  const here = conversation(), { id } = here.begin("Mine");
+  assert.match(here.no("task", "take", id, "--session", "invented"), new RegExp(`This conversation is ${REAL}, not invented`));
+  assert.match(here.ok("task", "next"), /Task: Mine/);
+  const codex = conversation();
+  codex.env.CLAUDE_CODE_SESSION_ID = ""; codex.env.CODEX_THREAD_ID = REAL;
+  assert.match(codex.begin("Invented", "--session", "wrong").said, /^Warning/);
+});
+
+test("a task that is taken waits for no agent of the old session, and ends the work without the flow", () => {
+  const here = conversation();
+  here.ok("task", "skip", "said so");
+  const { id } = here.begin("Invented", "--session", "wrong");
+  here.as("wrong", "SubagentStart", { agent_type: "toscanini-clerk", agent_id: "clerk" });
+  here.ok("task", "take", id);
+  assert.equal(here.as(REAL, "Stop")?.decision, "block");
+  here.ok("task", "cancel", "stop");
+  assert.match(here.editAs(REAL, "app.js"), /no open task/);
+});
+
+test("a step with an agent that changes code says nothing, also when the change comes after that agent", () => {
+  const here = atWork(small([step("build", [agent("dev", { edits: true }), agent("eye")]), checks("review", "rev")]));
+  here.says("dev", "VERDICT: APPROVE"); here.next(); here.put("app.js", "two\n");
+  here.says("eye", "VERDICT: APPROVE");
+  assert.doesNotMatch(here.next() + here.next("task", "status"), /Product code changed/);
+});
+
+test("a change in the last step is told once, in the report, with everybody who can have made it", () => {
+  const here = atWork(small([build(), checks("review", "rev")]));
+  here.turn({ dev: "" }); here.put("app.js", "x\n");
+  const end = here.turn({ rev: "" });
+  assert.equal(end.match(/Product code changed during/g).length, 1);
+  assert.match(end, /A shell command, a build, the person or another conversation can do this/);
+});
+
+test("a step nobody joined is compared too, and outside Git nothing is said of it", () => {
+  const here = started(small([step("spec", [agent("clerk", { when: { globs: ["**/*.py"] } })]), build()]));
+  assert.match(here.ok("task", "start", "X", "--type", "feature", "--session", "s1"), /task files/);
+  here.put("app.js", "two\n");
+  const said = here.ok("task", "files", "app.js", "--session", "s1");
+  assert.match(said, /Step 2 of 2/); assert.match(said, DURING("spec"));
+  const outside = started(small([step("spec", [agent("clerk")]), build()]));
+  rmSync(join(outside.root, ".git"), { recursive: true, force: true });
+  outside.ok("task", "start", "X", "--type", "feature", "--session", "s1");
+  outside.says("clerk", "VERDICT: APPROVE");
+  assert.doesNotMatch(outside.ok("task", "next", "--session", "s1") + outside.ok("task", "status", "--session", "s1"), /not known/);
+});
+
+test("a repository inside the project is not known in the report, by name, and `next` does not repeat it", () => {
+  const inner = (here, dir) => { here.put(`${dir}/in.js`, "one\n"); here.git("-C", dir, "init", "-q"); here.git("-C", dir, "add", "."); here.git("-C", dir, "commit", "-qm", "in"); };
+  const flow = small([step("spec", [agent("clerk")]), build(), checks("review", "rev")]);
+  for (const followed of [false, true]) {
+    const here = atWork(flow, (it) => { inner(it, "lib/inner"); inner(it, "tests/inner"); if (followed) { it.git("add", "."); it.git("commit", "-qm", "inner"); } });
+    here.put("lib/inner/in.js", "shell\n");
+    assert.doesNotMatch(here.turn({ clerk: "" }), /not known|Product code/);
+    here.turn({ dev: "" });
+    const end = here.turn({ rev: "" });
+    assert.match(end, /not known whether product code changed inside lib\/inner\/ during spec, review: /, `followed: ${followed}`);
+    assert.doesNotMatch(end, /tests\/inner/, "tests do not count");
+  }
+  const here = atWork(flow, (it) => inner(it, "inner"));
+  rmSync(join(here.root, "inner"), { recursive: true, force: true });
+  here.turn({ clerk: "" });
+  assert.match(here.next("task", "status"), /inside inner\/ during spec/, "one that was deleted in the step");
+  assert.doesNotMatch(atWork(flow).turn({ clerk: "" }), /repository of its own/);
 });

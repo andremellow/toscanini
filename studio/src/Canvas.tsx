@@ -5,7 +5,16 @@ import { Face, Icon } from "./ui";
 
 const NODE_H = 50, ROW_GAP = 22, TOP = 52, EDGE = 7, RAIL = 24; // EDGE: how far a step's box reaches past its agents
 const STEP = "step:"; // what is being dragged: a step, or else an agent
+/** What really happened in a task, drawn over its flow. The path `lit` goes from one step to another, by the agents that ran in each. */
+export type Ran = {
+  agents: Record<string, { text: string; tone: "good" | "bad" | "" }>;
+  /** Steps the task has not reached. */
+  ahead: string[];
+  returns: { from: string; to: string }[];
+  lit: { from: string | null; to: string | null; agents: string[]; back: boolean } | null;
+};
 export type FlowView = View & {
+  ran?: Ran;
   selected: string | null;
   /** While one type of work is shown, every agent gets a switch for it. */
   onSwitch: (id: string, on: boolean) => void;
@@ -13,7 +22,7 @@ export type FlowView = View & {
   onStep: (id: string) => void; onMoveStep: (id: string, gap: number) => void;
 };
 
-export function Canvas({ flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
+export function Canvas({ ran, flow, project, task, running, selected, type, onSwitch, onSelect, onAdd, onMove, onMode, onStep, onMoveStep }: FlowView) {
   const box = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(1200);
   const [over, setOver] = useState("");
@@ -45,7 +54,8 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
   // One line per step that work goes back to, shared by everyone who sends it there. The closest step gets the line nearest to the boxes.
   const chosen = findAgent(flow, selected);
   const returns = steps.map((step, to) => {
-    const from = steps.flatMap((other, at) => (at > to && other.agents.some((agent) => agent.onReject === backTo(step)) ? [at] : []));
+    let from = steps.flatMap((other, at) => (at > to && other.agents.some((agent) => agent.onReject === backTo(step)) ? [at] : []));
+    if (ran) from = steps.flatMap((other, at) => (ran.returns.some((back) => back.from === other.id && back.to === step.id) ? [at] : []));
     return { step, to, from, strong: !!chosen && steps.findIndex((other) => other.agents.includes(chosen)) > to && chosen.onReject === backTo(step) };
   }).filter(({ from }) => from.length).reverse();
   const anyStrong = returns.some(({ strong }) => strong);
@@ -53,8 +63,21 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
     const rail = TOP + bodyH + 24 + row * RAIL, x = left(to) + nodeW / 2 - 12, end = bottom(step) + 2;
     // A step that sends work to more than one place has its lines side by side.
     const exit = (at: number) => left(at) + nodeW / 2 + 12 + returns.filter((other, before) => before < row && other.from.includes(at)).length * 9;
-    return { id: step.id, name: step.name, strong, rail, x, line: from.map((at) => `M${exit(at)} ${bottom(steps[at])}V${rail}`).join("") + `M${exit(from.at(-1)!)} ${rail}H${x}V${end}`, tip: `M${x - 5} ${end + 6}L${x} ${end}L${x + 5} ${end + 6}` };
+    return { id: step.id, name: step.name, strong, rail, x, exit, self: from.includes(to), only: from.length === 1, line: from.map((at) => `M${exit(at)} ${bottom(steps[at])}V${rail}`).join("") + `M${exit(from.at(-1)!)} ${rail}H${x}V${end}`, tip: `M${x - 5} ${end + 6}L${x} ${end}L${x + 5} ${end + 6}` };
   });
+  const lit = ran?.lit, spot = (id: string | null, none: number) => (id === null ? none : steps.findIndex((step) => step.id === id));
+  /** The way the task took. Steps where nobody ran are crossed in a straight line. */
+  const way = (() => {
+    if (!lit) return "";
+    const from = spot(lit.from, -1), to = spot(lit.to, steps.length), back = lit.back && backs.find(({ id }) => id === lit.to);
+    if (back) return `M${back.exit(from)} ${bottom(steps[from])}V${back.rail}H${back.x}V${bottom(steps[to]) + 2}${back.tip}`;
+    const at = (index: number) => (index === from || index === to ? steps[index]?.agents.flatMap((agent, row) => (lit.agents.includes(agent.id) ? [ys(steps[index])[row]] : [])) ?? [] : []);
+    const ends = (index: number) => { const found = at(index); return found.length ? found : [middle]; };
+    return Array.from({ length: Math.max(0, to - from) }, (_, gap) => {
+      const start = gapLeft(from + gap + 1), center = start + gapW / 2;
+      return (gap ? `M${start - nodeW} ${middle}H${start}` : "") + ends(from + gap).map((y) => curve(start, y, center, middle)).join("") + ends(from + gap + 1).map((y) => curve(center, middle, start + gapW, y)).join("");
+    }).join("");
+  })();
   const height = TOP + bodyH + 58 + Math.max(0, backs.length - 1) * RAIL;
 
   const allow = (key: string) => (event: React.DragEvent) => { event.preventDefault(); if (over !== key) setOver(key); };
@@ -71,18 +94,20 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
   };
 
   function agentNode(step: Step, at: number, agent: Agent, row: number) {
-    const { joins, on, here, tag, sub, now, all } = labelsOf({ flow, project, task, running, type }, step, agent);
+    const labels = labelsOf({ flow, project, task, running, type }, step, agent), { on, here, now, all } = labels, was = ran?.agents[agent.id];
+    const joins = ran ? !!was : labels.joins, tag = ran ? "" : labels.tag, sub = ran ? was?.text ?? (ran.ahead.includes(step.id) ? "not yet" : "did not run") : labels.sub;
+    const tone = was?.tone ?? (now === "done" && joins ? "good" : ""), touched = !!lit?.agents.includes(agent.id);
     const isSelected = selected === agent.id;
     return (
       <div key={agent.id} className="spot" style={{ left: left(at), top: ys(step)[row] - NODE_H / 2, width: nodeW, height: NODE_H }}>
-        <button type="button" draggable className={["node", !joins && "out", now === "working" && joins && "working", over === agent.id && "over"].filter(Boolean).join(" ")} aria-pressed={isSelected}
+        <button type="button" draggable className={["node", !joins && "out", now === "working" && joins && "working", over === agent.id && "over", touched && (lit!.back ? "touched back-way" : "touched")].filter(Boolean).join(" ")} aria-pressed={isSelected}
           style={isSelected ? { borderColor: agent.color, boxShadow: `0 0 0 1.5px ${agent.color}` } : undefined}
           onClick={() => onSelect(isSelected ? null : agent.id)}
           onDragStart={(event) => { dragged.current = agent.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", agent.id); }}
           onDragEnd={() => { dragged.current = null; setOver(""); }}
           onDragOver={allow(agent.id)} onDrop={drop({ beside: agent.id })}>
           <Face face={agent.face} color={joins ? agent.color : "#77777C"} size={selected ? 24 : 28} />
-          <span className="words"><strong>{agent.name}</strong><span className={now === "done" && joins ? "sub good" : "sub"}>{sub}</span></span>
+          <span className="words"><strong>{agent.name}</strong><span className={`sub ${tone}`}>{sub}</span></span>
           {tag && <span className={["tag", here && "here", type && "short"].filter(Boolean).join(" ")} title={all || undefined}>{tag}</span>}
         </button>
         {type && <label className="switch joins" title={`${on ? "On" : "Off"} for ${type.name}`}><input type="checkbox" role="switch" aria-label={`${agent.name} joins in ${type.name}`} checked={on} onChange={(event) => onSwitch(agent.id, event.target.checked)} /></label>}
@@ -98,15 +123,16 @@ export function Canvas({ flow, project, task, running, selected, type, onSwitch,
           <svg className="wires" fill="none" strokeWidth="1.5" aria-hidden="true">
             <path d={wires.join("")} stroke="#C4C4CA" />
             {backs.map(({ id, line, tip, strong }) => <g key={id} stroke="#CC420C" strokeWidth={strong ? 2.5 : 1.5} opacity={anyStrong && !strong ? 0.4 : 1}><path d={line} strokeDasharray="4 4" /><path d={tip} /></g>)}
+            {way && <path className={lit!.back ? "way back-way" : "way"} d={way} />}
           </svg>
           <div className="end" style={{ left: 0, top: middle - 17, width: endW }}>Task</div>
           <div className={running >= steps.length ? "end finished" : "end"} style={{ left: width - endW, top: middle - 17, width: endW }}>PR</div>
-          {backs.map(({ id, name, rail, x, strong }) => <span key={id} className={strong ? "back strong" : "back"} style={{ left: x + 10, top: rail - 9 }}>back to {name}</span>)}
+          {backs.map(({ id, name, rail, x, strong, self, only }) => <span key={id} className={strong ? "back strong" : "back"} style={{ left: x + (self ? 34 : 10), top: rail - 9 }}>{self && only ? `${name} again` : `back to ${name}`}</span>)}
           {steps.map((step, at) => {
             const many = step.agents.length > 1, h = stackH(step.agents.length), top = middle - h / 2;
-            const empty = !step.agents.length, skipped = !empty && !joining(step, task).length, writers = step.agents.filter((agent) => agent.edits).length;
+            const empty = !step.agents.length, skipped = !empty && !(ran ? step.agents.some((agent) => ran.agents[agent.id]) : joining(step, task).length), writers = step.agents.filter((agent) => agent.edits).length;
             const mode = modeOf(step);
-            const explain = step.mode === "pick-one" ? "Only the one that fits runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits.`;
+            const explain = step.mode === "pick-one" ? "Only the one that fits each folder runs. Click to run all of them." : `${writers > 1 ? "All run, one after the other, because they edit files" : "All run at the same time"}. Click to run only the one that fits each folder.`;
             return (
               <div key={step.id}>
                 <div className={["group", many && step.mode === "pick-one" && "one", empty && "empty", over === step.id && "over"].filter(Boolean).join(" ")} onDragOver={allow(step.id)} onDrop={drop({ step: step.id })} style={{ left: left(at) - EDGE, top: top - 16, width: nodeW + EDGE * 2, height: h + 24 }} />

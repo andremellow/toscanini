@@ -10,6 +10,8 @@ import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { bringTogether, connectWith, login, logout, readLink, stillConnected } from "../scripts/studio/link.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
+import { sizeOf } from "../scripts/studio/limits.mjs";
+import { createSync, faultIn } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
 // With FIRESTORE_EMULATOR_HOST the same tests run on Google's test server.
@@ -406,6 +408,85 @@ test("one thing that cannot go up holds only what it needs, and room can always 
   mac.store.removeMember(other.id); await mac.sync.now();
   const pro = place(); await pro.sync.now();
   assert.deepEqual([mac.sync.status().problem, pro.store.team().items.length], ['"Big one" is too big to keep in your account', 0]);
+});
+
+/** The server on the web, which counts how many times it reads one thing. */
+function counting(hub, ...one) {
+  const records = openRecords(join(temporary("home"), "a.db")), count = { reads: 0 }, empty = { name: "Start", steps: [], bench: [] };
+  const counted = (name) => (...asked) => { if (asked.join() === one.join()) count.reads += 1; return records[name](...asked); };
+  closing.push(() => records.close());
+  const sync = createSync({ records: { ...records, ...Object.fromEntries(["get", "last", "known", "list", "deletedAt"].map((name) => [name, counted(name)])) }, freeId: (kind) => kind, passing: true, starter: FIRST, untouched: JSON.stringify({ flow: empty, agents: [] }), connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  return { records, sync, count };
+}
+const sending = (hub, things) => hub.exchange("user_1", 0, things.map(([kind, id, body, base = 0, at]) => ({ kind, id, base, body: body && JSON.stringify(body), at })));
+
+test("a teammate is read as many times for one agent as for hundreds", async () => {
+  const readsWith = async (flows, agents) => {
+    const hub = createHub(newDrive()), ids = Array.from({ length: agents }, (_, at) => `a${1000 + at}`), { records, sync, count } = counting(hub, "member", "ana");
+    await sending(hub, [["member", "ana", { name: "Ana" }], ...Array.from({ length: flows }, (_, at) => ["flow", `f${at}`, { flow: { name: "F", steps: [], bench: ids }, agents: ids.map((id) => ({ id, name: "Ana", member: "ana" })) }])]);
+    await sync.now();
+    assert.equal(records.list("agent").length, flows * agents);
+    return count.reads;
+  };
+  assert.equal(await readsWith(3, 100), await readsWith(1, 1));
+});
+
+test("things are read as many times when one thing comes back as when many do, each needed by the one before", async () => {
+  const readsWith = async (length, ...one) => {
+    const hub = createHub(newDrive()), { records, sync, count } = counting(hub, ...one), flow = (project) => ({ flow: { name: "F", steps: [], bench: [], project }, agents: [] });
+    const project = (at, name) => ["project", `p${at}`, { name, flow: `f${at}`, base: { name: "F", steps: [], bench: [] }, changes: { agents: {}, added: [] } }];
+    const chain = Array.from({ length }, (_, at) => [project(at, "P"), ["flow", `f${at}`, flow(at + 1 < length ? `p${at + 1}` : "")]]).flat();
+    await sending(hub, [...chain, ["flow", "other", flow("")]]);
+    await sync.now(); count.reads = 0;
+    // All of it is deleted elsewhere, and the first project is edited there too.
+    await sending(hub, chain.map(([kind, id], at) => (at ? [kind, id, null, at + 1] : [...project(0, "Edited"), 1])));
+    await sync.now();
+    assert.deepEqual([records.list("project").length, records.list("flow").length], [length, length + 1]);
+    return count.reads;
+  };
+  // One flow, and all the flows and all the projects.
+  for (const one of [["agent", "other"], ["flow"], ["project"]]) assert.equal(await readsWith(8, ...one), await readsWith(2, ...one), one.join(" "));
+});
+
+test("what was deleted at one moment is read once, however many projects come back", async () => {
+  const at = "2026-01-01T00:00:00.000Z", readsWith = async (length) => {
+    const hub = createHub(newDrive()), { records, sync, count } = counting(hub, "flow", at), many = (make) => Array.from({ length }, (_, one) => make(one)), empty = { name: "F", steps: [], bench: [] };
+    const things = [...many((one) => ["project", `p${one}`, { name: "P", flow: "keep", base: empty, changes: { agents: {}, added: [] } }]), ...many((one) => ["flow", `f${one}`, { flow: { ...empty, project: `p${one}` }, agents: [] }])];
+    await sending(hub, [...things, ["flow", "keep", { flow: empty, agents: [] }], ["member", "ana", { name: "Ana" }]]);
+    await sync.now(); count.reads = 0;
+    // All of it is deleted elsewhere, and each project has a new lesson there.
+    await sending(hub, [...things.map(([kind, id], place) => [kind, id, null, place + 1, at]), ...many((one) => ["lesson", `l${one}`, { member: "ana", lesson: { text: "L", project: `p${one}`, addedAt: at } }])]);
+    await sync.now();
+    assert.deepEqual([records.list("project").length, records.list("flow").length], [length, length + 1]);
+    return count.reads;
+  };
+  assert.deepEqual([await readsWith(2), await readsWith(8)], [1, 1]);
+});
+
+test("each agent and step counts in the size of an account, also in its pace, and what was saved before can stay, change and go", async () => {
+  const drive = newDrive(), hub = createHub(drive, { mostBytes: 60_000 }), send = async (id, base, body, kind = "flow") => (await hub.exchange("user_1", 1e9, [{ kind, id, base, body: body && JSON.stringify(body) }]));
+  const agents = (count) => Array.from({ length: count }, (_, at) => ({ id: `a${at}`, name: "" })), flow = (count, name = "F") => ({ flow: { name, steps: [{ id: "s", name: "", agents: [] }], bench: agents(count).map(({ id }) => id) }, agents: agents(count) });
+  const bytes = async () => (await drive.read(["accounts/user_1"]))[0].bytes, sizes = (body, parts) => JSON.stringify(body).length + 500 * parts;
+  // The first one is from before agents counted, in an account that is full.
+  const old = JSON.stringify(flow(150));
+  await drive.write([["accounts/user_1", { seq: 1, things: 1, gone: 0, bytes: 60_000, copy: "c" }], ["accounts/user_1/things/flow:old", { kind: "flow", id: "old", seq: 1, body: old }]]);
+  assert.equal((await send("old", 1, flow(150, "G"))).done.length, 1);
+  assert.equal((await send("old", 2, flow(151, "G"))).full.length, 1);
+  assert.equal((await send("old", 2, null)).done.length, 1);
+  assert.equal(await bytes(), 0);
+  assert.equal((await send("new", 0, flow(120))).full.length, 1);
+  const [a] = agents(1), project = { name: "P", flow: "new", base: { name: "F", steps: [{ id: "s", name: "", agents: [a] }], bench: [{ ...a, id: "b" }] }, changes: { agents: { a0: {} }, added: [{ ...a, id: "c" }], layout: { steps: [{ id: "s", name: "", agents: [] }], bench: [], seen: [] } } };
+  await send("new", 0, flow(50)); await send("p", 0, project, "project"); await send("ana", 0, { name: "Ana" }, "member");
+  assert.equal(await bytes(), sizes(flow(50), 51) + sizes(project, 6) + sizes({ name: "Ana" }, 0));
+  const { sync } = counting(hub); await sync.now();
+  assert.equal(sync.size(), await bytes());
+});
+
+test("a project counts the same whichever way its empty parts are written", () => {
+  const agent = { id: "a", name: "" }, base = { name: "F", steps: [{ id: "s", name: "", agents: [agent] }] }, parts = (project) => { const text = JSON.stringify({ name: "P", flow: "f", ...project }); assert.equal(faultIn("project", text), "", text); return (sizeOf("project", text) - text.length) / 500; };
+  for (const empty of [undefined, null]) for (const changes of [empty, { agents: empty }, { added: empty }, { layout: empty }, { agents: empty, added: empty, layout: empty }]) assert.equal(parts({ base: { ...base, bench: empty }, changes }), 2);
+  for (const layout of [undefined, null, false, 0, ""]) for (const agents of [undefined, null]) assert.equal(parts({ base, changes: { agents, layout, added: [{ ...agent, id: "b" }, { ...agent, id: "c" }] } }), 4);
+  for (const added of [undefined, null]) assert.equal(parts({ base, changes: { agents: { a: {} }, added } }), 3);
 });
 
 test("what was deleted for another reason stays deleted when a teammate comes back", async () => {

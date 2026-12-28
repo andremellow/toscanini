@@ -147,8 +147,8 @@ function formerAgents(root, { files }, flow, tools) {
     // A record that cannot be used needs nothing. The commands of the task say what is wrong with it.
     try {
       const task = readJson(inside(root, `${RUNTIME}/tasks/${id}/task.json`));
-      // Every step counts, because a rejection can bring the task back.
-      if (["open", "waiting"].includes(task?.status)) for (const agent of agentsIn(task.flow)) for (const tool of task.tool ? [task.tool] : TOOLS) needed.add(agentFile(tool, agent.id));
+      // Every step counts, because a rejection can bring the task back. One that another conversation took may have started in the other tool.
+      if (["open", "waiting"].includes(task?.status)) for (const agent of agentsIn(task.flow)) for (const tool of task.tool && !task.taken ? [task.tool] : TOOLS) needed.add(agentFile(tool, agent.id));
     } catch {}
   }
   return { needs: former.filter((path) => needed.has(path)), over: former.filter((path) => !needed.has(path)) };
