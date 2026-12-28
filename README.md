@@ -227,6 +227,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini init --classic` | Install the earlier version, with fixed agents. |
 | `toscanini update` | Bring the project up to date with its flow. |
 | `toscanini remove` | Take a flow out of the project. In a terminal it asks first; `--yes` skips the question. |
+| `toscanini skills search [words]` | Find skills that fit the project, for your coding agent to compare and suggest. You add the one you want in Studio. `show <name>` gives the text of one, `list` gives all. |
 | `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
 | `toscanini upgrade` | Install a new version of Toscanini, from npm or the place given with `--from`. |
 | `toscanini inspect` | Show detected stack and verification information without changing files. |
