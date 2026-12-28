@@ -28,11 +28,14 @@ export function firestoreDrive({ project, email, key, apiKey = "", emulator = ""
     const claim = `${part({ alg: emulator ? "none" : "RS256", typ: "JWT" })}.${part({ iss: email, iat: now, exp: now + 3600, ...claims })}`;
     return `${claim}.${emulator ? "" : createSign("RSA-SHA256").update(claim).sign(key, "base64url")}`;
   }
-  async function signIn() {
-    const now = Math.floor(Date.now() / 1000), assertion = signed({ scope: "https://www.googleapis.com/auth/datastore", aud: "https://oauth2.googleapis.com/token" }, now);
+  async function tokenFor(scope) {
+    const now = Math.floor(Date.now() / 1000), assertion = signed({ scope: `https://www.googleapis.com/auth/${scope}`, aud: "https://oauth2.googleapis.com/token" }, now);
     const response = await fetcher("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }), signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error(`Google refused the Firebase credentials (${response.status})`);
-    const { access_token, expires_in } = await response.json();
+    return response.json();
+  }
+  async function signIn() {
+    const now = Math.floor(Date.now() / 1000), { access_token, expires_in } = await tokenFor("datastore");
     token = { text: access_token, until: now + expires_in - 300 };
   }
   async function ask(call, body, accepted = []) {
@@ -47,6 +50,13 @@ export function firestoreDrive({ project, email, key, apiKey = "", emulator = ""
   return {
     /** What lets a page wait for changes in one document of its account. The rules (firestore.rules) let it read nothing else. */
     pass: (account, path) => (apiKey ? { project, apiKey, path, token: signed({ sub: email, aud: SIGN_IN, uid: account }), ...(emulator ? { emulator, signInEmulator } : {}) } : null),
+    /** Listening signs the page in to Firebase, which keeps the id of the account and when it came. This deletes that. */
+    async forget(account) {
+      if (!apiKey) return;
+      const { access_token } = emulator ? { access_token: "owner" } : await tokenFor("identitytoolkit");
+      const response = await fetcher(`${emulator ? `${signInEmulator}/identitytoolkit.googleapis.com` : "https://identitytoolkit.googleapis.com"}/v1/projects/${project}/accounts:delete`, { method: "POST", headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" }, body: JSON.stringify({ localId: account }), signal: AbortSignal.timeout(20_000) });
+      if (!response.ok && !/USER_NOT_FOUND/.test(await response.text())) throw new Error(`Firebase refused (${response.status})`);
+    },
     async read(paths) {
       const found = new Map();
       for (const item of await ask(":batchGet", { documents: [...new Set(paths)].map(name) })) if (item.found) found.set(item.found.name, decode(item.found));

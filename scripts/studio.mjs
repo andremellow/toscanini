@@ -129,6 +129,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const send = (status, value, headers = {}) => reply(status, { "Content-Type": TYPES[".json"], ...headers }, JSON.stringify(value), who);
     try {
       const answer = await gate?.(request);
+      if (answer?.closed) forget(answer.account);
       if (answer?.status) return reply(answer.status, answer.headers, answer.body, answer.account);
       const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
@@ -148,14 +149,22 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         if (!end) return send(429, { error: "Too many requests at the same time. Try again" });
         over.push(end);
       }
-      room = roomOf(answer?.person);
-      room.busy += 1;
+      const enter = () => { room = roomOf(answer?.person); room.busy += 1; };
+      enter();
       if (web) effort(who, room.sync.size());
+      // On the web the shared copy is the only one that lasts, so nothing is shown or called saved without it.
+      if (web && (url.pathname === "/api/state" || STORED.includes(group))) await room.sync.now().catch((error) => {
+        if (!error.stale) throw error;
+        // What this room had is of an account that was deleted since. The person may have a new one already.
+        if (rooms.get(who) === room) forget(who);
+        // Only for a visit that started after it: an older one has no place in the new account.
+        if (web.wasClosed(answer.person)) throw error;
+        room.busy -= 1; leave(room); enter();
+        return room.sync.now();
+      });
       const { routes, sync } = room;
       const route = routes[`${request.method} ${url.pathname}`] ?? (id && url.pathname.split("/").length === 4 ? routes[`${request.method} /api/${group}/:id`] : undefined);
       if (!route) return send(404, { error: "Not found" });
-      // On the web the shared copy is the only one that lasts, so nothing is shown or called saved without it.
-      if (web && (url.pathname === "/api/state" || STORED.includes(group))) await sync.now();
       const before = sync.status().changed, mine = () => room.writes + sync.arrivals(), alone = mine() + 1, writing = STORED.includes(group) && request.method !== "GET";
       const result = await route({ query: url.searchParams, id, input: request.method === "GET" ? null : JSON.parse(await readBody(request, web ? 2_000_000 : 5 * 1024 * 1024, NOT_SAVED) || "{}") });
       if (writing) {
@@ -169,8 +178,9 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       return send(200, result, writing && mine() === alone ? { "Toscanini-Changed": `${before} ${sync.status().changed}` } : {});
     } catch (error) {
       if (web && inside(error)) console.error(error);
+      if (web && error.stale && rooms.get(who) === room) forget(who);
       if (response.headersSent) return response.destroy();
-      return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: web && inside(error) ? "Studio could not do this. Reload the page and try again" : error.message });
+      return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : web && error.stale ? 401 : 400, { error: web && inside(error) ? "Studio could not do this. Reload the page and try again" : error.message });
     } finally {
       for (const end of over) end();
       if (room) { room.busy -= 1; leave(room); }
