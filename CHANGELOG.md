@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.
 - Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
 
 ## 0.10.7

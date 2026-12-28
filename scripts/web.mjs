@@ -23,8 +23,13 @@ export function addresses(env = process.env, folder = fileURLToPath(new URL("../
 export function createWeb({ home = mkdtempSync(join(tmpdir(), "toscanini-web-")), site, drive, ...account }) {
   const hub = createHub(drive ?? memoryDrive()), signedIn = createAccount({ ...account, hub }), open = site && createSite(site);
   if (site && new URL(site.url).host === new URL(account.url).host) throw new Error("The site and Studio need different addresses");
-  const connect = ({ account: id, email }) => ({ account: id, email, kept: !!drive, pass: () => hub.pass(id), exchange: (since, changes) => hub.exchange(id, since, changes, { whole: true }) });
-  return createStudio({ home, fetcher: account.fetcher, web: { connect }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
+  const connect = (person) => ({ account: person.account, email: person.email, kept: !!drive, pass: () => hub.pass(person.account), exchange: (since, changes) => hub.exchange(person.account, since, changes, { whole: true, born: person.born }) });
+  // What a stopped server, or a bad hour of Firestore, left of a deleted account.
+  const clear = () => hub.clearAll().catch((error) => console.error(`Accounts that were being deleted have to wait: ${error.message}`)), hourly = setInterval(clear, 60 * 60_000).unref();
+  clear();
+  const server = createStudio({ home, fetcher: account.fetcher, web: { connect, wasClosed: ({ account: id, born }) => hub.wasClosed(id, born) }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
+  server.on("close", () => clearInterval(hourly));
+  return server;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

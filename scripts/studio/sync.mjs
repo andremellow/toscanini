@@ -199,7 +199,12 @@ export function createSync({ records, freeId, connect, untouched, ready, starter
       });
       const { done, things, full = [], wrong = [], seq: latest, copy } = await link.exchange(since, changes), same = records.note("copy");
       // The shared copy started over, so this place tells it everything again.
-      if (latest < since || (since && copy && same && copy !== same)) { records.together(() => forget(link.account, copy)); continue; }
+      if (latest < since || (since && copy && same && copy !== same)) {
+        // On the web what is here came from the shared copy, so it would bring back an account that was deleted.
+        if (passing) throw Object.assign(new Error("This account started over. Reload the page"), { stale: true });
+        records.together(() => forget(link.account, copy));
+        continue;
+      }
       for (const { kind, id } of full) aside.set(`${kind}:${id}`, `${nameOf(kind, id)} does not fit in your account. Remove something first`);
       for (const { kind, id, fault } of wrong) aside.set(`${kind}:${id}`, `${nameOf(kind, id)} could not be kept: ${fault}`);
       if (passing && !aside.size && done.length < changes.length) throw new Conflict("This was changed somewhere else at the same time");

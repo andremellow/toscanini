@@ -510,6 +510,73 @@ test("an agent removed from a flow is removed everywhere, and the same save twic
   assert.throws(() => mac.store.saveMember(ana.id, { ...ana, about: "y" }, ana.rev), /another window/);
 });
 
+test("an account that is deleted takes nothing that was on its way, and never what comes after", async () => {
+  const drive = newDrive(), hub = createHub(drive), body = JSON.stringify({ name: "Ana" }), change = (id, base = 0, text = body) => ({ kind: "member", id, base, body: text });
+  const left = async (account = "user_1") => (await drive.after(`accounts/${account}/things`, 0)).map(({ id }) => id).sort(), born = Date.now() - 1000;
+  await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`m${at}`)), { born }); await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`n${at}`)), { born });
+  await hub.exchange("user_2", 0, [change("ana")], { born });
+  for (const [mark, account] of [["a", "user_1"], ["b", "user_2"]]) await hub.addComputer(mark, { account, email: "me@example.com", name: "Mac", at: new Date(born).toISOString() }, born);
+  await hub.close("user_1", born); const closed = await hub.closed("user_1");
+  for (const whole of [true, false]) await assert.rejects(hub.exchange("user_1", 0, [change("late")], { whole, born }), /was deleted/);
+  await assert.rejects(hub.exchange("user_1", 900, [], { born }), /was deleted/);
+  assert.match(await hub.addComputer("c", { account: "user_1", email: "me@example.com", name: "", at: new Date().toISOString() }, born), /was deleted/);
+  assert.equal((await left()).length, 900);
+
+  // Another server goes on from where this one stopped, and two at the same time do no harm.
+  await Promise.all([createHub(drive).clearAll(), hub.clear("user_1")]);
+  assert.deepEqual([await left(), await left("user_2"), await hub.computers("user_1"), (await hub.computers("user_2")).length], [[], ["ana"], [], 1]);
+
+  // The same id comes back in the new account. What is late to delete the old one leaves it alone.
+  const after = closed + 1, [counter] = await drive.read(["accounts/user_1"]);
+  assert.equal((await hub.exchange("user_1", 0, [change("m1")], { born: after })).done.length, 1);
+  const [now] = await drive.read(["accounts/user_1"]);
+  await drive.write([["accounts/user_1", { ...counter, seq: now.seq, left: "yes", upTo: 900 }]]); await hub.clearAll();
+  assert.deepEqual(await left(), ["m1"]);
+  // Asked again by a visit from before, it deletes nothing of the new one.
+  await hub.close("user_1", born); await hub.clear("user_1"); assert.deepEqual([await left(), await hub.closed("user_1")], [["m1"], closed]);
+  await assert.rejects(hub.exchange("user_1", 0, [change("late")], { born }), /was deleted/);
+});
+
+test("deleting an account goes on after Firestore fails, whatever failed, and one that fails stops no other", async () => {
+  const real = memoryDrive(), broken = { write: "", after: "" }, body = JSON.stringify({ name: "Ana" }), born = Date.now() - 1000;
+  const drive = { ...real, async write(writes) { const done = await real.write(writes); if (broken.write && writes[0][0] === broken.write) { broken.write = ""; throw new Error("no answer"); } return done; }, after: async (folder, since) => { if (broken.after && folder.includes(broken.after)) throw new Error("not now"); return real.after(folder, since); } };
+  const hub = createHub(drive), left = async (account) => (await real.after(`accounts/${account}/things`, 0)).length;
+  for (const account of ["a", "b"]) await hub.exchange(account, 0, [{ kind: "member", id: "ana", base: 0, body }], { born });
+  // The closing went in and only its answer was lost.
+  broken.write = "accounts/a"; await hub.close("a", born); await hub.close("b", born);
+  assert.deepEqual([hub.wasClosed("a", born), hub.wasClosed("a", Date.now() + 1000)], [true, false]);
+  broken.after = "accounts/a/"; await hub.clearAll(); assert.deepEqual([await left("a"), await left("b")], [1, 0]);
+  // A computer that was being connected meanwhile, and could not be looked at again.
+  await real.write([["computers/late", { account: "a", email: "", name: "", at: new Date(Date.now() + 1000).toISOString(), born }]]);
+  broken.after = ""; await hub.clearAll(); assert.deepEqual([await left("a"), (await hub.computers("a")).length], [0, 0]);
+});
+
+test("a deletion waits for a clean-up that looked too early, and the listener goes when its pass is over", async () => {
+  const real = memoryDrive(), forgotten = [], born = Date.now() - 1000; let slow = null, fails = true;
+  const drive = { ...real, async read(paths) { const found = await real.read(paths); if (slow) { const wait = slow; slow = null; await wait; } return found; }, async forget(account) { if (fails) throw new Error("not now"); forgotten.push(account); } };
+  const hub = createHub(drive), left = async () => (await real.after("accounts/a/things", 0)).length;
+  await hub.exchange("a", 0, [{ kind: "member", id: "ana", base: 0, body: JSON.stringify({ name: "Ana" }) }], { born });
+  let go; slow = new Promise((done) => { go = done; }); const early = hub.clear("a"); await new Promise((done) => setImmediate(done));
+  await hub.close("a", born); const mine = hub.clear("a"), other = hub.clear("a"); go(); await Promise.all([early, mine, other]); assert.equal(await left(), 0);
+  await hub.clearAll(); const [counter] = await real.read(["accounts/a"]); assert.equal(counter.heard, "yes");
+  await real.write([["accounts/a", { ...counter, closed: Date.now() - 2 * 60 * 60_000 }]]);
+  await hub.clearAll(); assert.deepEqual(forgotten, []); fails = false; await hub.clearAll(); await hub.clearAll();
+  assert.deepEqual([forgotten, (await real.read(["accounts/a"]))[0].heard], [["a"], undefined]);
+});
+
+test("a computer that connects again to a deleted account brings its things back, and the web never does", async () => {
+  const drive = newDrive(), hub = createHub(drive), when = { born: Date.now() - 1000 }, place = (passing) => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing, born: when.born }) }) }) };
+  };
+  const mac = place(false), web = place(true); mac.store.createMember({ name: "Ana" });
+  await mac.sync.now(); await web.sync.now();
+  await hub.close("user_1", when.born); when.born = await hub.closed("user_1") + 1; await hub.clear("user_1");
+  await assert.rejects(web.sync.now(), (error) => error.stale); assert.equal((await drive.after("accounts/user_1/things", 0)).length, 0);
+  await mac.sync.now(); const fresh = place(true); await fresh.sync.now();
+  assert.deepEqual([mac.sync.status().problem, mac.store.team().items.length, fresh.store.team().items.length], ["", 1, 1]);
+});
+
 test("the computers of an account are only its own, also in Firestore", async () => {
   const drive = newDrive(), hub = createHub(drive);
   for (const [mark, account] of [["a", "user_1"], ["b", "user_2"], ["c", "user_1"]]) await hub.addComputer(mark, { account, email: "", name: mark, at: "" });
