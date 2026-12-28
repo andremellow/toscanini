@@ -18,7 +18,10 @@ export function createSite({ url, folder }) {
   return function site(request) {
     if ((request.headers.host ?? "").toLowerCase() !== host) return null;
     if (!["GET", "HEAD"].includes(request.method)) return { status: 405, headers: { Allow: "GET, HEAD" } };
-    const path = new URL(request.url, url).pathname.replace(/\/+$/, "");
+    const { pathname } = new URL(request.url, url);
+    let end = pathname.length;
+    while (pathname[end - 1] === "/") end -= 1;
+    const path = pathname.slice(0, end);
     const found = files.get(path) ?? files.get(`${path}.html`) ?? files.get(`${path}/index.html`), file = found ?? files.get("/404.html");
     return { status: found ? 200 : 404, headers: { "Content-Type": file?.type ?? TYPES[".txt"], "Cache-Control": found ? "public, max-age=300" : "no-store" }, body: file?.body ?? "Not found" };
   };
