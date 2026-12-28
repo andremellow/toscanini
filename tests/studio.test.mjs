@@ -363,6 +363,15 @@ test("lessons come in the order they were written, soon with any date", () => {
   records.close(); store.close();
 });
 
+test("lessons written at the same moment keep the order they were written in", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00.000Z") });
+  const store = openStore(mkdtempSync(join(tmpdir(), "studio-"))), { id: member } = store.createMember({ name: "Ana" });
+  const texts = Array.from({ length: 12 }, (_, at) => `Lesson ${at}`);
+  for (const text of texts) store.addLesson({ member, text });
+  assert.deepEqual(store.lessons().map(({ text }) => text), texts);
+  store.close();
+});
+
 test("new steps of the flow keep their place in a project, without reading all of it again for each one", () => {
   const many = (name, count) => Array.from({ length: count }, (_, at) => `${name}${at}`), step = (id, agents) => ({ id, name: id, agents }), empty = { agents: {}, added: [] };
   const base = { steps: [step("a", [{ id: "1" }]), step("b", [{ id: "2" }]), step("c", [{ id: "3" }])], bench: [] };
