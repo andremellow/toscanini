@@ -25,7 +25,9 @@ export function openRecords(path) {
   const save = db.prepare("INSERT OR REPLACE INTO records (kind, id, parent, rev, updated_at, deleted, body) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const mark = db.prepare("SELECT seq, mark FROM marks WHERE kind = ? AND id = ?"), marks = db.prepare("SELECT * FROM marks"), saveMark = db.prepare("INSERT OR REPLACE INTO marks (kind, id, seq, mark) VALUES (?, ?, ?, ?)");
   const note = db.prepare("SELECT value FROM notes WHERE name = ?"), saveNote = db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES (?, ?)");
-  let written = 0, most = Infinity;
+  const deletedAt = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1 AND updated_at = ?");
+  let written = 0, most = Infinity, moment = "";
+  const now = () => moment || new Date().toISOString();
   const read = (row) => ({ id: row.id, parent: row.parent, rev: row.rev, updatedAt: row.updated_at, body: JSON.parse(row.body) });
 
   const records = {
@@ -34,6 +36,8 @@ export function openRecords(path) {
     known: (kind, id) => !!one.get(kind, id),
     /** Also when it was deleted, as it was then. */
     last: (kind, id) => { const row = one.get(kind, id); return row ? read(row) : null; },
+    /** What was deleted together with something, at the same time. */
+    deletedAt: (kind, time) => deletedAt.all(kind, time).map(read),
     list: (kind, parent) => (parent === undefined ? all.all(kind) : under.all(kind, parent)).map(read),
     /** Writes only what is different. Returns the version the record has now. */
     put(kind, id, body, parent = "") {
@@ -41,12 +45,12 @@ export function openRecords(path) {
       if (row && !row.deleted && row.body === text && row.parent === parent) return row.rev;
       if ((written += text.length) > most) throw new Error("This change is too big to save here");
       const rev = (row?.rev ?? 0) + 1;
-      save.run(kind, id, parent, rev, new Date().toISOString(), 0, text);
+      save.run(kind, id, parent, rev, now(), 0, text);
       return rev;
     },
     remove(kind, id) {
       const row = one.get(kind, id);
-      if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, new Date().toISOString(), 1, row.body);
+      if (row && !row.deleted) save.run(kind, id, row.parent, row.rev + 1, now(), 1, row.body);
     },
     mark: (kind, id) => mark.get(kind, id) ?? null,
     marks: () => marks.all(),
@@ -55,11 +59,11 @@ export function openRecords(path) {
     note: (name) => note.get(name)?.value ?? null,
     setNote: (name, value) => { saveNote.run(name, value); },
     /** All of it or none of it. IMMEDIATE takes the write lock before the first read, so a version check inside holds.
-        With `limit`, it stops when it writes more than that. */
+        With `limit`, it stops when it writes more than that. All of it has the same time. */
     together(work, limit = Infinity) {
       db.exec("BEGIN IMMEDIATE");
-      written = 0; most = limit;
-      try { const result = work(); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; }
+      written = 0; most = limit; moment = new Date().toISOString();
+      try { const result = work(); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; } finally { moment = ""; }
     },
     close: () => db.close(),
   };

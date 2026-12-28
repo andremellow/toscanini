@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { digest as hash, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
+import { connectWith } from "../studio/link.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { adopt, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
@@ -43,8 +44,27 @@ function show({ changes, conflicts, problems = [] }) {
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
+/** The same project may already be in Studio, from another computer of this account. Then it only needs its folder here. */
+async function fromElsewhere(store, root, values, talk) {
+  // What the other computer did a moment ago counts too. Without a connection, what is here has to do.
+  await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
+  const others = store.unplaced(), name = basename(root), alike = others.filter((item) => item.name === name);
+  const asked = values.project && values.project !== "new" ? others.filter((item) => item.id === values.project || item.name.toLowerCase() === values.project.toLowerCase()) : [];
+  if (values.project && values.project !== "new" && asked.length !== 1) throw new Error(asked.length ? `There is more than one project called "${values.project}". Use its id: ${asked.map(({ id }) => id).join(", ")}` : `No project from another computer is called "${values.project}".${others.length ? ` There is: ${others.map((item) => item.name).join(", ")}` : ""}`);
+  if (!others.length || values.project === "new") return null;
+  let [found] = asked;
+  if (!found && talk) {
+    // What is most likely comes first, because Enter picks it.
+    const options = [...alike, null, ...others.filter((item) => !alike.includes(item))];
+    found = options[await choose("Is this one of your projects from another computer?", options.map((item) => item?.name ?? "No, it is a new one"))];
+  } else if (!found && alike.length) throw new Error(`Studio already has "${name}", from another computer.\nIf this is the same project, run: toscanini init --project ${alike.length > 1 ? alike[0].id : `"${name}"`}\nIf it is another one, run: toscanini init --project new`);
+  if (!found) return null;
+  if (values["dry-run"]) { console.log(`This folder would be connected to "${found.name}".`); return null; }
+  return store.placeProject(found.id, root);
+}
+
 export async function initCommand(args) {
-  const { values } = parseArgs({ args, options: { target: { type: "string", default: "." }, flow: { type: "string" }, for: { type: "string" }, yes: { type: "boolean", short: "y", default: false }, "dry-run": { type: "boolean", default: false }, replace: { type: "boolean", default: false }, force: { type: "boolean", default: false } }, strict: true });
+  const { values } = parseArgs({ args, options: { target: { type: "string", default: "." }, flow: { type: "string" }, project: { type: "string" }, for: { type: "string" }, yes: { type: "boolean", short: "y", default: false }, "dry-run": { type: "boolean", default: false }, replace: { type: "boolean", default: false }, force: { type: "boolean", default: false } }, strict: true });
   const root = repositoryOf(values.target), talk = process.stdin.isTTY && process.stdout.isTTY && !values.yes;
   if (root === realpathSync(homedir())) throw new Error("This is your home folder. Run it inside a project.");
   if (classic(root) && !values.replace) throw new Error("This project has the earlier Toscanini, with fixed agents. Both together would give your agents two different sets of orders.\nTo change it to a flow, run: toscanini init --replace --dry-run, and then without --dry-run.\nFiles that were changed by hand there are kept.");
@@ -52,15 +72,7 @@ export async function initCommand(args) {
     const old = classic(root) ? retireClassic(root) : null;
     let project = studioProject(store, root);
     const here = existsSync(join(root, ".toscanini", "flow.json"));
-    // The same project may already be in Studio, from another computer of this account. It only needs its folder here.
-    const same = project ? [] : store.unplaced(), name = basename(root);
-    if (same.length && talk) {
-      // What is most likely comes first, because Enter picks it.
-      const options = [...same.filter((item) => item.name === name), null, ...same.filter((item) => item.name !== name)];
-      const found = options[await choose("Is this one of your projects from another computer?", options.map((item) => item?.name ?? "No, it is a new one"))];
-      if (found && values["dry-run"]) console.log(`It would be connected to "${found.name}".`);
-      else if (found) project = store.placeProject(found.id, root);
-    } else if (same.some((item) => item.name === name)) console.log(`Note: Studio has a project called "${name}" from another computer. This one goes in as a new one. To connect them, run toscanini init in a terminal, without --yes.`);
+    if (!project) project = await fromElsewhere(store, root, values, talk);
     let config;
     if (here && !values.flow && (!project || ["project", "both"].includes(compare(root, studioConfig(store, project))))) {
       config = readFlow(root);

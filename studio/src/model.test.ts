@@ -217,6 +217,10 @@ describe("what arrives while the person works", () => {
     const start = touched.now();
     for (const id of ["edited", "made", "deleted"]) touched.touch(id);
     const next = merge([item("edited", "before"), item("deleted", "still there"), item("old", "from elsewhere"), item("new", "new")], [item("edited", "typed now"), item("old", "mine"), item("made", "made now"), item("gone", "deleted elsewhere")], (id) => touched.since(id, start));
+    expect([touched.accept(start), touched.accept(start - 1)]).toEqual([true, false]);
+    // Going back to what is saved keeps the time, or an answer still on its way would hide all the next ones.
+    touched.clear();
+    expect([touched.since("edited", start), touched.accept(touched.now())]).toEqual([false, true]);
     expect(next).toEqual([item("edited", "typed now"), item("old", "from elsewhere"), item("new", "new"), item("made", "made now")]);
   });
 });

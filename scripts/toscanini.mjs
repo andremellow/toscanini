@@ -27,7 +27,7 @@ function usage() {
   console.log(`Toscanini
 
 Usage:
-  toscanini init [--flow NAME] [--for claude,codex] [--replace] [--dry-run]
+  toscanini init [--flow NAME] [--project NAME] [--for claude,codex] [--replace] [--dry-run]
                                        use one of your flows in this project
   toscanini studio [--port PORT] [--lan] [--no-open]
                                        design flows and see your projects

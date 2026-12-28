@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, realpa
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import Database from "libsql";
 import { joining, whyOut } from "../scripts/flow/join.mjs";
 import { projectConfig } from "../scripts/flow/project.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
@@ -353,4 +354,20 @@ test("an installation from GitHub needs no build", () => {
   const page = read("studio/dist/index.html");
   for (const [, file] of page.matchAll(/(?:src|href)="\.?\/?(assets\/[^"]+)"/g)) assert.ok(existsSync(join("studio/dist", file)), file);
   assert.equal(spawnSync("git", ["check-ignore", "-q", "studio/dist/index.html"]).status, 1);
+});
+
+test("a clone on another computer connects to the project that came from the first, and is never put in twice by itself", () => {
+  const here = place(), other = here.studio((store) => { const made = store.useProject({ path: mkdtempSync(join(here.top, "first-")), name: "shop" }); return made.id; });
+  // What a sync leaves on the second computer: the project, without a folder.
+  const db = new Database(join(here.env.TOSCANINI_HOME, "toscanini.db")); db.exec("DELETE FROM records WHERE kind = 'folder'"); db.close();
+  assert.match(here.no("init", "--yes"), /--project "shop"[\s\S]*--project new/);
+  here.studio((store) => assert.equal(store.projects().items.length, 1));
+  assert.match(here.no("init", "--yes", "--project", "nothing"), /There is: shop/);
+  assert.match(here.ok("init", "--dry-run", "--project", "shop"), /would be connected/);
+  here.ok("init", "--yes", "--project", "Shop"); here.ok("init", "--yes");
+  here.studio((store) => assert.deepEqual([store.projects().items.length, store.projectAt(here.root).id], [1, other]));
+  const apart = place(); apart.studio((store) => store.useProject({ path: mkdtempSync(join(apart.top, "first-")), name: "shop" }));
+  const again = new Database(join(apart.env.TOSCANINI_HOME, "toscanini.db")); again.exec("DELETE FROM records WHERE kind = 'folder'"); again.close();
+  apart.ok("init", "--yes", "--project", "new"); apart.ok("doctor");
+  apart.studio((store) => assert.equal(store.projects().items.length, 2));
 });

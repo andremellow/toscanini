@@ -276,3 +276,16 @@ test("links to GitHub", async () => {
   assert.deepEqual(shared.scripts, ["run.sh"]);
   assert.ok(asked.every((url) => /^https:\/\/(api\.github|raw\.githubusercontent)\.com\//.test(url)));
 });
+
+test("a big repository on GitHub comes a few files at a time, and stops when it is too much", async () => {
+  let now = 0, most = 0;
+  const agents = Array.from({ length: 40 }, (_, at) => ({ id: `a${at}`, name: "A" })), github = (size) => async (url) => {
+    now += 1; most = Math.max(most, now); await new Promise((done) => setTimeout(done, 1)); now -= 1;
+    const value = url.includes("/commits/") ? { sha: "c".repeat(40), commit: { tree: { sha: "t" } } } : url.includes("/git/trees/") ? { tree: [{ type: "blob", path: "flow.json" }, ...agents.map(({ id }) => ({ type: "blob", path: `agents/${id}.md` }))] } : url.endsWith("flow.json") ? { name: "Big", steps: [{ id: "s", name: "S", agents }] } : null;
+    return { ok: true, status: 200, text: async () => (value ? JSON.stringify(value) : "x".repeat(size)) };
+  };
+  const { flow } = await flowOnGitHub("github.com/a/b", github(1000));
+  assert.deepEqual([flow.steps[0].agents.map(({ id }) => id), flow.steps[0].agents[39].instructions.length], [agents.map(({ id }) => id), 1000]);
+  assert.ok(most <= 6, `${most} at once`);
+  await assert.rejects(flowOnGitHub("github.com/a/b", github(200_000)), /too large/);
+});

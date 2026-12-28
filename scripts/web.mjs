@@ -23,8 +23,8 @@ export function addresses(env = process.env, folder = fileURLToPath(new URL("../
 export function createWeb({ home = mkdtempSync(join(tmpdir(), "toscanini-web-")), site, drive, ...account }) {
   const hub = createHub(drive ?? memoryDrive()), signedIn = createAccount({ ...account, hub }), open = site && createSite(site);
   if (site && new URL(site.url).host === new URL(account.url).host) throw new Error("The site and Studio need different addresses");
-  const connect = ({ account: id, email }) => ({ account: id, email, kept: !!drive, pass: () => hub.pass(id), exchange: (since, changes) => hub.exchange(id, since, changes) });
-  return createStudio({ home, web: { connect }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
+  const connect = ({ account: id, email }) => ({ account: id, email, kept: !!drive, pass: () => hub.pass(id), exchange: (since, changes) => hub.exchange(id, since, changes, { whole: true }) });
+  return createStudio({ home, fetcher: account.fetcher, web: { connect }, gate: (request) => open?.(request) ?? signedIn(request), secure: account.url.startsWith("https:") });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

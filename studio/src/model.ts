@@ -378,11 +378,14 @@ export function worksIn(id: string, flows: SavedFlow[], projects: Project[]) {
 
 // ---- what is on screen and what arrives
 
-/** Remembers what was touched here and when, so an answer that left before that never takes it back. */
+/** Remembers what was touched here and when, so an answer that left before that never takes it back. `accept` says if an
+    answer that left at `start` is newer than the one on screen. `clear` forgets what was touched, and time goes on. */
 export function createTouched() {
   const when = new Map<string, number>();
-  let tick = 0;
+  let tick = 0, shown = 0;
   return {
+    accept: (start: number) => { if (start < shown) return false; shown = start; return true; },
+    clear: () => { when.clear(); },
     now: () => (tick += 1),
     touch: (key: string) => { when.set(key, (tick += 1)); },
     since: (key: string, start: number) => (when.get(key) ?? 0) > start,

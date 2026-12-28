@@ -3,12 +3,12 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createComputers } from "./computers.mjs";
-import { createLimit, createTurns } from "./limits.mjs";
+import { createLimit, createTurns, placeOf } from "./limits.mjs";
 
 const WORKOS = "https://api.workos.com/user_management";
 const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60, HOUR = 60 * 60_000;
 /** Where a request comes from. Laravel Cloud is behind Cloudflare, which writes the first one itself and takes out what a visitor made up. */
-const addressOf = (request) => String(request.headers["cf-connecting-ip"] ?? request.headers["x-forwarded-for"]?.split(",").at(-1) ?? request.socket?.remoteAddress ?? "").trim().slice(0, 64);
+const addressOf = (request) => placeOf(request.headers["cf-connecting-ip"] ?? request.headers["x-forwarded-for"]?.split(",").at(-1) ?? request.socket?.remoteAddress);
 const now = () => Math.floor(Date.now() / 1000);
 
 const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
@@ -24,12 +24,15 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
   const mayEnter = (email) => !allowed.size || allowed.has(email), within = createLimit(perMinute);
   // Each address has its own share, so a stranger who keeps trying does not keep others out.
   const tries = createLimit(120), signIns = createLimit(30), looks = createLimit(12, HOUR);
-  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)), turn: createTurns(2, 12), page });
+  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)), arriving: createTurns(2, 40), turn: createTurns(2, 12), page });
   // Which sign-ins and visits ended. A sign-in counts once. A visit that ended is also kept in the shared copy, for the next server.
   const used = new Map(), visits = new Map();
   const remember = (map, name, value, until) => { if (map.size > 20_000) for (const [other, item] of map) if (item.until < now()) map.delete(other); map.set(name, { value, until }); };
   async function ended({ visit, until }) {
-    if (!visits.has(visit)) remember(visits, visit, await hub.visitEnded(visit), until);
+    if (visits.has(visit)) return visits.get(visit).value;
+    const over = await hub.visitEnded(visit);
+    // Someone may have signed out while this was looking.
+    if (!visits.has(visit)) remember(visits, visit, over, until);
     return visits.get(visit).value;
   }
 
@@ -47,6 +50,12 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
       if (value.until > now()) return value;
     }
     return null;
+  }
+
+  /** Here it ends at once. The shared copy hears it too, and again later if it could not now. */
+  function endVisit({ visit, until }, tries = 5) {
+    remember(visits, visit, true, until);
+    return hub.endVisit(visit, until).catch((error) => { console.error(`A visit could not be ended yet: ${error.message}`); if (tries) setTimeout(() => endVisit({ visit, until }, tries - 1), 30_000).unref(); });
   }
 
   const go = (location, cookies = []) => ({ status: 302, headers: { Location: location, "Set-Cookie": cookies } });
@@ -93,11 +102,12 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     if (reading && pathname === "/auth/callback") return signIns(addressOf(request)) ? arrive(request, searchParams) : show(429, "Too many tries", "Wait a minute and try again.", "/auth/login", "Try again");
     if (request.headers.authorization) return computers.ask(request, pathname);
     // The list counts on every request, so an old visit does not outlive it.
-    const person = open(request, "session"), welcome = person?.visit && mayEnter(person.email) && !(await ended(person));
+    const person = open(request, "session");
     if (reading && pathname === "/auth/logout") {
-      if (welcome) { remember(visits, person.visit, true, person.until); await hub.endVisit(person.visit, person.until); }
+      if (person?.visit && !visits.get(person.visit)?.value) await endVisit(person);
       return go(leaving(person?.session), [cookie("session", "", 0)]);
     }
+    const welcome = person?.visit && mayEnter(person.email) && !(await ended(person));
     if (welcome && !within(person.account, pathname === "/api/skill-text" ? 5 : 1)) return refuse(429, "Too many requests. Wait a minute and try again.");
     // GitHub gives this server so many answers an hour, for everyone together.
     if (welcome && pathname.startsWith("/api/github/") && !looks(person.account)) return refuse(429, "You opened many links to GitHub. Wait a few minutes and try again.");

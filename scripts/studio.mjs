@@ -30,7 +30,7 @@ const inside = (error) => !!error.code || !!error.errno || (error.constructor !=
 /** On the web, `gate` answers for whoever is not signed in, each person has their own Studio, and nothing that looks at this computer's folders exists. */
 export function createStudio({ home, userHome, fetcher, lan = false, web = null, secure = false, gate, version = readFileSync(join(root, "VERSION"), "utf8").trim() } = {}) {
   // One person cannot hold the server for the others: so many requests at once, and fewer that ask GitHub.
-  const rooms = new Map(), turn = createTurns(8, 60), far = createTurns(1, 4), effort = createLimit(30_000);
+  const rooms = new Map(), turn = createTurns(8, 60), large = createTurns(3, 12), links = createTurns(1, 4), texts = createTurns(4, 20), effort = createLimit(400_000_000);
   const leave = (room) => { if (room.gone && !room.busy) { room.store.close(); if (room.folder !== home) rmSync(room.folder, { recursive: true, force: true }); } };
   const forget = (name) => { const room = rooms.get(name); if (room) { rooms.delete(name); room.gone = true; leave(room); } };
   const roomOf = (person) => {
@@ -72,7 +72,11 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
       "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
       "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
-      "POST /api/projects": ({ input }) => store.createProject({ ...input.project, path: resolveFolder(input.project?.path) }),
+      "POST /api/projects": ({ input }) => {
+        const path = resolveFolder(input.project?.path);
+        if (store.unplaced().some(({ name }) => name === input.project.name)) throw new Error(`"${input.project.name}" is already here, from another computer. Run toscanini init in ${path} to connect them`);
+        return store.createProject({ ...input.project, path });
+      },
       "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
       "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
       "PUT /api/kept/:id": ({ id }) => { store.settleKept(id, true); return {}; },
@@ -105,7 +109,11 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
 
   const server = createServer(async (request, response) => {
     let room;
-    const over = [];
+    // A turn ends when the answer left, so whoever does not read it cannot ask for more. Nobody may take forever.
+    const over = [], late = web ? setTimeout(() => response.destroy(), 120_000) : null;
+    let working = true, open = true;
+    const free = () => { if (!working && !open) for (const end of over) end(); };
+    response.on("close", () => { clearTimeout(late); open = false; free(); });
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("Content-Security-Policy", `default-src 'self'; connect-src 'self' ${LISTENING}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
@@ -114,6 +122,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
     const send = (status, value) => { const text = JSON.stringify(value); response.writeHead(status, { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" }); response.end(text); };
     try {
       const answer = await gate?.(request);
+      if (answer?.over) over.push(answer.over);
       if (answer?.status) { response.writeHead(answer.status, { "Cache-Control": "no-store", ...answer.headers }); return response.end(answer.body); }
       const { refuse, cookie } = gate ? {} : check(request, key);
       if (refuse) return send(403, { error: refuse });
@@ -125,17 +134,16 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       }
       if (request.method !== "GET" && !/^application\/json\b/.test(request.headers["content-type"] ?? "")) return send(415, { error: "Send JSON" });
       const [, , group, id] = url.pathname.split("/");
-      const outside = /^\/api\/(github\/|skill-text)/.test(url.pathname), who = answer?.person?.account ?? "", began = Date.now();
-      // A big account makes each request longer, so the time counts too: half of each minute at most.
+      const who = answer?.person?.account ?? "", kind = url.pathname === "/api/state" ? large : url.pathname.startsWith("/api/github/") ? links : url.pathname === "/api/skill-text" ? texts : null;
       if (web && !effort(who, 0)) return send(429, { error: "Too many requests. Wait a minute and try again." });
-      if (web && !outside) over.push(() => effort(who, Date.now() - began));
-      if (web) for (const next of outside ? [turn, far] : [turn]) {
+      if (web) for (const next of [turn, kind].filter(Boolean)) {
         const end = next(who);
         if (!end) return send(429, { error: "Too many requests at the same time. Try again" });
         over.push(end);
       }
       room = roomOf(answer?.person);
       room.busy += 1;
+      if (web) effort(who, room.sync.size());
       const { routes, sync } = room;
       const route = routes[`${request.method} ${url.pathname}`] ?? (id && url.pathname.split("/").length === 4 ? routes[`${request.method} /api/${group}/:id`] : undefined);
       if (!route) return send(404, { error: "Not found" });
@@ -154,7 +162,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       if (response.headersSent) return response.destroy();
       return send(error instanceof Conflict ? 409 : error instanceof NotFound ? 404 : 400, { error: web && inside(error) ? "Studio could not do this. Reload the page and try again" : error.message });
     } finally {
-      for (const end of over) end();
+      working = false; free();
       if (room) { room.busy -= 1; leave(room); }
     }
   });

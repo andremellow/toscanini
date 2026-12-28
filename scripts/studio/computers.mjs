@@ -13,7 +13,7 @@ const isMark = (value) => /^[\w-]{43}$/.test(value ?? "");
 const safe = (text) => String(text).slice(0, 80).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 
 function cleanChanges(value) {
-  const { since, changes } = JSON.parse(value);
+  const { since, changes, account } = JSON.parse(value);
   if (!Number.isInteger(since) || since < 0 || !Array.isArray(changes) || changes.length > 200) throw new Error("This is not a list of changes");
   const seen = new Set(), wrong = [];
   const good = changes.filter((change) => {
@@ -26,11 +26,11 @@ function cleanChanges(value) {
     if (fault) wrong.push({ kind, id, fault });
     return !fault;
   });
-  return { since, wrong, changes: good.map(({ kind, id, base, body }) => ({ kind, id, base, body })) };
+  return { since, account, wrong, changes: good.map(({ kind, id, base, body }) => ({ kind, id, base, body })) };
 }
 
-export function createComputers({ hub, origin, mayEnter, within, strangers, turn, page }) {
-  const known = new Set();
+export function createComputers({ hub, origin, mayEnter, within, strangers, arriving, turn, page }) {
+  const known = new Map(); // which account a secret was of the last time, to stop it before looking
   const json = (status, value) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(value) });
   const html = (status, ...words) => ({
     status,
@@ -61,7 +61,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, turn
       if (request.method !== "GET") {
         if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
         const mark = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("id");
-        if (isMark(mark) && (await hub.computer(mark))?.account === person.account) await hub.removeComputer(mark);
+        if (isMark(mark) && (await hub.computer(mark))?.account === person.account) await hub.removeComputer(mark, person.account);
         return { status: 303, headers: { Location: "/auth/computers" } };
       }
       const items = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at));
@@ -73,22 +73,29 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, turn
       const [, secret] = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? "") ?? [], mark = secret && fingerprint(secret);
       const wait = () => json(429, { error: "Too many requests. Wait a minute and try again" });
       // Looking costs something, so whoever keeps coming with a secret nobody knows has to wait.
-      if (mark && !known.has(mark) && !strangers(request)) return wait();
+      if (mark && !(known.has(mark) ? within(known.get(mark)) : strangers(request))) return wait();
       const computer = mark && await hub.computer(mark);
-      if (computer) { if (known.size > 20_000) known.clear(); known.add(mark); }
-      if (computer && !within(computer.account)) return wait();
+      if (known.size > 20_000) known.clear();
+      if (computer) known.set(mark, computer.account); else known.delete(mark);
       if (!computer || !mayEnter(computer.email)) return json(401, { error: "This computer is not connected. Run toscanini login" });
       if (path === "/auth/computer" && request.method === "GET") return json(200, { account: computer.account, email: computer.email });
-      if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark); known.delete(mark); return json(200, {}); }
+      if (path === "/auth/computer" && request.method === "DELETE") { await hub.removeComputer(mark, computer.account); known.delete(mark); return json(200, {}); }
       if (path === "/api/listen" && request.method === "GET") return json(200, { pass: hub.pass(computer.account) });
       if (path !== "/api/sync" || request.method !== "POST") return json(404, { error: "Not found" });
-      const done = turn(computer.account);
-      if (!done) return wait();
+      const here = arriving(computer.account);
+      if (!here) return wait();
+      let asked;
+      try { asked = cleanChanges(await readBody(request, 5 * 1024 * 1024, "Too much at once")); } catch (error) { return json(400, { error: error.message }); } finally { here(); }
+      // What is of another account is refused before anything of it is written.
+      if (asked.account !== undefined && asked.account !== computer.account) return json(401, { error: "This computer was connected to another account. Run toscanini logout, and then toscanini login" });
+      const over = turn(computer.account);
+      if (!over) return wait();
       try {
-        let asked;
-        try { asked = cleanChanges(await readBody(request, 5 * 1024 * 1024, "Too much at once")); } catch (error) { return json(400, { error: error.message }); }
-        return json(200, { ...await hub.exchange(computer.account, asked.since, asked.changes), wrong: asked.wrong });
-      } finally { done(); }
+        const answer = { ...await hub.exchange(computer.account, asked.since, asked.changes), wrong: asked.wrong }, [left] = [...answer.wrong, ...answer.full];
+        // The first version does not know these answers, and would send the same again and again.
+        if (left && asked.account === undefined) { over(); return json(400, { error: `${left.kind} ${left.id} ${left.fault ? `could not be kept: ${left.fault}` : "does not fit in your account"}. Run toscanini upgrade` }); }
+        return { ...json(200, answer), over };
+      } catch (error) { over(); throw error; }
     },
   };
 }

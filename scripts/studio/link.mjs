@@ -27,26 +27,33 @@ export function readLink(home) { try { const link = JSON.parse(readFileSync(file
 export const connectWith = (home, options) => () => {
   const link = readLink(home);
   return link && { account: `${link.url} ${link.account}`, email: link.email, address: link.url, pass: async () => (await ask(link, "GET", "/api/listen", undefined, options)).pass, async exchange(since, changes) {
-    const answer = await ask(link, "POST", "/api/sync", { since, changes }, options);
+    const answer = await ask(link, "POST", "/api/sync", { since, changes, account: link.account }, options);
     if (answer.account !== undefined && answer.account !== link.account) throw new Error("the server answered for another account. Run toscanini logout and toscanini login");
     return answer;
   } };
 };
 
-export async function login(home, { url = usual(), show = () => {}, wait = 2000, tries = 300, ...options } = {}) {
+export async function login(home, { url = usual(), show = () => {}, note = () => {}, wait = 2000, tries = 300, ...options } = {}) {
   const { protocol, hostname: host, origin } = new URL(url);
   if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(host)) throw new Error("The address needs https");
   const secret = randomBytes(32).toString("base64url"), mark = fingerprint(secret), link = { url: origin, secret };
   show(`${origin}/auth/link?${new URLSearchParams({ id: mark, name: hostname().replace(/\.local$/, "") })}`, wordsOf(mark));
+  let trouble = "", failures = 0;
   for (let turn = 0; turn < tries; turn += 1) {
     await new Promise((done) => setTimeout(done, wait));
     let person;
-    try { person = await ask(link, "GET", "/auth/computer", undefined, options); } catch (error) { if ([401, 429].includes(error.status) || !error.status || error.status >= 500) continue; throw error; }
+    trouble = "";
+    try { person = await ask(link, "GET", "/auth/computer", undefined, options); } catch (error) { if (error.status === 401) { failures = 0; continue; }
+      if (error.status && error.status !== 429 && error.status < 500) throw error;
+      // Once is a bad moment. Twice in a row the person should know why nothing happens.
+      trouble = error.message; if ((failures += 1) === 2) note(trouble);
+      continue;
+    }
     mkdirSync(homeOf(home), { recursive: true });
     writeFileSync(fileIn(home), `${JSON.stringify({ ...link, ...person }, null, 2)}\n`, { mode: 0o600 });
     return person;
   }
-  throw new Error("Nobody said yes in time. Run toscanini login again");
+  throw new Error(trouble ? `${trouble}. Run toscanini login again later` : "Nobody said yes in time. Run toscanini login again");
 }
 export async function logout(home, options) {
   const link = readLink(home);
@@ -81,7 +88,7 @@ export async function bringTogether(store, home, email, { ask: question = agreed
 export async function loginCommand(withStudio) {
   const known = readLink();
   if (known) { console.log(`This computer is already connected as ${known.email}. To use another account, run toscanini logout first.`); return; }
-  const { email } = await login(undefined, { show: (url, words) => { console.log(`Open this page, here or on your phone, and say yes if it shows ${words}:\n\n  ${url}\n`); openBrowser(url); } });
+  const { email } = await login(undefined, { show: (url, words) => { console.log(`Open this page, here or on your phone, and say yes if it shows ${words}:\n\n  ${url}\n`); openBrowser(url); }, note: (trouble) => console.log(`${trouble}. Still trying…`) });
   console.log(`Connected as ${email}. Bringing both sides together…`);
   const result = await withStudio((store) => bringTogether(store, undefined, email));
   if (!result) { console.log("Nothing was sent, and this computer is not connected. To keep them apart, use another folder: TOSCANINI_HOME=~/.toscanini-other toscanini login"); return; }

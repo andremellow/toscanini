@@ -112,6 +112,8 @@ export function cleanLesson(value) {
 export function cleanFlow(value) {
   if (!value || typeof value !== "object") throw new Error("This is not a flow");
   const given = list(value.steps, "steps");
+  // Counted before anything is done with them: a small text can name the same agents again and again.
+  if (given.reduce((count, step) => count + (step?.agents?.length ?? 0), value.bench?.length ?? 0) > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
   const agentIn = (agent) => cleanAgent({ ...agent, onReject: rejectFrom(agent.onReject, given) });
   const steps = given.map((step) => ({
     id: id(step.id, "step id"),
@@ -127,7 +129,6 @@ export function cleanFlow(value) {
   for (const [name, ids] of [["agent", agents.map((a) => a.id)], ["step", steps.map((s) => s.id)], ["type", types.map((t) => t.id)]]) {
     if (new Set(ids).size !== ids.length) throw new Error(`Two ${name}s have the same id`);
   }
-  if (agents.length > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
   return {
     schemaVersion: 1,
     name: text(value.name, "flow name").trim() || "Untitled flow",
@@ -147,7 +148,8 @@ function cleanPart(value) {
   return Object.fromEntries(Object.entries(all).filter(([key]) => Object.hasOwn(value, key)));
 }
 function cleanLayout(value) {
-  const ids = (given, name) => list(given, name, LIMIT.agents * 2).map((one) => id(one, name));
+  let count = 0;
+  const ids = (given, name) => { if ((count += given?.length ?? 0) > LIMIT.agents * 2) throw new Error("This project has too many agents"); return list(given, name, LIMIT.agents * 2).map((one) => id(one, name)); };
   return {
     steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), agents: ids(step.agents, "step agents") })),
     bench: ids(value.bench, "bench"), seen: list(value.seen, "agents seen", 5000).map((one) => id(one, "agents seen")),

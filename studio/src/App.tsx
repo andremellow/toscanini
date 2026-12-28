@@ -44,7 +44,7 @@ export function App() {
   const [version, setVersion] = useState(0); // a new number forgets the undo steps
   const latest = useRef<State | null>(null);
   const queue = useRef({ dirty: new Set<string>(), sending: "", busy: false, timer: 0, halted: false, unsure: new Map<string, Item>() });
-  const touched = useRef(createTouched()), shown = useRef(0);
+  const touched = useRef(createTouched());
 
   const put = useCallback((change: (state: State) => State) => { if (latest.current) setState((latest.current = change(latest.current))); }, []);
   const load = useCallback(async () => {
@@ -52,8 +52,7 @@ export function App() {
     try {
       const fresh = await api.state(), old = latest.current, { dirty, sending } = queue.current;
       // An answer that left before the one on screen has nothing to add.
-      if (start < shown.current) return;
-      shown.current = start;
+      if (!touched.current.accept(start)) return;
       // What was edited, made or deleted here since it was asked stays as it is on screen.
       const keep = <T extends { id: string }>(kind: string, list: T[], mine: T[] = []) => merge(list, mine, (id) => { const key = `${kind}:${id}`; return dirty.has(key) || sending === key || touched.current.since(key, start); });
       const members = keep("member", fresh.members, old?.members);
@@ -172,7 +171,7 @@ export function App() {
       retry();
     } catch (error) { setProblem(messageOf(error)); }
   };
-  const discard = () => { queue.current.dirty.clear(); queue.current.unsure.clear(); queue.current.halted = false; touched.current = createTouched(); shown.current = 0; setClash(false); setStatus(""); setVersion((now) => now + 1); load(); };
+  const discard = () => { queue.current.dirty.clear(); queue.current.unsure.clear(); queue.current.halted = false; touched.current.clear(); setClash(false); setStatus(""); setVersion((now) => now + 1); load(); };
   const choose = async (id: string, use: boolean) => { try { await api.settleKept(id, use); setVersion((now) => now + 1); await load(); } catch (error) { setProblem(messageOf(error)); } };
   const setAuto = (on: boolean) => { autoNow.current = on; setAutoState(on); localStorage.setItem(AUTO, on ? "on" : "off"); if (on && queue.current.dirty.size) saveNow(); };
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };

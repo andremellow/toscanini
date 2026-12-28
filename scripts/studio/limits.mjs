@@ -9,8 +9,9 @@ export function createLimit(amount, period = 60_000) {
     const now = Math.min(amount, before.amount + ((time - before.time) / period) * amount);
     // After a whole period without a debt a name is like a new one.
     if (left.size > 10_000) for (const [other, item] of left) if (time - item.time > period && item.amount >= 0) left.delete(other);
-    left.set(name, { amount: now > 0 ? now - cost : now, time });
-    return now > 0;
+    const open = cost ? now >= Math.min(cost, 1) : now > 0;
+    left.set(name, { amount: open ? now - cost : now, time });
+    return open;
   };
 }
 
@@ -31,13 +32,24 @@ export function createTurns(each, all) {
   };
 }
 
-/** Reads what was sent and stops as soon as it is too much. */
-export async function readBody(request, most, message) {
-  const chunks = [];
+/** Reads what was sent, and stops as soon as it is too much or takes too long. */
+export async function readBody(request, most, message, wait = 20_000) {
+  const chunks = [], late = setTimeout(() => request.destroy(new Error("This took too long to arrive")), wait);
   let size = 0;
-  for await (const chunk of request) {
-    if ((size += chunk.length) > most) throw new Error(message);
-    chunks.push(chunk);
-  }
+  try {
+    for await (const chunk of request) {
+      if ((size += chunk.length) > most) throw new Error(message);
+      chunks.push(chunk);
+    }
+  } finally { clearTimeout(late); }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** One name for each place requests come from. A home or a server has a whole /64 of IPv6 addresses, so they count as one. */
+export function placeOf(address) {
+  const text = String(address ?? "").trim().toLowerCase().slice(0, 64), plain = text.replace(/^::ffff:(?=\d+\.)/, "");
+  if (!plain.includes(":")) return plain;
+  const [before, after] = plain.split("::").map((part) => part.split(":").filter(Boolean));
+  const groups = after === undefined ? before : [...before, ...Array(Math.max(0, 8 - before.length - after.length)).fill("0"), ...after];
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":");
 }

@@ -16,14 +16,16 @@ import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.
 export class Conflict extends Error {}
 
 const BIGGEST = 900_000; // Firestore keeps up to 1 MiB in a document
-const AT_ONCE = 1_000_000;
+const AT_ONCE = 1_000_000, MANY = 200;
+// On the web a request goes up whole or not at all, so it all has to fit in one write of Firestore.
+const WHOLE = 5_000_000, WHOLE_MANY = 450;
 const markOf = (body) => (body === null ? "" : createHash("sha256").update(body).digest("base64url"));
 
 export const flowBody = (flow, agents) => JSON.stringify({ flow, agents });
 /** The flow of a shared text, with its agents in their places, or an error that says what is wrong. */
 function wholeFlow({ flow, agents }) {
   const all = new Map(agents.map((agent) => [agent.id, agent])), pick = (ids) => ids.flatMap((id) => all.get(id) ?? []);
-  if (all.size > 200 || all.size !== agents.length) throw new Error("its agents do not fit");
+  if (all.size !== agents.length || flow.steps.reduce((count, step) => count + step.agents.length, agents.length + flow.bench.length) > 400) throw new Error("it has too many agents");
   return cleanFlow({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: pick(step.agents) })), bench: pick(flow.bench) });
 }
 /** Each kind as one text, how that text gets back into the records, whether it is one at all, and what it needs beside it. */
@@ -50,7 +52,8 @@ const KINDS = {
     },
     remove: (records, id) => records.remove("folder", id),
     check: cleanProject, name: (body) => body.name,
-    needs: ({ flow, base, changes }) => [["flow", flow], ...[base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member])],
+    // In a flow only for this project, what it followed before is out of sight and does not count.
+    needs: ({ flow, base, changes }, records, id) => [["flow", flow], ...(records.get("flow", flow)?.body.project === id ? [] : [base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member]))],
   },
   lesson: {
     read: ({ parent, body }) => JSON.stringify({ member: parent, lesson: body }), write: (records, id, { member, lesson }) => records.put("lesson", id, lesson, member),
@@ -58,6 +61,8 @@ const KINDS = {
     name: () => "A lesson", needs: ({ member, lesson }) => [["member", member], ["project", lesson.project]],
   },
 };
+/** What others need is deleted after what needs it, so a place that looks in between sees nothing left alone. */
+const LAST = ["lesson", "flow", "project", "member"];
 export const isKind = (kind) => Object.hasOwn(KINDS, kind);
 /** What is wrong with a shared text, or nothing. It is asked wherever one arrives, so a broken one never gets in. */
 export function faultIn(kind, text) {
@@ -72,24 +77,35 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
   const current = (kind, id) => { const found = records.get(kind, id); return found && KINDS[kind].read(found, records); };
   const isUntouched = ({ kind, id, body }) => kind === "flow" && body === untouched && !records.mark(kind, id);
   const nameOf = (kind, id) => { try { return `"${KINDS[kind].name(JSON.parse(current(kind, id)))}"`; } catch { return "Something"; } };
-  let problem = "", retry = false;
+  let problem = "", retry = false, size = 0;
 
   /** What is different from the last time. `aside` is what could not go up in this run. */
   function changedHere(aside) {
     const changes = [], here = new Set(), waiting = [];
+    size = 0;
     for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) {
       const key = `${kind}:${record.id}`, change = { kind, id: record.id, body: KINDS[kind].read(record, records) }, before = records.mark(kind, record.id);
-      here.add(key);
+      here.add(key); size += change.body.length;
       if (aside.has(key) || markOf(change.body) === before?.mark) continue;
       if (passing && isUntouched(change)) waiting.push({ ...change, base: 0 });
-      else if (Buffer.byteLength(change.body) > BIGGEST) aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`);
+      else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
       else changes.push({ ...change, base: before?.seq ?? 0 });
     }
     // From the first thing the person makes on the web, the flow they started with is theirs too.
     if (changes.length) changes.push(...waiting);
-    for (const { kind, id, seq, mark } of records.marks()) if (mark && !here.has(`${kind}:${id}`) && !aside.has(`${kind}:${id}`)) changes.push({ kind, id, base: seq, body: null });
-    let size = 0;
-    return changes.filter(({ body }, at) => (size += Buffer.byteLength(body ?? "")) <= AT_ONCE && at < 200);
+    const gone = records.marks().filter(({ kind, id, mark }) => mark && !here.has(`${kind}:${id}`)).map(({ kind, id, seq }) => ({ kind, id, base: seq, body: null }));
+    // Deleted before this place had an account: the others have the same flow, and would bring it back.
+    if (!passing && records.last("flow", starter) && !here.has(`flow:${starter}`) && !records.mark("flow", starter)) gone.push({ kind: "flow", id: starter, base: 0, body: null });
+    const late = gone.filter(({ kind, id }) => !aside.has(`${kind}:${id}`)).sort((a, b) => LAST.indexOf(a.kind) - LAST.indexOf(b.kind));
+    if (passing) {
+      const all = [...changes, ...late];
+      if (all.length > WHOLE_MANY || all.reduce((sum, { body }) => sum + (body?.length ?? 0), 0) > WHOLE) throw new Error("This change is too big to save here at once");
+      return all;
+    }
+    // An edit goes before a deletion, which may count on it. A teammate waits also for what could not go up, and may still need them.
+    const next = changes.length ? changes : late.filter(({ kind }) => !aside.size || !["member", "lesson"].includes(kind));
+    let sum = 0;
+    return next.filter(({ body }, at) => (sum += Buffer.byteLength(body ?? "")) <= AT_ONCE && at < MANY);
   }
 
   /** The version from here, beside the shared one that takes its place. */
@@ -101,7 +117,7 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     else if (kind === "member") KINDS.member.write(records, copy, { ...value, name: named(value.name) });
     else if (kind === "lesson") KINDS.lesson.write(records, copy, value);
     // Two projects for one folder make no sense, so the person chooses in Studio.
-    else records.put("kept", id, { kind, id, value });
+    else records.put("kept", freeId("kept", id), { kind, id, value });
   }
 
   /** Returns true when something here changed. `sent` is what went up before and never got an answer. */
@@ -115,7 +131,7 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     const edited = markOf(mine) !== (before?.mark ?? ""), first = kind === "flow" && !before;
     if (edited) {
       // This is what went up from here the last time, and the answer was lost. What was edited since then goes up next.
-      if (sent[`${kind}:${id}`] === markOf(body)) return false;
+      if (sent[`${kind}:${id}`]?.includes(markOf(body))) return false;
       if (first && mine === untouched) { /* nobody edited it here */ }
       else if (body === null || (first && mine !== null && body === untouched)) return false; // edited here, and deleted or never edited there: this one goes up
       else if (mine !== null) keepCopy(kind, id, mine);
@@ -125,14 +141,22 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     return true;
   }
 
+  /** Brings something deleted back as it was, with what was deleted together with it. */
+  function revive(kind, id) {
+    const { body, parent, updatedAt } = records.last(kind, id);
+    if (kind === "flow") KINDS.flow.write(records, id, { flow: body, agents: [...body.steps.flatMap((step) => step.agents), ...body.bench].map((agent) => records.last("agent", `${id}/${agent}`).body) });
+    else if (kind === "lesson") records.put("lesson", id, body, parent);
+    else KINDS[kind].write(records, id, body);
+    for (const other of records.deletedAt("lesson", updatedAt)) if (kind === "member" ? other.parent === id : kind === "project" && other.body.project === id) revive("lesson", other.id);
+    if (kind === "project") for (const other of records.deletedAt("flow", updatedAt)) if (other.body.project === id) revive("flow", other.id);
+  }
   /** An edit wins over a deletion, so what it needs comes back too, from what this place still remembers. */
   function mend() {
     for (let again = true; again;) {
       again = false;
-      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)))) {
+      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
         if (!id || records.get(other, id) || !records.last(other, id)) continue;
-        const { body } = records.last(other, id);
-        KINDS[other].write(records, id, other === "flow" ? { flow: body, agents: [...body.steps.flatMap((step) => step.agents), ...body.bench].map((agent) => records.last("agent", `${id}/${agent}`).body) } : body);
+        revive(other, id);
         again = true;
       }
     }
@@ -140,7 +164,7 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     if (!records.list("flow").some(({ body }) => !body.project)) KINDS.flow.write(records, starter, JSON.parse(untouched));
   }
 
-  const forget = (account) => { records.forgetMarks(); records.setNote("account", account); records.setNote("since", "0"); records.setNote("sent", "{}"); };
+  const forget = (account, copy = "") => { records.forgetMarks(); records.setNote("copy", copy); records.setNote("account", account); records.setNote("since", "0"); records.setNote("sent", "{}"); };
   /** True when what is here was with another account, and the person did not say yet that this one may have it. */
   const isOther = (link) => !passing && !!link && !!records.note("account") && records.note("account") !== link.account;
 
@@ -153,21 +177,26 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     for (let round = 0; round < 50; round += 1) {
       const since = Number(records.note("since") ?? 0), before = JSON.parse(records.note("sent") ?? "{}"), changes = records.together(() => {
         const found = changedHere(aside);
-        if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, markOf(body)])) }));
+        if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, [...new Set([...(before[`${kind}:${id}`] ?? []), markOf(body)])].slice(-50)])) }));
         return found;
       });
-      const { done, things, full = [], wrong = [], seq: latest } = await link.exchange(since, changes);
+      const { done, things, full = [], wrong = [], seq: latest, copy } = await link.exchange(since, changes), known = records.note("copy");
       // The shared copy started over, so this place tells it everything again.
-      if (latest < since) { records.together(() => forget(link.account)); continue; }
+      if (latest < since || (since && copy && known && copy !== known)) { records.together(() => forget(link.account, copy)); continue; }
       for (const { kind, id } of full) aside.set(`${kind}:${id}`, `${nameOf(kind, id)} does not fit in your account. Remove something first`);
       for (const { kind, id, fault } of wrong) aside.set(`${kind}:${id}`, `${nameOf(kind, id)} could not be kept: ${fault}`);
+      if (passing && !aside.size && done.length < changes.length) throw new Conflict("This was changed somewhere else at the same time");
+      if (passing && aside.size) throw new Error([...aside.values()][0]);
       records.together(() => {
+        if (copy) records.setNote("copy", copy);
         const sent = new Map(changes.map((change) => [`${change.kind}:${change.id}`, change.body]));
         // What was edited while the answer was on its way is different from what was sent, so it goes up in the next round.
         for (const { kind, id, seq } of done) records.setMark(kind, id, seq, markOf(sent.get(`${kind}:${id}`)));
         const news = things.filter(({ kind }) => isKind(kind)).sort((a, b) => a.seq - b.seq).filter((thing) => settle(thing, before));
         // The number of the last news, and not a count: a page compares it also after this place started over.
-        if (news.length) records.setNote("changed", String(Math.max(...news.map(({ seq }) => seq))));
+        // In a place that starts empty all of it is news, also a deletion of something it never had.
+        const heard = since ? news : things;
+        if (heard.length) records.setNote("changed", String(Math.max(...heard.map(({ seq }) => seq))));
         records.setNote("since", String(Math.max(since, ...things.map(({ seq }) => seq))));
         records.setNote("sent", "{}");
         if (passing && !since) for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) }) && records.list("flow").some(({ id: other, body }) => other !== id && !body.project)) { KINDS.flow.remove(records, id); records.remove("flow", id); }
@@ -176,7 +205,6 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
       if (!records.together(() => changedHere(aside)).length) break;
     }
     const reasons = [...aside.values()];
-    if (passing && reasons.length) throw new Error(reasons[0]);
     problem = reasons.length > 1 ? `${reasons[0]}, and ${reasons.length - 1} more` : reasons[0] ?? ""; retry = false;
   }
 
@@ -190,6 +218,8 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     },
     /** For a page that heard the number of the account is now `seq`. What came from here, or is here already, needs no new trip. */
     async upTo(seq) { await last; if (Number(records.note("since") ?? 0) < seq) await this.now().catch(() => {}); return this.status(); },
+    /** How much there is here, the last time it was read. */
+    size: () => size,
     pass: async () => (await connect()?.pass?.()) ?? null,
     /** Whether what is here was with another account, and the yes of the person to put it in this one too. */
     other: () => isOther(connect()),
