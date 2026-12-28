@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 const MAX = 1024 * 1024;
 const ALL = 4 * MAX; // everything one link may bring
+const LONGEST_LINK = 2000;
 
 export function frontMatter(markdown) {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -52,7 +53,8 @@ export function localSkills(shipped, projects = [], home = homedir()) {
 }
 
 export function parseLink(link) {
-  const match = String(link).trim().match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
+  // A link has a limit, and no spaces.
+  const text = String(link).trim(), match = text.length <= LONGEST_LINK && !/\s/.test(text) && text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
   if (!match) throw new Error("Use a GitHub link, like github.com/owner/repository");
   return { repo: `${match[1]}/${match[2]}`, ref: match[3] || "HEAD", path: (match[4] || "").replace(/\/?(SKILL\.md|flow\.json)$/i, "").replace(/\/$/, "") };
 }
@@ -100,16 +102,19 @@ async function tree(link, fetcher) {
   return { ...at, sha: commit.sha, files: listing.tree.filter((entry) => entry.type === "blob" && inside(entry.path)).map((entry) => entry.path) };
 }
 
+const MOST = 60;
+/** The first ones of a repository, and how many it has. */
 export async function skillsOnGitHub(link, fetcher = fetch) {
   const { repo, sha, files: names } = await tree(link, fetcher);
-  const found = names.filter((path) => /(^|\/)SKILL\.md$/.test(path)).slice(0, 60);
+  const every = names.filter((path) => /(^|\/)SKILL\.md$/.test(path)), found = every.slice(0, MOST);
   if (!found.length) throw new Error("No skill in there. A skill is a folder with a SKILL.md file.");
   const open = files(fetcher);
-  return each(found, async (file) => {
+  const skills = await each(found, async (file) => {
     const path = file.replace(/\/?SKILL\.md$/, "");
     const { name, description } = frontMatter(await open(repo, sha, file));
     return { id: `github:${repo}/${path}@${sha.slice(0, 12)}`, title: titled(name || path.split("/").at(-1) || repo.split("/")[1]), about: description, source: "github", repo, path, sha };
   });
+  return { skills, total: every.length };
 }
 
 export async function skillText(skill, local, fetcher = fetch) {

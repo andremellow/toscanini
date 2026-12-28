@@ -19,7 +19,7 @@ const BIGGEST = 900_000; // Firestore keeps up to 1 MiB in a document
 const AT_ONCE = 1_000_000, MANY = 200;
 // On the web a request goes up whole or not at all, so it all has to fit in one write of Firestore.
 const WHOLE = 5_000_000, WHOLE_MANY = 450;
-const markOf = (body) => (body === null ? "" : createHash("sha256").update(body).digest("base64url"));
+export const markOf = (body) => (body === null ? "" : createHash("sha256").update(body).digest("base64url"));
 
 export const flowBody = (flow, agents) => JSON.stringify({ flow, agents });
 /** The flow of a shared text, with its agents in their places, or an error that says what is wrong. */
@@ -70,10 +70,10 @@ export function faultIn(kind, text) {
   try { KINDS[kind].check(JSON.parse(text)); return ""; } catch (error) { return error instanceof TypeError || error instanceof SyntaxError ? "it is not whole" : error.message; }
 }
 
-/** `connect` gives `{ account, exchange, ...about }`, or nothing when this place is not connected. `untouched` is the flow every
-    Studio starts with, as text, and `starter` its id: while nobody edited it, it gives way to the shared one. `passing` is for the
+/** `connect` gives `{ account, exchange, ...about }`, or nothing when this place is not connected. `untouched` has the marks of the
+    flow every Studio starts with, in this version and before, `ready` is its text now, and `starter` its id: while nobody edited it, it gives way to the shared one. `passing` is for the
     server on the web, which starts empty every time, so that flow is not something the person has until they make something. */
-export function createSync({ records, freeId, connect, untouched, starter, passing = false, place = "this computer" }) {
+export function createSync({ records, freeId, connect, untouched, ready, starter, passing = false, place = "this computer" }) {
   const current = (kind, id) => { const found = records.get(kind, id); return found && KINDS[kind].read(found, records); };
   /** What this place now knows of the shared copy: the number, a mark of the text, and who of the team it names. */
   function known(kind, id, seq, body) {
@@ -82,7 +82,7 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     const team = [...new Set(KINDS[kind].needs(JSON.parse(body), records, id).flatMap(([other, member]) => (other === "member" && member ? member : [])))].join(" ");
     if (team || records.note(`team:${kind}:${id}`)) records.setNote(`team:${kind}:${id}`, team);
   }
-  const isUntouched = ({ kind, id, body }) => kind === "flow" && body === untouched && !records.mark(kind, id);
+  const isUntouched = ({ kind, id, body }) => kind === "flow" && untouched.includes(markOf(body)) && !records.mark(kind, id);
   const nameOf = (kind, id) => { try { return `"${KINDS[kind].name(JSON.parse(current(kind, id)))}"`; } catch { return "Something"; } };
   let problem = "", retry = false, size = 0, arrivals = 0;
 
@@ -145,8 +145,8 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     if (edited) {
       // This is what went up from here the last time, and the answer was lost. What was edited since then goes up next.
       if (sent[`${kind}:${id}`]?.includes(markOf(body))) return false;
-      if (first && mine === untouched) { /* nobody edited it here */ }
-      else if (body === null || (first && mine !== null && body === untouched)) return false; // edited here, and deleted or never edited there: this one goes up
+      if (first && mine !== null && untouched.includes(markOf(mine))) { /* nobody edited it here */ }
+      else if (body === null || (first && mine !== null && untouched.includes(markOf(body)))) return false; // edited here, and deleted or never edited there: this one goes up
       else if (mine !== null) keepCopy(kind, id, mine);
     }
     if (body !== null) KINDS[kind].write(records, id, JSON.parse(body));
@@ -165,11 +165,12 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
   }
   /** An edit wins over a deletion, so what it needs comes back too, from what this place still remembers. */
   function mend() {
-    const times = new Set();
+    // Nothing leaves while this runs, so each thing is read once, and looked up once however many need it.
+    const times = new Set(), done = new Set(), seen = new Set(), first = (set, kind, id) => !set.has(`${kind}:${id}`) && !!set.add(`${kind}:${id}`);
     for (let again = true; again;) {
       again = false;
-      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
-        if (!id || records.get(other, id) || !records.last(other, id)) continue;
+      for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) if (first(done, kind, record.id)) for (const [other, id] of KINDS[kind].needs(JSON.parse(KINDS[kind].read(record, records)), records, record.id)) {
+        if (!id || !first(seen, other, id) || records.get(other, id) || !records.last(other, id)) continue;
         times.add(revive(other, id));
         again = true;
       }
@@ -177,7 +178,7 @@ export function createSync({ records, freeId, connect, untouched, starter, passi
     // The lessons deleted together with them too. Not what was deleted for another reason: a lesson does not bring a project back.
     for (const time of times) for (const { id, parent, body: { project } } of records.deletedAt("lesson", time)) if (records.get("member", parent) && (!project || records.get("project", project))) revive("lesson", id);
     // Each side may have deleted the other one's last flow. The one that comes ready is the same everywhere.
-    if (!records.list("flow").some(({ body }) => !body.project)) KINDS.flow.write(records, starter, JSON.parse(untouched));
+    if (!records.list("flow").some(({ body }) => !body.project)) KINDS.flow.write(records, starter, JSON.parse(ready));
   }
 
   const forget = (account, copy = "") => { records.forgetMarks(); records.setNote("copy", copy); records.setNote("account", account); records.setNote("since", "0"); records.setNote("sent", "{}"); };

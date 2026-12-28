@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/toscanini-maestro.png" alt="Toscanini conducting" width="260">
+  <img src="https://raw.githubusercontent.com/andremellow/toscanini/main/brand/toscanini-maestro.png" alt="Toscanini conducting" width="260">
 </p>
 
 <h1 align="center">Toscanini</h1>
@@ -22,7 +22,7 @@ AI coding agents are fast, but one agent should not design a change, implement i
 Toscanini installs a persistent delivery policy into your repository. You keep speaking naturally to your coding agent; Toscanini decides which specialists are needed and makes every required gate produce evidence before the task can be called complete.
 
 <p align="center">
-  <img src="brand/toscanini-workflow.svg" alt="Toscanini conducts briefs, artifacts, findings, and corrections between independent specialists" width="1100">
+  <img src="https://raw.githubusercontent.com/andremellow/toscanini/main/brand/toscanini-workflow.svg" alt="Toscanini conducts briefs, artifacts, findings, and corrections between independent specialists" width="1100">
 </p>
 
 Every specialist returns its artifact, evidence, or verdict to Toscanini. Review findings are consolidated and sent back to Implementation as one correction batch; affected gates then run again. Small changes take a smaller path, while risky changes earn more architecture, design, testing, QA, and independent review. Toscanini is the conductor, not another instrument: it coordinates the coding agents you already use.
@@ -40,15 +40,23 @@ flowchart LR
 ## Install
 
 ```sh
-npm install -g --allow-git=root github:andremellow/toscanini
+npm install -g maestro-toscanini
 toscanini setup
 ```
 
-This needs Node 20 or newer, and installs what is on `main`, with Studio ready to open. For another branch or tag, add `#name` at the end. npm 12 refuses GitHub installations without `--allow-git=root`; older versions ignore it. The package is not on npm yet.
+This needs Node 20 or newer. The package is `maestro-toscanini`; the command is `toscanini`.
 
 If npm says that the file `toscanini` exists, an older copy was linked: run `npm uninstall -g toscanini` first.
 
-`toscanini upgrade` brings the latest version. It uses `main` on GitHub, or the last place given with `--from github#name` or `--from <file.tgz>`.
+`toscanini upgrade` brings the latest version from npm.
+
+To use what is on `main` before it is released, install from GitHub instead:
+
+```sh
+npm install -g --allow-git=root github:andremellow/toscanini
+```
+
+For another branch or tag, add `#name` at the end. npm 12 refuses GitHub installations without `--allow-git=root`; older versions ignore it. To keep upgrading from there, run `toscanini upgrade --from github`, `--from github#name` or `--from <file.tgz>` once: the place is remembered. `toscanini upgrade --from npm` goes back to npm, and so does installing from npm by hand. If you ever ran `toscanini upgrade` before 0.10.6, GitHub was remembered even without `--from`: do one of the two once.
 
 To take Toscanini off this computer, run `npm uninstall -g maestro-toscanini`. Your flows and team stay in `~/.toscanini`, and a new installation finds them there.
 
@@ -196,7 +204,7 @@ Open the visual flow editor in your browser:
 toscanini studio
 ```
 
-It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
+It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. An agent can follow several, each always or only for one technology, and every skill can be read there, with a link to its origin. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
 
 To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
 
@@ -222,7 +230,7 @@ The UI observes privacy-safe events written by instrumented tasks. It does not l
 | `toscanini update` | Bring the project up to date with its flow. |
 | `toscanini remove` | Take a flow out of the project. In a terminal it asks first; `--yes` skips the question. |
 | `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
-| `toscanini upgrade` | Install a new version of Toscanini. |
+| `toscanini upgrade` | Install a new version of Toscanini, from npm or the place given with `--from`. |
 | `toscanini inspect` | Show detected stack and verification information without changing files. |
 | `toscanini adapter list` | Show available and enabled adapters. |
 | `toscanini adapter add <name>` | Add an adapter to an existing installation. |
@@ -290,7 +298,7 @@ Toscanini is community software released under the [MIT License](LICENSE). Contr
 
 ## Distribution
 
-The npm package will be `maestro-toscanini`; the command is `toscanini`. It is not published yet, so do not install that name from npm.
+The npm package is `maestro-toscanini`; the command is `toscanini`. The package named `toscanini` on npm belongs to someone else. Ours has only what a computer needs: the server of Studio on the web stays in the repository. See [Releasing](docs/releasing.md) for how a version is published.
 
 ## Readable document reports
 

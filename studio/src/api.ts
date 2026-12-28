@@ -60,7 +60,7 @@ export const api = {
   saveLesson: ({ id, rev, text, project }: Lesson) => call<Lesson>("PUT", `/api/lessons/${id}`, { rev, lesson: { text, project } }),
   forget: (id: string) => call("DELETE", `/api/lessons/${id}`, {}),
   skillText: (skill: SkillRef) => call<{ text: string }>("POST", "/api/skill-text", { skill }),
-  skillsOnGitHub: (link: string) => call<{ skills: Skill[] }>("POST", "/api/github/skills", { link }),
+  skillsOnGitHub: (link: string) => call<{ skills: Skill[]; total: number }>("POST", "/api/github/skills", { link }),
   flowOnGitHub: (link: string) => call<Incoming>("POST", "/api/github/flow", { link }),
   checkFlow: (flow: unknown) => call<Incoming>("POST", "/api/check-flow", { flow }),
 };

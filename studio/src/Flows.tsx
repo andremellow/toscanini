@@ -2,8 +2,10 @@ import { useState } from "react";
 import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
-import { agentsOf, bare, condition, listed, mapAgents, runs, sharedFlows, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
-import { Confirm, Dialog, Face, messageOf, Problem, showPicked } from "./ui";
+import { agentsOf, bare, condition, listed, mapAgents, runs, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { Canvas } from "./Canvas";
+import { Column } from "./Column";
+import { Confirm, Dialog, Face, Icon, messageOf, Problem, showPicked, usePhone } from "./ui";
 
 const count = (many: number, word: string) => `${many} ${word}${many === 1 ? "" : "s"}`;
 
@@ -11,7 +13,7 @@ const count = (many: number, word: string) => `${many} ${word}${many === 1 ? "" 
 export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; members?: Member[]; scripts?: string[] }) {
   const flow = mapAgents(given, (agent) => whole(agent, members)), agents = agentsOf(flow), inside = flow.steps.flatMap((step) => step.agents), techs = techsOf(flow);
   const blocks = inside.flatMap((agent) => agent.rules).filter((rule) => rule.level === "block").length;
-  const skills = [...new Set(agents.flatMap((agent) => [agent.skill, ...Object.values(agent.skills)]).flatMap((skill) => (skill ? [skill.repo ? `${skill.title} (${skill.repo})` : skill.title] : [])))];
+  const skills = [...new Set(agents.flatMap(skillsOf).map(({ skill }) => (skill.repo ? `${skill.title} (${skill.repo})` : skill.title)))];
   if (!flow.steps.length) return <p className="quiet">An empty line from Task to PR. You put in every step and agent.</p>;
   return (
     <div className="peek">
@@ -34,6 +36,19 @@ export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; m
   );
 }
 export const Tech = ({ id }: { id: string }) => <span className="tech"><Face face={id} size={18} />{techName(id)}</span>;
+
+const nothing = () => {};
+/** The drawing of a flow, only to look at. What scrolls is outside the part that cannot be used, so all of it can be reached. */
+export function FlowDrawing({ flow, onClose }: { flow: Flow; onClose: () => void }) {
+  const Drawing = usePhone() ? Column : Canvas;
+  return (
+    <Dialog title={flow.name} full onClose={onClose}>
+      <div className="drawing" role="img" tabIndex={0} aria-label={`From Task to PR: ${flow.steps.map((step) => `${step.name}${step.agents.length ? ` with ${listed(step.agents.map((agent) => agent.name))}` : ""}`).join(", then ")}`}>
+        <div inert><Drawing flow={flow} project={null} task={{ type: null, technologies: null, files: null }} running={-1} type={null} selected={null} onSwitch={nothing} onSelect={nothing} onAdd={nothing} onMove={nothing} onMode={nothing} onStep={nothing} onMoveStep={nothing} /></div>
+      </div>
+    </Dialog>
+  );
+}
 
 type Start = "blank" | "starter" | "copy" | "community" | "import";
 export type NewFlowStart = { start: Start; id?: string };
@@ -101,11 +116,12 @@ export function Flows({ state, reload, go }: { state: State; reload: () => Promi
   const mine = sharedFlows(state.flows), owned = state.flows.filter((flow) => flow.project);
   const [shown, setShown] = useState<Shown>({ kind: "mine", id: mine[0]?.id ?? "" });
   const [making, setMaking] = useState<NewFlowStart | null>(null);
+  const [drawn, setDrawn] = useState<Flow | null>(null);
   const saved = shown.kind === "mine" ? state.flows.find((flow) => flow.id === shown.id) : undefined, community = shown.kind === "community" ? state.community.find((item) => item.id === shown.id) : undefined;
   const flow = saved ?? community?.flow, where = (item: SavedFlow) => (item.project ? `#/project/${item.project}` : `#/flow/${item.id}`);
   const usedBy = (item: SavedFlow) => { const users = state.projects.filter((project) => project.flow === item.id).map((project) => project.name); return item.project ? `Only for ${users.join("") || "one project"}` : users.length ? `Used by ${listed(users)}` : "No project uses it yet"; };
   const card = (kind: Shown["kind"], id: string, item: Flow, note: string) => (
-    <button key={id} type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => { setShown({ kind, id }); showPicked(); }}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button>);
+    <div key={id} className="with-look"><button type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => { setShown({ kind, id }); showPicked(); }}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button><button type="button" className="round look" aria-label={`See the drawing of ${item.name}`} title="See the drawing" onClick={() => setDrawn(item)}><Icon name="flow" size={16} /></button></div>);
   return (
     <main className="page two">
       <section>
@@ -121,6 +137,7 @@ export function Flows({ state, reload, go }: { state: State; reload: () => Promi
           <FlowPeek flow={flow} members={state.members} />
         </> : <p className="quiet">Pick a flow to see what it does.</p>}
       </section>
+      {drawn && <FlowDrawing flow={drawn} onClose={() => setDrawn(null)} />}
       {making && <NewFlow state={state} from={making} reload={reload} onClose={() => setMaking(null)} onDone={(made) => go(`#/flow/${made.id}`)} />}
     </main>
   );

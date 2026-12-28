@@ -7,7 +7,7 @@ A flow is designed once in Toscanini Studio and used by any number of projects. 
 | File | What it is |
 | --- | --- |
 | `.toscanini/flow.json`, `flow.md` | The flow of this project, for the tools and for people |
-| `.toscanini/skills/` | A copy of the skills its agents use |
+| `.toscanini/skills/` | A copy of the skills that count for the technologies of this project |
 | `.claude/agents/toscanini-*.md`, `.codex/agents/toscanini-*.toml` | One file per agent |
 | `AGENTS.md`, and `CLAUDE.md` when it exists | A marked section that tells the coding agent to follow the flow |
 | `.claude/settings.json`, `.codex/hooks.json` | Toscanini's hooks, beside the ones that are already there |
@@ -40,7 +40,7 @@ Still up to the coding agent, or the person:
 
 ## Changes
 
-Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps the flow it started with. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, unless you add `--force`. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
+Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps the flow it started with. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
 
 ## The earlier version
 

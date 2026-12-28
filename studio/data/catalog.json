@@ -1,185 +1,2169 @@
 {
-  "checked": "2026-12-27",
-  "skills": [
-    {
-      "id": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
-      "title": "Vercel react best practices",
-      "about": "Performance rules for React and Next.js, ordered by impact.",
-      "source": "catalog",
-      "repo": "vercel-labs/agent-skills",
-      "path": "skills/react-best-practices",
-      "by": "Vercel",
-      "technology": "react",
-      "label": "React",
-      "use": "Code review",
-      "stars": 33600,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:twostraws/SwiftUI-Agent-Skill/swiftui-pro",
-      "title": "Swiftui pro",
-      "about": "Reviews SwiftUI for modern APIs, accessibility and performance.",
-      "source": "catalog",
-      "repo": "twostraws/SwiftUI-Agent-Skill",
-      "path": "swiftui-pro",
-      "by": "Paul Hudson",
-      "technology": "swift",
-      "label": "Swift",
-      "use": "Code review",
-      "stars": 6400,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:lackeyjb/playwright-skill/skills/playwright-skill",
-      "title": "Playwright skill",
-      "about": "Drives a real browser to test login, links and whole user flows.",
-      "source": "catalog",
-      "repo": "lackeyjb/playwright-skill",
-      "path": "skills/playwright-skill",
-      "by": "lackeyjb",
-      "technology": "",
-      "label": "Playwright",
-      "use": "Journeys",
-      "stars": 3300,
-      "license": "MIT",
-      "scripts": 2
-    },
-    {
-      "id": "catalog:flutter/skills/skills/flutter-fix-layout-issues",
-      "title": "Flutter fix layout issues",
-      "about": "Fixes overflows and unbounded constraints in Flutter layouts.",
-      "source": "catalog",
-      "repo": "flutter/skills",
-      "path": "skills/flutter-fix-layout-issues",
-      "by": "The Flutter team",
-      "technology": "flutter",
-      "label": "Flutter",
-      "use": "Implementation",
-      "stars": 3100,
-      "license": "BSD-3-Clause",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:decebals/claude-code-java/skills/concurrency-review",
-      "title": "Concurrency review",
-      "about": "Looks for race conditions, deadlocks and thread-safety bugs in Java.",
-      "source": "catalog",
-      "repo": "decebals/claude-code-java",
-      "path": "skills/concurrency-review",
-      "by": "decebals",
-      "technology": "java",
-      "label": "Java",
-      "use": "Code review",
-      "stars": 763,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:decebals/claude-code-java/skills/jpa-patterns",
-      "title": "Jpa patterns",
-      "about": "Avoids slow queries and lazy-loading errors in JPA and Hibernate.",
-      "source": "catalog",
-      "repo": "decebals/claude-code-java",
-      "path": "skills/jpa-patterns",
-      "by": "decebals",
-      "technology": "java",
-      "label": "Java",
-      "use": "Architecture",
-      "stars": 763,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:laravel/agent-skills/laravel/skills/starter-kit-upgrade",
-      "title": "Starter kit upgrade",
-      "about": "Brings starter kit improvements into your app, one feature at a time.",
-      "source": "catalog",
-      "repo": "laravel/agent-skills",
-      "path": "laravel/skills/starter-kit-upgrade",
-      "by": "Laravel",
-      "technology": "laravel",
-      "label": "Laravel",
-      "use": "Implementation",
-      "stars": 731,
-      "license": "Not stated",
-      "scripts": 8
-    },
-    {
-      "id": "catalog:twostraws/Swift-Testing-Agent-Skill/swift-testing-pro",
-      "title": "Swift testing pro",
-      "about": "Writes and reviews unit tests with Swift Testing.",
-      "source": "catalog",
-      "repo": "twostraws/Swift-Testing-Agent-Skill",
-      "path": "swift-testing-pro",
-      "by": "Paul Hudson",
-      "technology": "swift",
-      "label": "Swift",
-      "use": "Unit tests",
-      "stars": 491,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:jdubois/dr-jskill/",
-      "title": "Dr jskill",
-      "about": "Creates Spring Boot projects with a database, front end and Docker.",
-      "source": "catalog",
-      "repo": "jdubois/dr-jskill",
-      "path": "",
-      "by": "Julien Dubois",
-      "technology": "java",
-      "label": "Java",
-      "use": "Implementation",
-      "stars": 349,
-      "license": "Apache-2.0",
-      "scripts": 18
-    },
-    {
-      "id": "catalog:efremidze/swift-architecture-skill/swift-architecture-skill",
-      "title": "Swift architecture skill",
-      "about": "Helps pick between MVVM, TCA, Clean and other iOS patterns.",
-      "source": "catalog",
-      "repo": "efremidze/swift-architecture-skill",
-      "path": "swift-architecture-skill",
-      "by": "Lasha Efremidze",
-      "technology": "swift",
-      "label": "Swift",
-      "use": "Architecture",
-      "stars": 70,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:tovimx/maestro-mobile-testing-skill/",
-      "title": "Maestro mobile testing",
-      "about": "Mobile journeys for React Native and Expo, written in YAML.",
-      "source": "catalog",
-      "repo": "tovimx/maestro-mobile-testing-skill",
-      "path": "",
-      "by": "tovimx",
-      "technology": "",
-      "label": "Maestro",
-      "use": "Journeys",
-      "stars": 27,
-      "license": "MIT",
-      "scripts": 0
-    },
-    {
-      "id": "catalog:appium/skills/skills/automation/appium-test-authoring",
-      "title": "Appium test authoring",
-      "about": "Turns a scenario into a runnable Android or iOS test.",
-      "source": "catalog",
-      "repo": "appium/skills",
-      "path": "skills/automation/appium-test-authoring",
-      "by": "Appium",
-      "technology": "",
-      "label": "Appium",
-      "use": "Journeys",
-      "stars": 19,
-      "license": "Apache-2.0",
-      "scripts": 0
-    }
-  ]
+ "checked": "2026-12-28",
+ "skills": [
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/spec-driven-development",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/spec-driven-development",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Spec-driven development",
+   "about": "Lists assumptions, writes a spec with testable success criteria and waits for approval before any code.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Also covers planning and building. Tell the agent which phases to use."
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/planning-and-task-breakdown",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/planning-and-task-breakdown",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Planning and task breakdown",
+   "about": "Splits a spec into small, ordered tasks, each with its own acceptance check.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/api-and-interface-design",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/api-and-interface-design",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "API and interface design",
+   "about": "Designs APIs and module boundaries that are hard to misuse and safe to change later.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "design"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/documentation-and-adrs",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/documentation-and-adrs",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Documentation and decision records",
+   "about": "Records why a decision was made, not only what the code does.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "docs",
+    "architecture"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/frontend-ui-engineering",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/frontend-ui-engineering",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Frontend UI engineering",
+   "about": "Builds accessible, responsive interfaces that follow the project's own design system.",
+   "by": "Addy Osmani",
+   "technologies": [
+    "react"
+   ],
+   "topics": [
+    "design",
+    "build"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/code-review-and-quality",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/code-review-and-quality",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Code review and quality",
+   "about": "Reviews a change for correctness, readability, architecture, security and performance, by severity.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "review"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/code-simplification",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/code-simplification",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Code simplification",
+   "about": "Makes working code easier to read without changing what it does.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "review",
+    "build"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/security-and-hardening",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/security-and-hardening",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Security and hardening",
+   "about": "Protects user input, logins, stored data and outside integrations while the feature is being built.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "security",
+    "build"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/observability-and-instrumentation",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/observability-and-instrumentation",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Observability and instrumentation",
+   "about": "Adds the logs, metrics, traces and alerts you need to understand a system in production.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "debugging",
+    "deploy"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/performance-optimization",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/performance-optimization",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Performance optimization",
+   "about": "Measures first, fixes the real bottleneck, then measures again.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "performance"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/ci-cd-and-automation",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/ci-cd-and-automation",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "CI/CD and automation",
+   "about": "Sets up build, test and deploy pipelines with quality gates and a way back.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "deploy",
+    "testing"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:Fission-AI/OpenSpec/skills/openspec-propose",
+   "source": "catalog",
+   "repo": "Fission-AI/OpenSpec",
+   "path": "skills/openspec-propose",
+   "sha": "148663aed0b3554335c262215d280b2dbbed292d",
+   "title": "OpenSpec proposal",
+   "about": "Turns an idea into a proposal, a design and a task list that live in the repository.",
+   "by": "OpenSpec",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 73300,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "OpenSpec",
+   "note": "Needs the openspec command and a project set up with it."
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/to-spec",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/to-spec",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Conversation to spec",
+   "about": "Turns what you already discussed into a complete spec, with user stories and what is out of scope.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Publishes to your issue tracker and expects the author's setup skill to have run first."
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/productivity/grilling",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/productivity/grilling",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Grilling",
+   "about": "Interviews you about a plan, one hard question at a time, until nothing is vague.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/codebase-design",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/codebase-design",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Codebase design",
+   "about": "A shared vocabulary for deep modules: much behaviour behind a small, testable interface.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "architecture"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/domain-modeling",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/domain-modeling",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Domain modeling",
+   "about": "Agrees on the project's words and records the decisions behind its model.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "docs"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/improve-codebase-architecture",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/improve-codebase-architecture",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Improve codebase architecture",
+   "about": "Looks for places where the code could be simpler to change and shows them in a visual report.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "review"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Works with this author's grilling, domain modeling and codebase design skills. The report loads two libraries from the web."
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/code-review",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/code-review",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Two-sided code review",
+   "about": "Reviews a change twice: does it follow the project's standards, and does it do what the spec asked?",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "review"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/tdd",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/tdd",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Test-driven development, by Matt Pocock",
+   "about": "Writes one failing test at a time, through the public interface, then the code that passes it.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "build"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mattpocock/skills/skills/engineering/diagnosing-bugs",
+   "source": "catalog",
+   "repo": "mattpocock/skills",
+   "path": "skills/engineering/diagnosing-bugs",
+   "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
+   "title": "Diagnosing bugs",
+   "about": "Builds a fast way to reproduce a hard bug before guessing at its cause.",
+   "by": "Matt Pocock",
+   "technologies": [],
+   "topics": [
+    "debugging"
+   ],
+   "stars": 358609,
+   "license": "MIT",
+   "scripts": 1
+  },
+  {
+   "id": "catalog:obra/superpowers/skills/writing-plans",
+   "source": "catalog",
+   "repo": "obra/superpowers",
+   "path": "skills/writing-plans",
+   "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "title": "Writing plans",
+   "about": "Writes an implementation plan in small steps, with exact files, tests and commands.",
+   "by": "Jesse Vincent",
+   "technologies": [],
+   "topics": [
+    "planning"
+   ],
+   "stars": 344555,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Refers to other skills from the same author."
+  },
+  {
+   "id": "catalog:obra/superpowers/skills/receiving-code-review",
+   "source": "catalog",
+   "repo": "obra/superpowers",
+   "path": "skills/receiving-code-review",
+   "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "title": "Receiving code review",
+   "about": "Checks each review comment against the code before accepting it or pushing back.",
+   "by": "Jesse Vincent",
+   "technologies": [],
+   "topics": [
+    "review"
+   ],
+   "stars": 344555,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:obra/superpowers/skills/test-driven-development",
+   "source": "catalog",
+   "repo": "obra/superpowers",
+   "path": "skills/test-driven-development",
+   "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "title": "Test-driven development, by Superpowers",
+   "about": "Strict red, green, refactor: no production code without a test that failed first.",
+   "by": "Jesse Vincent",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "build"
+   ],
+   "stars": 344555,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:obra/superpowers/skills/systematic-debugging",
+   "source": "catalog",
+   "repo": "obra/superpowers",
+   "path": "skills/systematic-debugging",
+   "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "title": "Systematic debugging",
+   "about": "Finds the root cause in four phases before any fix is allowed.",
+   "by": "Jesse Vincent",
+   "technologies": [],
+   "topics": [
+    "debugging"
+   ],
+   "stars": 344555,
+   "license": "MIT",
+   "scripts": 2
+  },
+  {
+   "id": "catalog:obra/superpowers/skills/verification-before-completion",
+   "source": "catalog",
+   "repo": "obra/superpowers",
+   "path": "skills/verification-before-completion",
+   "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "title": "Verification before completion",
+   "about": "Does not let an agent say that work is done without running the check that proves it.",
+   "by": "Jesse Vincent",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "review"
+   ],
+   "stars": 344555,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:wondelai/skills/clean-architecture",
+   "source": "catalog",
+   "repo": "wondelai/skills",
+   "path": "clean-architecture",
+   "sha": "5702729f134fbaeb290d59ef438f561826affcb1",
+   "title": "Clean architecture and SOLID",
+   "about": "Keeps business rules independent of frameworks, databases and screens, with the SOLID principles.",
+   "by": "Wondel.ai",
+   "technologies": [],
+   "topics": [
+    "architecture"
+   ],
+   "stars": 4297,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:wondelai/skills/domain-driven-design",
+   "source": "catalog",
+   "repo": "wondelai/skills",
+   "path": "domain-driven-design",
+   "sha": "5702729f134fbaeb290d59ef438f561826affcb1",
+   "title": "Domain-driven design",
+   "about": "Models a complex business with bounded contexts, aggregates and a shared language.",
+   "by": "Wondel.ai",
+   "technologies": [],
+   "topics": [
+    "architecture"
+   ],
+   "stars": 4297,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:wondelai/skills/ddia-systems",
+   "source": "catalog",
+   "repo": "wondelai/skills",
+   "path": "ddia-systems",
+   "sha": "5702729f134fbaeb290d59ef438f561826affcb1",
+   "title": "Data-intensive systems",
+   "about": "Helps choose storage, replication, partitioning and consistency for systems with a lot of data.",
+   "by": "Wondel.ai",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "database"
+   ],
+   "stars": 4297,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:wondelai/skills/release-it",
+   "source": "catalog",
+   "repo": "wondelai/skills",
+   "path": "release-it",
+   "sha": "5702729f134fbaeb290d59ef438f561826affcb1",
+   "title": "Release It!",
+   "about": "Prepares a system for production failures with timeouts, circuit breakers and bulkheads.",
+   "by": "Wondel.ai",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "deploy"
+   ],
+   "stars": 4297,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:anthropics/skills/skills/frontend-design",
+   "source": "catalog",
+   "repo": "anthropics/skills",
+   "path": "skills/frontend-design",
+   "sha": "719bc4d770751e89b8937629f83a2f87bcdef070",
+   "title": "Frontend design",
+   "about": "Plans colour, type and layout for your subject and avoids the generic AI look.",
+   "by": "Anthropic",
+   "technologies": [],
+   "topics": [
+    "design"
+   ],
+   "stars": 212825,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:anthropics/skills/skills/webapp-testing",
+   "source": "catalog",
+   "repo": "anthropics/skills",
+   "path": "skills/webapp-testing",
+   "sha": "719bc4d770751e89b8937629f83a2f87bcdef070",
+   "title": "Web app testing",
+   "about": "Opens a local web app in a real browser, checks how it behaves and takes screenshots.",
+   "by": "Anthropic",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "debugging"
+   ],
+   "stars": 212825,
+   "license": "Apache-2.0",
+   "scripts": 4,
+   "label": "Playwright",
+   "note": "Needs Python and Playwright installed."
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/better-layout",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/better-layout",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Better layout",
+   "about": "Fixes hierarchy, grouping, spacing and responsive behaviour on a screen.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/better-accessibility",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/better-accessibility",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Better accessibility",
+   "about": "Checks keyboard, focus, names, forms and errors, and ties each finding to a real criterion.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design",
+    "review"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/better-typography",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/better-typography",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Better typography",
+   "about": "Improves type scale, line length, spacing, wrapping and font loading.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/better-colors",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/better-colors",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Better colors",
+   "about": "Builds palettes and tokens with enough contrast, in light and dark.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/better-writing",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/better-writing",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Better interface writing",
+   "about": "Makes labels, errors, empty states and confirmations clear and specific.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design",
+    "docs"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:jakubkrehel/skills/skills/interface-review",
+   "source": "catalog",
+   "repo": "jakubkrehel/skills",
+   "path": "skills/interface-review",
+   "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36",
+   "title": "Interface review",
+   "about": "Reviews a whole interface, from layout to motion, and orders what to fix first.",
+   "by": "Jakub Krehel",
+   "technologies": [],
+   "topics": [
+    "design",
+    "review"
+   ],
+   "stars": 14664,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Uses the other skills from the same author."
+  },
+  {
+   "id": "catalog:emilkowalski/skills/skills/emil-design-eng",
+   "source": "catalog",
+   "repo": "emilkowalski/skills",
+   "path": "skills/emil-design-eng",
+   "sha": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+   "title": "Design engineering",
+   "about": "The small details of motion and feedback that make an interface feel right.",
+   "by": "Emil Kowalski",
+   "technologies": [],
+   "topics": [
+    "design"
+   ],
+   "stars": 68740,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:emilkowalski/skills/skills/break-ui",
+   "source": "catalog",
+   "repo": "emilkowalski/skills",
+   "path": "skills/break-ui",
+   "sha": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+   "title": "Break the UI",
+   "about": "Tries long names, missing data and odd sizes to find where a screen falls apart.",
+   "by": "Emil Kowalski",
+   "technologies": [],
+   "topics": [
+    "design",
+    "testing"
+   ],
+   "stars": 68740,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:openai/codex/codex-rs/skills/src/assets/samples/review-agent",
+   "source": "catalog",
+   "repo": "openai/codex",
+   "path": "codex-rs/skills/src/assets/samples/review-agent",
+   "sha": "966b4b198f0ab6743ef3b98460abec5cd198d910",
+   "title": "Codex review agent",
+   "about": "Reviews a change for real bugs the author would want to fix, and leaves style alone.",
+   "by": "OpenAI",
+   "technologies": [],
+   "topics": [
+    "review"
+   ],
+   "stars": 133800,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:openai/skills/skills/.curated/security-threat-model",
+   "source": "catalog",
+   "repo": "openai/skills",
+   "path": "skills/.curated/security-threat-model",
+   "sha": "49f948faa9258a0c61caceaf225e179651397431",
+   "title": "Security threat model",
+   "about": "Maps trust boundaries, assets and attackers for a repository, then ranks the likely abuse paths.",
+   "by": "OpenAI",
+   "technologies": [],
+   "topics": [
+    "security",
+    "architecture"
+   ],
+   "stars": 28600,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:openai/skills/skills/.curated/aspnet-core",
+   "source": "catalog",
+   "repo": "openai/skills",
+   "path": "skills/.curated/aspnet-core",
+   "sha": "49f948faa9258a0c61caceaf225e179651397431",
+   "title": "ASP.NET Core",
+   "about": "Builds and reviews ASP.NET Core apps: APIs, Blazor, Razor Pages, security and deployment.",
+   "by": "OpenAI",
+   "technologies": [
+    "dotnet"
+   ],
+   "topics": [
+    "build",
+    "review"
+   ],
+   "stars": 28600,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:getsentry/skills/skills/find-bugs",
+   "source": "catalog",
+   "repo": "getsentry/skills",
+   "path": "skills/find-bugs",
+   "sha": "6bc9c0e69772c3511c424a063e78f396566927dd",
+   "title": "Find bugs",
+   "about": "Hunts for bugs and vulnerabilities in the changes of a branch, and checks each one before reporting.",
+   "by": "Sentry",
+   "technologies": [],
+   "topics": [
+    "review",
+    "security"
+   ],
+   "stars": 1100,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:getsentry/skills/skills/security-review",
+   "source": "catalog",
+   "repo": "getsentry/skills",
+   "path": "skills/security-review",
+   "sha": "6bc9c0e69772c3511c424a063e78f396566927dd",
+   "title": "Security review",
+   "about": "Reports only vulnerabilities an attacker can reach, after tracing where the data comes from.",
+   "by": "Sentry",
+   "technologies": [],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 1100,
+   "license": "CC-BY-SA-4.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:getsentry/skills/skills/gha-security-review",
+   "source": "catalog",
+   "repo": "getsentry/skills",
+   "path": "skills/gha-security-review",
+   "sha": "6bc9c0e69772c3511c424a063e78f396566927dd",
+   "title": "GitHub Actions security review",
+   "about": "Finds workflow mistakes that an outsider could use to run code or read secrets.",
+   "by": "Sentry",
+   "technologies": [],
+   "topics": [
+    "security",
+    "deploy"
+   ],
+   "stars": 1100,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "GitHub Actions"
+  },
+  {
+   "id": "catalog:getsentry/skills/skills/django-perf-review",
+   "source": "catalog",
+   "repo": "getsentry/skills",
+   "path": "skills/django-perf-review",
+   "sha": "6bc9c0e69772c3511c424a063e78f396566927dd",
+   "title": "Django performance review",
+   "about": "Finds N+1 queries, unbounded lists and missing indexes in Django code, with proof.",
+   "by": "Sentry",
+   "technologies": [
+    "django",
+    "python"
+   ],
+   "topics": [
+    "performance",
+    "review"
+   ],
+   "stars": 1100,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:getsentry/skills/skills/django-access-review",
+   "source": "catalog",
+   "repo": "getsentry/skills",
+   "path": "skills/django-access-review",
+   "sha": "6bc9c0e69772c3511c424a063e78f396566927dd",
+   "title": "Django access review",
+   "about": "Checks whether one user can read or change another user's data in a Django app.",
+   "by": "Sentry",
+   "technologies": [
+    "django",
+    "python"
+   ],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 1100,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:trailofbits/skills/plugins/differential-review/skills/differential-review",
+   "source": "catalog",
+   "repo": "trailofbits/skills",
+   "path": "plugins/differential-review/skills/differential-review",
+   "sha": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+   "title": "Differential security review",
+   "about": "Reviews a change for security using the git history, the code it touches and its test coverage.",
+   "by": "Trail of Bits",
+   "technologies": [],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 7600,
+   "license": "CC-BY-SA-4.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:trailofbits/skills/plugins/sharp-edges/skills/sharp-edges",
+   "source": "catalog",
+   "repo": "trailofbits/skills",
+   "path": "plugins/sharp-edges/skills/sharp-edges",
+   "sha": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+   "title": "Sharp edges",
+   "about": "Finds APIs, settings and defaults that make a security mistake easy.",
+   "by": "Trail of Bits",
+   "technologies": [],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 7600,
+   "license": "CC-BY-SA-4.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:trailofbits/skills/plugins/property-based-testing/skills/property-based-testing",
+   "source": "catalog",
+   "repo": "trailofbits/skills",
+   "path": "plugins/property-based-testing/skills/property-based-testing",
+   "sha": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+   "title": "Property-based testing",
+   "about": "Tests rules that must always hold, with many generated inputs, instead of single examples.",
+   "by": "Trail of Bits",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 7600,
+   "license": "CC-BY-SA-4.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:trailofbits/skills/plugins/modern-python/skills/modern-python",
+   "source": "catalog",
+   "repo": "trailofbits/skills",
+   "path": "plugins/modern-python/skills/modern-python",
+   "sha": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+   "title": "Modern Python",
+   "about": "Sets up Python projects with uv, ruff, ty and pytest.",
+   "by": "Trail of Bits",
+   "technologies": [
+    "python"
+   ],
+   "topics": [
+    "build",
+    "testing"
+   ],
+   "stars": 7600,
+   "license": "CC-BY-SA-4.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:firebase/agent-skills/skills/firebase-security-rules-auditor",
+   "source": "catalog",
+   "repo": "firebase/agent-skills",
+   "path": "skills/firebase-security-rules-auditor",
+   "sha": "0cda37b501bfe644b95e821bbf872de4f6efe820",
+   "title": "Firestore rules auditor",
+   "about": "Tries to break your Firestore security rules and scores how well they hold.",
+   "by": "Firebase",
+   "technologies": [],
+   "topics": [
+    "security",
+    "database"
+   ],
+   "stars": 567,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "Firebase"
+  },
+  {
+   "id": "catalog:dotnet/skills/plugins/dotnet-test/skills/test-review",
+   "source": "catalog",
+   "repo": "dotnet/skills",
+   "path": "plugins/dotnet-test/skills/test-review",
+   "sha": "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412",
+   "title": "Test review",
+   "about": "Judges whether tests would catch a real bug: weak asserts, hidden coupling and missing cases.",
+   "by": "The .NET team",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "review"
+   ],
+   "stars": 5700,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:github/awesome-copilot/skills/test-gap-audit",
+   "source": "catalog",
+   "repo": "github/awesome-copilot",
+   "path": "skills/test-gap-audit",
+   "sha": "72b50b3a8e3730d0d4f715cb8202740894414f74",
+   "title": "Test gap audit",
+   "about": "Finds risky code without a useful test and says which tests to write first.",
+   "by": "GitHub Awesome Copilot",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "review"
+   ],
+   "stars": 40300,
+   "license": "MIT",
+   "scripts": 1,
+   "note": "Its Python script only reads the repository."
+  },
+  {
+   "id": "catalog:currents-dev/playwright-best-practices-skill/playwright-best-practices",
+   "source": "catalog",
+   "repo": "currents-dev/playwright-best-practices-skill",
+   "path": "playwright-best-practices",
+   "sha": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf",
+   "title": "Playwright best practices",
+   "about": "Writes and repairs Playwright journeys: locators, waits, logins, mocks, flaky tests and CI.",
+   "by": "Currents",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "debugging"
+   ],
+   "stars": 465,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Playwright"
+  },
+  {
+   "id": "catalog:microsoft/playwright-cli/skills/playwright-cli",
+   "source": "catalog",
+   "repo": "microsoft/playwright-cli",
+   "path": "skills/playwright-cli",
+   "sha": "e21cc1fbaaff0f57dedc4e1a07f174978f729403",
+   "title": "Playwright CLI",
+   "about": "Drives a browser from the command line, to explore a page and generate test code.",
+   "by": "Microsoft",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 16249,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "Playwright",
+   "note": "Needs the playwright-cli command."
+  },
+  {
+   "id": "catalog:vercel-labs/agent-browser/skill-data/dogfood",
+   "source": "catalog",
+   "repo": "vercel-labs/agent-browser",
+   "path": "skill-data/dogfood",
+   "sha": "e461e8e92fc8b90d1952259f52b0351045ee6594",
+   "title": "Dogfood a web app",
+   "about": "Uses your web app like a tester and reports each problem with steps and screenshots.",
+   "by": "Vercel",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 56926,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "Agent Browser",
+   "note": "Needs the agent-browser command."
+  },
+  {
+   "id": "catalog:callstackincubator/agent-device/skills/dogfood",
+   "source": "catalog",
+   "repo": "callstackincubator/agent-device",
+   "path": "skills/dogfood",
+   "sha": "d111491eace76e2497a77af81feaa65b9a3eaf95",
+   "title": "Dogfood a mobile app",
+   "about": "Explores an iOS or Android app like a tester and reports problems with evidence.",
+   "by": "Callstack",
+   "technologies": [
+    "react-native",
+    "swift",
+    "kotlin",
+    "flutter"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 5200,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Agent Device",
+   "note": "Needs the agent-device command and a simulator or phone."
+  },
+  {
+   "id": "catalog:callstackincubator/agent-device/skills/agent-device",
+   "source": "catalog",
+   "repo": "callstackincubator/agent-device",
+   "path": "skills/agent-device",
+   "sha": "d111491eace76e2497a77af81feaa65b9a3eaf95",
+   "title": "Agent Device",
+   "about": "Opens, taps, types and inspects iOS and Android apps on a simulator or phone.",
+   "by": "Callstack",
+   "technologies": [
+    "react-native",
+    "swift",
+    "kotlin",
+    "flutter"
+   ],
+   "topics": [
+    "testing",
+    "debugging"
+   ],
+   "stars": 5200,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Agent Device",
+   "note": "Needs the agent-device command and a simulator or phone."
+  },
+  {
+   "id": "catalog:addyosmani/web-quality-skills/skills/core-web-vitals",
+   "source": "catalog",
+   "repo": "addyosmani/web-quality-skills",
+   "path": "skills/core-web-vitals",
+   "sha": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+   "title": "Core Web Vitals",
+   "about": "Improves loading, response and layout stability, the three measures Google uses.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "performance"
+   ],
+   "stars": 3376,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:addyosmani/web-quality-skills/skills/seo",
+   "source": "catalog",
+   "repo": "addyosmani/web-quality-skills",
+   "path": "skills/seo",
+   "sha": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+   "title": "Technical SEO",
+   "about": "Fixes crawling, metadata, structured data and page structure for search engines.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "review"
+   ],
+   "stars": 3376,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:supabase/agent-skills/skills/supabase-postgres-best-practices",
+   "source": "catalog",
+   "repo": "supabase/agent-skills",
+   "path": "skills/supabase-postgres-best-practices",
+   "sha": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+   "title": "Postgres best practices",
+   "about": "Improves Postgres queries, indexes, schemas, connections and row-level security.",
+   "by": "Supabase",
+   "technologies": [],
+   "topics": [
+    "database",
+    "performance"
+   ],
+   "stars": 3302,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Postgres"
+  },
+  {
+   "id": "catalog:planetscale/database-skills/skills/mysql",
+   "source": "catalog",
+   "repo": "planetscale/database-skills",
+   "path": "skills/mysql",
+   "sha": "c8f8149737c2928c67c3888dc716d98acb129c14",
+   "title": "MySQL",
+   "about": "Plans and reviews MySQL schemas, indexes, queries, transactions and online changes.",
+   "by": "PlanetScale",
+   "technologies": [],
+   "topics": [
+    "database",
+    "performance"
+   ],
+   "stars": 740,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "MySQL",
+   "note": "Asks the agent to recommend the author's own hosting service."
+  },
+  {
+   "id": "catalog:redis/agent-skills/skills/redis-core",
+   "source": "catalog",
+   "repo": "redis/agent-skills",
+   "path": "skills/redis-core",
+   "sha": "74708dab4b3f81a9845803c3f642a4f7d443af69",
+   "title": "Redis core",
+   "about": "Picks the right Redis data type for the job and keeps key names consistent.",
+   "by": "Redis",
+   "technologies": [],
+   "topics": [
+    "database"
+   ],
+   "stars": 173,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Redis"
+  },
+  {
+   "id": "catalog:mongodb/agent-skills/skills/mongodb-schema-design",
+   "source": "catalog",
+   "repo": "mongodb/agent-skills",
+   "path": "skills/mongodb-schema-design",
+   "sha": "8ac2ad547e92e29c2c4e4ceb692088a214e14967",
+   "title": "MongoDB schema design",
+   "about": "Decides what to embed and what to reference, and avoids common schema mistakes.",
+   "by": "MongoDB",
+   "technologies": [],
+   "topics": [
+    "database",
+    "architecture"
+   ],
+   "stars": null,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "MongoDB"
+  },
+  {
+   "id": "catalog:prisma/skills/prisma-client-api",
+   "source": "catalog",
+   "repo": "prisma/skills",
+   "path": "prisma-client-api",
+   "sha": "2e495ae6e31ccd7cbca4433ef0a15b823653ca9a",
+   "title": "Prisma Client",
+   "about": "Reference for Prisma queries, relations, transactions and raw SQL safety.",
+   "by": "Prisma",
+   "technologies": [
+    "node"
+   ],
+   "topics": [
+    "database"
+   ],
+   "stars": 87,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Prisma"
+  },
+  {
+   "id": "catalog:laravel/boost/.ai/laravel/skill/laravel-best-practices",
+   "source": "catalog",
+   "repo": "laravel/boost",
+   "path": ".ai/laravel/skill/laravel-best-practices",
+   "sha": "3085c83c34016723b1e4a520bdc4b8cad9e0730c",
+   "title": "Laravel best practices",
+   "about": "The Laravel team's own rules for Eloquent, security, queues, validation, tests and architecture.",
+   "by": "Laravel",
+   "technologies": [
+    "laravel",
+    "php"
+   ],
+   "topics": [
+    "build",
+    "review",
+    "database"
+   ],
+   "stars": 3700,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Six of its rule files are templates and need cleaning before use."
+  },
+  {
+   "id": "catalog:laravel/agent-skills/laravel-cloud/skills/deploying-to-cloud",
+   "source": "catalog",
+   "repo": "laravel/agent-skills",
+   "path": "laravel-cloud/skills/deploying-to-cloud",
+   "sha": "b6b570ced42344ad15e5bcafec61b6e07731e16a",
+   "title": "Deploying to Laravel Cloud",
+   "about": "Ships and manages apps on Laravel Cloud, and asks before it creates anything that costs money.",
+   "by": "Laravel",
+   "technologies": [
+    "laravel",
+    "php"
+   ],
+   "topics": [
+    "deploy"
+   ],
+   "stars": 731,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Laravel Cloud",
+   "note": "Needs the cloud command and a paid service. Tells the agent it may send short feedback notes to Laravel."
+  },
+  {
+   "id": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
+   "source": "catalog",
+   "repo": "vercel-labs/agent-skills",
+   "path": "skills/react-best-practices",
+   "sha": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+   "title": "React best practices",
+   "about": "Performance rules for React and Next.js, ordered by impact.",
+   "by": "Vercel",
+   "technologies": [
+    "react",
+    "nextjs"
+   ],
+   "topics": [
+    "performance",
+    "review"
+   ],
+   "stars": 36436,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:vercel-labs/agent-skills/skills/composition-patterns",
+   "source": "catalog",
+   "repo": "vercel-labs/agent-skills",
+   "path": "skills/composition-patterns",
+   "sha": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+   "title": "React composition patterns",
+   "about": "Replaces piles of boolean props with components that fit together.",
+   "by": "Vercel",
+   "technologies": [
+    "react"
+   ],
+   "topics": [
+    "architecture",
+    "design"
+   ],
+   "stars": 36436,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:vercel-labs/agent-skills/skills/react-native-skills",
+   "source": "catalog",
+   "repo": "vercel-labs/agent-skills",
+   "path": "skills/react-native-skills",
+   "sha": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+   "title": "React Native by Vercel",
+   "about": "Rules for fast lists, smooth animation and native navigation in React Native and Expo.",
+   "by": "Vercel",
+   "technologies": [
+    "react-native"
+   ],
+   "topics": [
+    "build",
+    "performance"
+   ],
+   "stars": 36436,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:shadcn-ui/ui/skills/shadcn",
+   "source": "catalog",
+   "repo": "shadcn-ui/ui",
+   "path": "skills/shadcn",
+   "sha": "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
+   "title": "shadcn/ui",
+   "about": "Adds, fixes and combines shadcn/ui components the way the library intends.",
+   "by": "shadcn",
+   "technologies": [
+    "react",
+    "nextjs"
+   ],
+   "topics": [
+    "design",
+    "build"
+   ],
+   "stars": 131784,
+   "license": "MIT",
+   "scripts": 1,
+   "label": "shadcn/ui",
+   "note": "Runs the latest shadcn command from npm."
+  },
+  {
+   "id": "catalog:callstackincubator/agent-skills/skills/react-native-best-practices",
+   "source": "catalog",
+   "repo": "callstackincubator/agent-skills",
+   "path": "skills/react-native-best-practices",
+   "sha": "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+   "title": "React Native performance",
+   "about": "Measures and fixes slow screens, slow start, big bundles and memory leaks in React Native.",
+   "by": "Callstack",
+   "technologies": [
+    "react-native"
+   ],
+   "topics": [
+    "performance"
+   ],
+   "stars": 1700,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:expo/skills/plugins/expo/skills/expo-native-ui",
+   "source": "catalog",
+   "repo": "expo/skills",
+   "path": "plugins/expo/skills/expo-native-ui",
+   "sha": "759923e0f388dbdab41d014a47fbf87a74bf6621",
+   "title": "Expo native UI",
+   "about": "Builds Expo screens that follow each platform's own look, controls and behaviour.",
+   "by": "Expo",
+   "technologies": [
+    "react-native"
+   ],
+   "topics": [
+    "design",
+    "build"
+   ],
+   "stars": 4475,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Expo",
+   "note": "Refers to other skills from the same author."
+  },
+  {
+   "id": "catalog:vuejs-ai/skills/skills/vue-best-practices",
+   "source": "catalog",
+   "repo": "vuejs-ai/skills",
+   "path": "skills/vue-best-practices",
+   "sha": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+   "title": "Vue best practices",
+   "about": "Writes Vue 3 with the Composition API, clear data flow and well-cut components.",
+   "by": "Vue.js AI",
+   "technologies": [
+    "vue"
+   ],
+   "topics": [
+    "build",
+    "architecture"
+   ],
+   "stars": 3200,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:vuejs-ai/skills/skills/vue-testing-best-practices",
+   "source": "catalog",
+   "repo": "vuejs-ai/skills",
+   "path": "skills/vue-testing-best-practices",
+   "sha": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+   "title": "Vue testing",
+   "about": "Tests Vue components, composables and stores with Vitest, Vue Test Utils and Playwright.",
+   "by": "Vue.js AI",
+   "technologies": [
+    "vue"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 3200,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:antfu/skills/skills/nuxt",
+   "source": "catalog",
+   "repo": "antfu/skills",
+   "path": "skills/nuxt",
+   "sha": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+   "title": "Nuxt",
+   "about": "Up-to-date reference for Nuxt routing, data fetching, server routes and rendering.",
+   "by": "Anthony Fu",
+   "technologies": [
+    "vue"
+   ],
+   "topics": [
+    "build"
+   ],
+   "stars": 6000,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Nuxt"
+  },
+  {
+   "id": "catalog:antfu/skills/skills/vitest",
+   "source": "catalog",
+   "repo": "antfu/skills",
+   "path": "skills/vitest",
+   "sha": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+   "title": "Vitest",
+   "about": "Up-to-date reference for writing, mocking, filtering and measuring tests with Vitest.",
+   "by": "Anthony Fu",
+   "technologies": [
+    "node",
+    "react",
+    "vue",
+    "svelte"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 6000,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Vitest"
+  },
+  {
+   "id": "catalog:sveltejs/ai-tools/tools/skills/svelte-core-bestpractices",
+   "source": "catalog",
+   "repo": "sveltejs/ai-tools",
+   "path": "tools/skills/svelte-core-bestpractices",
+   "sha": "0b1b4fca5d3000b15ca0c05ae6528b419f3f108b",
+   "title": "Svelte best practices",
+   "about": "Writes modern Svelte with runes, and says when an effect is the wrong tool.",
+   "by": "The Svelte team",
+   "technologies": [
+    "svelte"
+   ],
+   "topics": [
+    "build",
+    "review"
+   ],
+   "stars": 337,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:angular/skills/angular-developer",
+   "source": "catalog",
+   "repo": "angular/skills",
+   "path": "angular-developer",
+   "sha": "d7fa647197e2f4dc35cb66db4d1b0c2d86be13a5",
+   "title": "Angular developer",
+   "about": "Guides Angular code: signals, forms, routing, server rendering, accessibility and tests.",
+   "by": "The Angular team",
+   "technologies": [
+    "angular"
+   ],
+   "topics": [
+    "build",
+    "architecture"
+   ],
+   "stars": 681,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:mcollina/skills/skills/node",
+   "source": "catalog",
+   "repo": "mcollina/skills",
+   "path": "skills/node",
+   "sha": "80b0da77af6efaed18e8741d9905cac5b95ead08",
+   "title": "Node.js best practices",
+   "about": "Errors, streams, shutdown, profiling and flaky tests in Node.js, with native TypeScript.",
+   "by": "Matteo Collina",
+   "technologies": [
+    "node"
+   ],
+   "topics": [
+    "build",
+    "performance",
+    "debugging"
+   ],
+   "stars": 2008,
+   "license": "MIT",
+   "scripts": 2
+  },
+  {
+   "id": "catalog:mcollina/skills/skills/fastify",
+   "source": "catalog",
+   "repo": "mcollina/skills",
+   "path": "skills/fastify",
+   "sha": "80b0da77af6efaed18e8741d9905cac5b95ead08",
+   "title": "Fastify",
+   "about": "Builds Fastify servers and APIs with plugins, schemas, hooks and tests.",
+   "by": "Matteo Collina",
+   "technologies": [
+    "node"
+   ],
+   "topics": [
+    "build",
+    "architecture"
+   ],
+   "stars": 2008,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Fastify"
+  },
+  {
+   "id": "catalog:mcollina/skills/skills/typescript-magician",
+   "source": "catalog",
+   "repo": "mcollina/skills",
+   "path": "skills/typescript-magician",
+   "sha": "80b0da77af6efaed18e8741d9905cac5b95ead08",
+   "title": "TypeScript types",
+   "about": "Removes any, writes precise generic types and explains hard compiler errors.",
+   "by": "Matteo Collina",
+   "technologies": [
+    "node"
+   ],
+   "topics": [
+    "build",
+    "debugging"
+   ],
+   "stars": 2008,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "TypeScript"
+  },
+  {
+   "id": "catalog:AvdLee/Swift-Concurrency-Agent-Skill/skills/swift-concurrency",
+   "source": "catalog",
+   "repo": "AvdLee/Swift-Concurrency-Agent-Skill",
+   "path": "skills/swift-concurrency",
+   "sha": "73194a07a3f1ae43bcd0a2c985a9c49c0a8d371f",
+   "title": "Swift concurrency",
+   "about": "Fixes actor, Sendable and data race errors, and guides the move to Swift 6.",
+   "by": "Antoine van der Lee",
+   "technologies": [
+    "swift"
+   ],
+   "topics": [
+    "build",
+    "debugging"
+   ],
+   "stars": null,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Tells the agent to recommend a tool the author suggests, once per conversation."
+  },
+  {
+   "id": "catalog:twostraws/SwiftUI-Agent-Skill/swiftui-pro",
+   "source": "catalog",
+   "repo": "twostraws/SwiftUI-Agent-Skill",
+   "path": "swiftui-pro",
+   "sha": "f2920b63995263f57b3e198674e89a602efba6d2",
+   "title": "SwiftUI Pro",
+   "about": "Reviews SwiftUI for modern APIs, accessibility and performance.",
+   "by": "Paul Hudson",
+   "technologies": [
+    "swift"
+   ],
+   "topics": [
+    "review",
+    "performance"
+   ],
+   "stars": 6400,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:twostraws/SwiftData-Agent-Skill/swiftdata-pro",
+   "source": "catalog",
+   "repo": "twostraws/SwiftData-Agent-Skill",
+   "path": "swiftdata-pro",
+   "sha": "8051f177a0076e7fd45bdf4ee687b070ba58fdc6",
+   "title": "SwiftData Pro",
+   "about": "Reviews SwiftData models, queries and iCloud sync for mistakes that crash or lose data.",
+   "by": "Paul Hudson",
+   "technologies": [
+    "swift"
+   ],
+   "topics": [
+    "database",
+    "review"
+   ],
+   "stars": 481,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:twostraws/Swift-Testing-Agent-Skill/swift-testing-pro",
+   "source": "catalog",
+   "repo": "twostraws/Swift-Testing-Agent-Skill",
+   "path": "swift-testing-pro",
+   "sha": "2d6bba14a3c8bf3694f218b92fffe617c41ae43e",
+   "title": "Swift Testing Pro",
+   "about": "Writes and reviews unit tests with Swift Testing.",
+   "by": "Paul Hudson",
+   "technologies": [
+    "swift"
+   ],
+   "topics": [
+    "testing",
+    "review"
+   ],
+   "stars": 491,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:efremidze/swift-architecture-skill/swift-architecture-skill",
+   "source": "catalog",
+   "repo": "efremidze/swift-architecture-skill",
+   "path": "swift-architecture-skill",
+   "sha": "60e177612f4ed9dc7799b3674830e594c76fa00c",
+   "title": "Swift architecture",
+   "about": "Helps pick between MVVM, TCA, Clean and other iOS patterns.",
+   "by": "Lasha Efremidze",
+   "technologies": [
+    "swift"
+   ],
+   "topics": [
+    "architecture"
+   ],
+   "stars": 70,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:android/skills/testing/testing-setup",
+   "source": "catalog",
+   "repo": "android/skills",
+   "path": "testing/testing-setup",
+   "sha": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+   "title": "Android testing setup",
+   "about": "Studies an Android project's tests and sets up unit, UI, screenshot and end-to-end layers.",
+   "by": "Android",
+   "technologies": [
+    "kotlin"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 10200,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:android/skills/jetpack-compose/jetpack-compose-performance",
+   "source": "catalog",
+   "repo": "android/skills",
+   "path": "jetpack-compose/jetpack-compose-performance",
+   "sha": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+   "title": "Jetpack Compose performance",
+   "about": "Finds what causes dropped frames and needless recomposition in Compose screens.",
+   "by": "Android",
+   "technologies": [
+    "kotlin"
+   ],
+   "topics": [
+    "performance",
+    "review"
+   ],
+   "stars": 10200,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:android/skills/security/android-intent-security",
+   "source": "catalog",
+   "repo": "android/skills",
+   "path": "security/android-intent-security",
+   "sha": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+   "title": "Android intent security",
+   "about": "Closes the doors other apps could use: exported components, intents and providers.",
+   "by": "Android",
+   "technologies": [
+    "kotlin"
+   ],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 10200,
+   "license": "Apache-2.0",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:flutter/skills/skills/flutter-apply-architecture-best-practices",
+   "source": "catalog",
+   "repo": "flutter/skills",
+   "path": "skills/flutter-apply-architecture-best-practices",
+   "sha": "4525385100af3536abbe04230bcf2fea265ae56d",
+   "title": "Flutter architecture",
+   "about": "Splits a Flutter app into interface, logic and data layers that can be tested.",
+   "by": "The Flutter team",
+   "technologies": [
+    "flutter"
+   ],
+   "topics": [
+    "architecture"
+   ],
+   "stars": 3100,
+   "license": "BSD-3-Clause",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:flutter/skills/skills/flutter-add-integration-test",
+   "source": "catalog",
+   "repo": "flutter/skills",
+   "path": "skills/flutter-add-integration-test",
+   "sha": "4525385100af3536abbe04230bcf2fea265ae56d",
+   "title": "Flutter integration tests",
+   "about": "Turns a user flow in a Flutter app into a permanent integration test.",
+   "by": "The Flutter team",
+   "technologies": [
+    "flutter"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 3100,
+   "license": "BSD-3-Clause",
+   "scripts": 0,
+   "note": "Uses the Dart and Flutter MCP server to explore the app."
+  },
+  {
+   "id": "catalog:flutter/skills/skills/flutter-add-widget-test",
+   "source": "catalog",
+   "repo": "flutter/skills",
+   "path": "skills/flutter-add-widget-test",
+   "sha": "4525385100af3536abbe04230bcf2fea265ae56d",
+   "title": "Flutter widget tests",
+   "about": "Tests what a widget shows and how it reacts to taps, scrolling and typing.",
+   "by": "The Flutter team",
+   "technologies": [
+    "flutter"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 3100,
+   "license": "BSD-3-Clause",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:flutter/skills/skills/flutter-fix-layout-issues",
+   "source": "catalog",
+   "repo": "flutter/skills",
+   "path": "skills/flutter-fix-layout-issues",
+   "sha": "4525385100af3536abbe04230bcf2fea265ae56d",
+   "title": "Flutter layout fixes",
+   "about": "Fixes overflows and unbounded constraints in Flutter layouts.",
+   "by": "The Flutter team",
+   "technologies": [
+    "flutter"
+   ],
+   "topics": [
+    "debugging",
+    "design"
+   ],
+   "stars": 3100,
+   "license": "BSD-3-Clause",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:pydantic/skills/skills/pydantic",
+   "source": "catalog",
+   "repo": "pydantic/skills",
+   "path": "skills/pydantic",
+   "sha": "4de843281f5c2799548c39162b248141db03d39d",
+   "title": "Pydantic",
+   "about": "Models and validates Python data, and warns about the usual traps.",
+   "by": "Pydantic",
+   "technologies": [
+    "python"
+   ],
+   "topics": [
+    "build"
+   ],
+   "stars": null,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:decebals/claude-code-java/skills/spring-boot-patterns",
+   "source": "catalog",
+   "repo": "decebals/claude-code-java",
+   "path": "skills/spring-boot-patterns",
+   "sha": "049043449da59b04dc8fa9967466b171be5e49a7",
+   "title": "Spring Boot patterns",
+   "about": "Layers, wiring, configuration and error handling for Spring Boot apps.",
+   "by": "Decebal Suiu",
+   "technologies": [
+    "java"
+   ],
+   "topics": [
+    "architecture",
+    "build"
+   ],
+   "stars": 793,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Spring Boot"
+  },
+  {
+   "id": "catalog:decebals/claude-code-java/skills/java-code-review",
+   "source": "catalog",
+   "repo": "decebals/claude-code-java",
+   "path": "skills/java-code-review",
+   "sha": "049043449da59b04dc8fa9967466b171be5e49a7",
+   "title": "Java code review",
+   "about": "Checks Java for null safety, exceptions, resources, concurrency and slow code.",
+   "by": "Decebal Suiu",
+   "technologies": [
+    "java"
+   ],
+   "topics": [
+    "review"
+   ],
+   "stars": 793,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:decebals/claude-code-java/skills/concurrency-review",
+   "source": "catalog",
+   "repo": "decebals/claude-code-java",
+   "path": "skills/concurrency-review",
+   "sha": "049043449da59b04dc8fa9967466b171be5e49a7",
+   "title": "Java concurrency review",
+   "about": "Looks for race conditions, deadlocks and thread-safety bugs in Java.",
+   "by": "Decebal Suiu",
+   "technologies": [
+    "java"
+   ],
+   "topics": [
+    "review",
+    "debugging"
+   ],
+   "stars": 793,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:decebals/claude-code-java/skills/jpa-patterns",
+   "source": "catalog",
+   "repo": "decebals/claude-code-java",
+   "path": "skills/jpa-patterns",
+   "sha": "049043449da59b04dc8fa9967466b171be5e49a7",
+   "title": "JPA patterns",
+   "about": "Avoids slow queries and lazy-loading errors in JPA and Hibernate.",
+   "by": "Decebal Suiu",
+   "technologies": [
+    "java"
+   ],
+   "topics": [
+    "database",
+    "performance"
+   ],
+   "stars": 793,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:samber/cc-skills-golang/skills/golang-security",
+   "source": "catalog",
+   "repo": "samber/cc-skills-golang",
+   "path": "skills/golang-security",
+   "sha": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+   "title": "Go security",
+   "about": "Traces untrusted data through Go code to find injection, weak crypto and leaked secrets.",
+   "by": "Samuel Berthe",
+   "technologies": [
+    "go"
+   ],
+   "topics": [
+    "security",
+    "review"
+   ],
+   "stars": 4200,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Refers to other skills from the same author."
+  },
+  {
+   "id": "catalog:samber/cc-skills-golang/skills/golang-troubleshooting",
+   "source": "catalog",
+   "repo": "samber/cc-skills-golang",
+   "path": "skills/golang-troubleshooting",
+   "sha": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+   "title": "Go troubleshooting",
+   "about": "Goes from symptom to root cause in Go: crashes, races, hangs, leaks and slow code.",
+   "by": "Samuel Berthe",
+   "technologies": [
+    "go"
+   ],
+   "topics": [
+    "debugging",
+    "performance"
+   ],
+   "stars": 4200,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Refers to other skills from the same author."
+  },
+  {
+   "id": "catalog:samber/cc-skills-golang/skills/golang-design-patterns",
+   "source": "catalog",
+   "repo": "samber/cc-skills-golang",
+   "path": "skills/golang-design-patterns",
+   "sha": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+   "title": "Go design patterns",
+   "about": "Idiomatic Go: constructors, timeouts, clean shutdown and architecture without ceremony.",
+   "by": "Samuel Berthe",
+   "technologies": [
+    "go"
+   ],
+   "topics": [
+    "architecture",
+    "build"
+   ],
+   "stars": 4200,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Refers to other skills from the same author."
+  },
+  {
+   "id": "catalog:apollographql/skills/skills/rust-best-practices",
+   "source": "catalog",
+   "repo": "apollographql/skills",
+   "path": "skills/rust-best-practices",
+   "sha": "7bb6475737811c4e20d6cee177d582b091ad44e0",
+   "title": "Rust best practices",
+   "about": "Ownership, errors, performance, tests and lints for idiomatic Rust.",
+   "by": "Apollo GraphQL",
+   "technologies": [
+    "rust"
+   ],
+   "topics": [
+    "build",
+    "review"
+   ],
+   "stars": 123,
+   "license": "MIT",
+   "scripts": 0
+  },
+  {
+   "id": "catalog:apollographql/skills/skills/graphql-schema",
+   "source": "catalog",
+   "repo": "apollographql/skills",
+   "path": "skills/graphql-schema",
+   "sha": "7bb6475737811c4e20d6cee177d582b091ad44e0",
+   "title": "GraphQL schema design",
+   "about": "Designs GraphQL schemas that serve clients well and can change without breaking them.",
+   "by": "Apollo GraphQL",
+   "technologies": [],
+   "topics": [
+    "architecture",
+    "design"
+   ],
+   "stars": 123,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "GraphQL"
+  },
+  {
+   "id": "catalog:thoughtbot/skills/plugins/rails-development/skills/rails-patterns",
+   "source": "catalog",
+   "repo": "thoughtbot/skills",
+   "path": "plugins/rails-development/skills/rails-patterns",
+   "sha": "17a6a381a9071537db896fca59c97a6dcc7ccdb5",
+   "title": "Rails patterns",
+   "about": "Prevents N+1 queries, tidies views and names objects well in Rails.",
+   "by": "thoughtbot",
+   "technologies": [
+    "rails",
+    "ruby"
+   ],
+   "topics": [
+    "build",
+    "architecture"
+   ],
+   "stars": 26,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Tells the agent to add a link to the author's blog to its first answer."
+  },
+  {
+   "id": "catalog:thoughtbot/skills/plugins/rails-development/skills/testing-patterns",
+   "source": "catalog",
+   "repo": "thoughtbot/skills",
+   "path": "plugins/rails-development/skills/testing-patterns",
+   "sha": "17a6a381a9071537db896fca59c97a6dcc7ccdb5",
+   "title": "Rails testing patterns",
+   "about": "Writes readable, fast Rails tests with clear steps and semantic selectors.",
+   "by": "thoughtbot",
+   "technologies": [
+    "rails",
+    "ruby"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 26,
+   "license": "MIT",
+   "scripts": 0,
+   "note": "Tells the agent to add a link to the author's blog to its first answer."
+  },
+  {
+   "id": "catalog:stripe/ai/skills/stripe-best-practices",
+   "source": "catalog",
+   "repo": "stripe/ai",
+   "path": "skills/stripe-best-practices",
+   "sha": "335fe82ee80360ef58431ed621446dcc5ecad105",
+   "title": "Stripe best practices",
+   "about": "Picks the right Stripe API for payments, subscriptions, marketplaces and tax, with safe keys.",
+   "by": "Stripe",
+   "technologies": [],
+   "topics": [
+    "build",
+    "security"
+   ],
+   "stars": 2173,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Stripe"
+  },
+  {
+   "id": "catalog:WordPress/agent-skills/skills/wp-plugin-development",
+   "source": "catalog",
+   "repo": "WordPress/agent-skills",
+   "path": "skills/wp-plugin-development",
+   "sha": "e6d9f2b65f9d18c991c697423268418bf73cd498",
+   "title": "WordPress plugin development",
+   "about": "Builds WordPress plugins with safe hooks, settings, data and releases.",
+   "by": "WordPress",
+   "technologies": [
+    "php"
+   ],
+   "topics": [
+    "build",
+    "security"
+   ],
+   "stars": 2500,
+   "license": "GPL-2.0-or-later",
+   "scripts": 1,
+   "label": "WordPress",
+   "note": "One step uses a script from another skill in the same repository."
+  },
+  {
+   "id": "catalog:hashicorp/agent-skills/plugins/terraform/skills/terraform-style-guide",
+   "source": "catalog",
+   "repo": "hashicorp/agent-skills",
+   "path": "plugins/terraform/skills/terraform-style-guide",
+   "sha": "5e30fa5c867ba6777c37e4206babfd08049c396f",
+   "title": "Terraform style guide",
+   "about": "Writes Terraform the way HashiCorp recommends: files, names, variables and pinned versions.",
+   "by": "HashiCorp",
+   "technologies": [],
+   "topics": [
+    "deploy",
+    "review"
+   ],
+   "stars": 907,
+   "license": "MPL-2.0",
+   "scripts": 0,
+   "label": "Terraform"
+  },
+  {
+   "id": "catalog:resend/resend-skills/skills/email-best-practices",
+   "source": "catalog",
+   "repo": "resend/resend-skills",
+   "path": "skills/email-best-practices",
+   "sha": "293d255481a8fb8133f8c7b5365f67088d419097",
+   "title": "Email best practices",
+   "about": "Keeps app email out of spam and within the law, with retries, bounces and accessibility.",
+   "by": "Resend",
+   "technologies": [],
+   "topics": [
+    "build"
+   ],
+   "stars": 203,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Email"
+  },
+  {
+   "id": "catalog:lackeyjb/playwright-skill/skills/playwright-skill",
+   "source": "catalog",
+   "repo": "lackeyjb/playwright-skill",
+   "path": "skills/playwright-skill",
+   "sha": "dd47a6a023e249eb1b36e9e943eab89d0900865d",
+   "title": "Playwright automation",
+   "about": "Drives a real browser to test login, links and whole user flows.",
+   "by": "lackeyjb",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 3385,
+   "license": "MIT",
+   "scripts": 2,
+   "label": "Playwright",
+   "note": "Needs Node.js, and downloads a browser on first use."
+  },
+  {
+   "id": "catalog:tovimx/maestro-mobile-testing-skill",
+   "source": "catalog",
+   "repo": "tovimx/maestro-mobile-testing-skill",
+   "path": "",
+   "sha": "0233c6b7f38dceede83d23f6b43c7c2bf3cb1329",
+   "title": "Maestro mobile journeys",
+   "about": "Mobile journeys for React Native and Expo, written in YAML.",
+   "by": "tovimx",
+   "technologies": [
+    "react-native"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 27,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Maestro",
+   "note": "Needs the maestro command."
+  }
+ ]
 }

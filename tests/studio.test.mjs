@@ -9,6 +9,8 @@ import { activity, inspectFolder, installedIn } from "../scripts/studio/projects
 import { check, isPrivate } from "../scripts/studio/network.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
+import { dress, dressProject, skillsOf } from "../scripts/studio/changes.mjs";
+import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { flowOnGitHub, frontMatter, parseLink, skillsOnGitHub } from "../scripts/studio/skills.mjs";
 
 const servers = [];
@@ -269,12 +271,24 @@ test("links to GitHub", async () => {
     const text = url.includes("/commits/") ? JSON.stringify({ sha: "c".repeat(40), commit: { tree: { sha: "t" } } }) : url.includes("/git/trees/") ? JSON.stringify({ tree: Object.keys(files).map((path) => ({ type: "blob", path })) }) : files[url.split("c".repeat(40) + "/")[1]];
     return { ok: true, status: 200, text: async () => text };
   };
-  const [skill] = await skillsOnGitHub("github.com/a/b", fetcher);
+  const { skills: [skill] } = await skillsOnGitHub("github.com/a/b", fetcher);
   assert.deepEqual([skill.title, skill.repo, skill.path, skill.sha], ["X ray", "a/b", "skills/x", "c".repeat(40)]);
   const shared = await flowOnGitHub("github.com/a/b", fetcher);
   assert.equal(shared.flow.steps[4].agents[0].instructions, "From the file");
   assert.deepEqual(shared.scripts, ["run.sh"]);
   assert.ok(asked.every((url) => /^https:\/\/(api\.github|raw\.githubusercontent)\.com\//.test(url)));
+});
+
+test("every form of a link to GitHub opens the same place", () => {
+  for (const start of ["", "http://", "https://", "https://www.", "www.", "HTTPS://"]) for (const git of ["", ".git"]) for (const [end, ref, path] of [
+    ["", "HEAD", ""], ["/", "HEAD", ""], ["?tab=readme", "HEAD", ""], ["/?a=/b#c", "HEAD", ""], ["#read/me", "HEAD", ""],
+    ["/tree/main", "main", ""], ["/tree/main/", "main", ""], ["/tree/fix#12", "fix#12", ""], ["/tree/v1.2/skills/x", "v1.2", "skills/x"], ["/tree/main/skills/x/", "main", "skills/x"],
+    ["/blob/main/SKILL.md", "main", ""], ["/blob/main/a/skill.md?plain=1#L3", "main", "a"], ["/blob/main/a/flow.json#x", "main", "a"], ["/tree/main/a?b=c", "main", "a"],
+  ]) assert.deepEqual(parseLink(` ${start}github.com/some-one/my.repo${git}${end}\n`), { repo: "some-one/my.repo", ref, path }, start + git + end);
+  for (const link of [undefined, "", "github.com/a", "github.com/a/b/issues/1", "github.com/a/b/tree/", "github.com/a/b c", "github.com/a/b/tree/main/a b", "github.com/a/b?x y", "x github.com/a/b"]) assert.throws(() => parseLink(link), /Use a GitHub link/, link);
+  const long = (size) => "github.com/a/b/tree/main/".padEnd(size, "x");
+  assert.equal(parseLink(long(2000)).path.length, 1975);
+  assert.throws(() => parseLink(long(2001)), /Use a GitHub link/);
 });
 
 test("a big repository on GitHub comes a few files at a time, and stops when it is too much", async () => {
@@ -288,4 +302,85 @@ test("a big repository on GitHub comes a few files at a time, and stops when it 
   assert.deepEqual([flow.steps[0].agents.map(({ id }) => id), flow.steps[0].agents[39].instructions.length], [agents.map(({ id }) => id), 1000]);
   assert.ok(most <= 6, `${most} at once`);
   await assert.rejects(flowOnGitHub("github.com/a/b", github(200_000)), /too large/);
+});
+
+test("the community list and the ready-made flow only have complete skills, at a fixed version", () => {
+  const data = (name) => JSON.parse(readFileSync(new URL(`../studio/data/${name}`, import.meta.url), "utf8"));
+  const { skills } = data("catalog.json"), flow = cleanFlow(data("default-flow.json")), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
+  const known = (name) => [...model.match(new RegExp(`const ${name}: Record<string, string> = \\{([\\s\\S]*?)\\n\\};`))[1].matchAll(/([a-z]+|"[a-z-]+"): "/g)].map(([, id]) => id.replaceAll('"', ""));
+  const technologies = known("TECHNOLOGIES"), topics = known("TOPICS");
+  assert.equal(new Set(skills.map(({ id }) => id)).size, skills.length);
+  for (const skill of skills) {
+    assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
+    assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
+    assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
+    assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
+  }
+  for (const agent of [...flow.steps.flatMap((step) => step.agents), ...flow.bench]) {
+    const all = skillsOf(agent);
+    assert.ok(all.length, `${agent.name} has no skill`);
+    for (const { skill } of all) if (skill.repo) assert.equal(skill.sha, skills.find(({ id }) => id === skill.id)?.sha, `${agent.name}: ${skill.title}`);
+  }
+});
+
+test("more skills that make no sense are refused, in a flow, in a teammate and in what a project changes", async () => {
+  const { call } = await studio(), skill = { id: "toscanini:x", title: "X", source: "toscanini" };
+  const { flows: [flow] } = (await call("GET", "/api/state")).body;
+  const made = (await call("POST", "/api/projects", { project: { path: project({ "package.json": "{}" }), name: "Shop", areas: [], flow: flow.id } })).body;
+  const agent = flow.steps[0].agents[0];
+  for (const [more, says] of [["x", /must be a list/], [[{ ...skill, for: "Bad one" }], /technology must use/], [[{ title: "X" }], /skill id must be text/], [Array(41).fill(skill), /more than 40/]]) {
+    const wrong = { ...agent, more };
+    for (const answer of [
+      await call("PUT", `/api/flows/${flow.id}`, { rev: flow.rev, flow: { ...flow, bench: [{ ...wrong, id: "other" }] } }),
+      await call("POST", "/api/members", { member: { ...wrong, name: "Ana" } }),
+      await call("PUT", `/api/projects/${made.id}`, { rev: made.rev, project: { ...made, changes: { agents: { [agent.id]: { more } }, added: [] } } }),
+    ]) { assert.equal(answer.status, 400); assert.match(answer.body.error, says); }
+  }
+  // Taking all of them away is a choice of the project, so it is kept.
+  const saved = (await call("PUT", `/api/projects/${made.id}`, { rev: made.rev, project: { ...made, changes: { agents: { [agent.id]: { more: [] } }, added: [] } } })).body;
+  assert.deepEqual(saved.changes.agents[agent.id], { more: [] });
+});
+
+test("a large repository says how many skills it has, and shows the first ones", async () => {
+  const sha = "c".repeat(40), tree = Array.from({ length: 75 }, (_, at) => ({ type: "blob", path: `skills/s${at}/SKILL.md` }));
+  const fetcher = async (url) => ({ ok: true, status: 200, text: async () => (url.includes("/commits/") ? JSON.stringify({ sha, commit: { tree: { sha: "t" } } }) : url.includes("/git/trees/") ? JSON.stringify({ tree }) : "Hi") });
+  const { skills, total } = await skillsOnGitHub("github.com/a/b", fetcher);
+  assert.deepEqual([skills.length, total], [60, 75]);
+});
+
+test("joining the team and leaving it keep every skill, in a flow and in a project", async () => {
+  const { call } = await studio(), skill = (name) => ({ id: `toscanini:${name}`, title: name, source: "toscanini" });
+  const { flows: [flow] } = (await call("GET", "/api/state")).body, agent = flow.steps[0].agents[0], other = flow.steps[1].agents[0];
+  const all = { skill: skill("a"), skills: { swift: skill("b") }, more: [skill("c"), { ...skill("d"), for: "swift" }] };
+  const ana = (await call("POST", "/api/members", { member: { ...agent, ...all, name: "Ana" } })).body;
+  assert.deepEqual(skillsOf(ana), skillsOf({ ...agent, ...all }));
+  flow.steps[0].agents[0] = { ...agent, member: ana.id };
+  await call("PUT", `/api/flows/${flow.id}`, { rev: flow.rev, flow });
+  const made = (await call("POST", "/api/projects", { project: { path: project({ "package.json": "{}" }), name: "Shop", areas: [], flow: flow.id } })).body;
+  // In this project another agent of the flow, which has additional skills there, is Ana too.
+  await call("PUT", `/api/projects/${made.id}`, { rev: made.rev, project: { ...made, changes: { agents: { [other.id]: { member: ana.id } }, added: [] } } });
+  const look = async () => { const { flows: [saved], projects: [own], members } = (await call("GET", "/api/state")).body, flows = [dress(saved, members)], projects = [dressProject(own, members)]; return [flows[0].steps[0].agents[0], projects[0].base.steps[0].agents[0], { ...other, ...projects[0].changes.agents[other.id] }]; };
+  for (const found of await look()) assert.deepEqual([found.member, skillsOf(found)], [ana.id, skillsOf(ana)]);
+  assert.equal((await call("DELETE", `/api/members/${ana.id}`, {})).status, 200);
+  for (const found of await look()) assert.deepEqual([found.member, skillsOf(found)], ["", skillsOf(ana)]);
+});
+
+test("recognizes Angular, .NET and Elixir, beside what else is in the folder", () => {
+  const seen = (files) => inspectFolder(project(files)).areas.map(({ technology }) => technology).sort();
+  assert.deepEqual(seen({ "package.json": '{"dependencies":{"@angular/core":"20"}}' }), ["angular"]);
+  for (const name of ["Shop.sln", "Shop.slnx", "Shop.csproj"]) assert.deepEqual(seen({ [name]: "" }), ["dotnet"], name);
+  assert.deepEqual(seen({ "mix.exs": "" }), ["elixir"]);
+  assert.deepEqual(seen({ "mix.exs": "", "Shop.sln": "", "package.json": '{"dependencies":{"@angular/core":"20"}}' }), ["angular", "dotnet", "elixir"]);
+});
+
+test("the page gets the skills of a repository with how many there are, and the reason when there are none", async () => {
+  const sha = "c".repeat(40), tree = [{ type: "blob", path: "skills/x/SKILL.md" }];
+  const fetcher = async (url) => ({ ok: true, status: 200, text: async () => (url.includes("/commits/") ? JSON.stringify({ sha, commit: { tree: { sha: "t" } } }) : url.includes("/git/trees/") ? JSON.stringify({ tree }) : "---\nname: x\ndescription: About x\n---\nHi") });
+  const { call } = await studio({ fetcher });
+  const { status, body } = await call("POST", "/api/github/skills", { link: "github.com/a/b" });
+  assert.equal(status, 200);
+  assert.deepEqual(body, { skills: [{ id: `github:a/b/skills/x@${"c".repeat(12)}`, title: "X", about: "About x", source: "github", repo: "a/b", path: "skills/x", sha }], total: 1 });
+  tree.pop();
+  assert.match((await call("POST", "/api/github/skills", { link: "github.com/a/b" })).body.error, /No skill in there/);
+  assert.match((await call("POST", "/api/github/skills", { link: "nowhere" })).body.error, /GitHub link/);
 });

@@ -3,11 +3,31 @@
 ## Unreleased
 
 - Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
+
+## 0.10.7
+
+- An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
+- Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
+- Studio: the community list has 113 skills, with filters by technology and by subject, and a link to suggest one.
+- Studio: a button in Flows shows the drawing of a flow.
+- The ready-made flow gives a skill to every agent. A flow you already have stays as it is.
+- A project gets copies only of the skills that count for its technologies. `toscanini update` says again which skill could not be copied.
+- A skill copy changed by hand in a project stays, with its whole folder, also after more updates and when its technology leaves the project. Before, it could be deleted or given to another skill. `--force` names every skill file it replaces or removes. The automatic update before a task says which files stayed, which skills were removed and which could not be copied.
+- Two agents can follow different versions of the same skill.
+- Studio: picking a skill opens on the community list, a search shows first the skills with that name, and one that is already there is pointed out.
+- Two agents that change code in the same step now run one after the other, as Studio says. Before, the task told the coding agent to start them at the same time.
+
+## 0.10.6
+
+- Install from npm: `npm install -g maestro-toscanini`. The package has only what a computer needs, without the server on the web and the big picture.
+- `toscanini upgrade` uses npm when no other place was given, and says where the new version comes from. `--from npm` goes back from GitHub or a file, and installing again by hand counts more than a place chosen before. Earlier versions remembered GitHub after any upgrade: on those computers, run `toscanini upgrade --from npm` once, or install from npm by hand.
+- Publishing is refused when the versions disagree, a file is not committed, or Studio's page is not built from its source: `docs/releasing.md`.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
 - Studio: an answer that takes long no longer takes back what was typed meanwhile. When something was also changed elsewhere, the page asks which one stays.
 - An agent can have at most 40 skills.
+- Limits for long requests. A link to GitHub can have at most 2,000 characters.
 - Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
 - `toscanini remove`, `update` and `doctor` use the project named in `--target=PATH`. Before, only `--target PATH` worked, and the other form changed the project of the current folder.
 - The commands of the earlier version accept `--target=PATH` too.

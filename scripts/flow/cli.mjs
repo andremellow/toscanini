@@ -1,6 +1,6 @@
 // The commands that use a flow inside a project.
 
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -40,9 +40,11 @@ function toolsFrom(value) {
   return tools;
 }
 
-function show({ changes, conflicts, problems = [] }) {
-  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md")) console.log(`  ${action.padEnd(6)} ${path}`);
-  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand; --force replaces it)`);
+/** Of a skill only SKILL.md is named, and with `force` also each file that is replaced or removed: a person may have changed it.
+    Without `force` in the options, the command does not have it for these files, so it is not offered. */
+function show({ changes, conflicts, problems = [] }, { force } = {}) {
+  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
+  for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === undefined ? "" : "; --force replaces it"})`);
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }
 
@@ -107,7 +109,7 @@ export async function initCommand(args) {
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
-    show(next);
+    show(next, values);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -155,8 +157,8 @@ export async function updateCommand(root, { dryRun, from, force }) {
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
     const useStudio = from ? from === "studio" : state === "studio";
     const next = await planned(root, useStudio ? studio : readFlow(root), store, { force });
-    if (!next.changes.length && !next.conflicts.length) console.log("This project is up to date.");
-    else show(next);
+    if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
+    show(next, { force });
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
     if (!dryRun) apply(root, next, studio);
   });
@@ -257,12 +259,15 @@ const PACKAGE = "maestro-toscanini", REPOSITORY = "github:andremellow/toscanini"
 export async function upgradeCommand(args) {
   const { values } = parseArgs({ args, options: { from: { type: "string" } }, strict: true });
   const settings = join(toscaniniHome(), "install.json"), saved = readJson(settings, {});
-  // Until the package is published by its owner, its name on npm must not be trusted.
-  const from = values.from ?? saved.source ?? "github", remote = from === "npm" || /^github(#|$)/.test(from);
+  // An upgrade writes the place after the package. A package newer than it was installed by hand, and that choice counts more.
+  const byHand = saved.source && statSync(join(packageRoot, "scripts", "toscanini.mjs")).ctimeMs > statSync(settings).mtimeMs;
+  const from = values.from ?? (byHand ? null : saved.source) ?? "npm", remote = from === "npm" || /^github(#|$)/.test(from);
   const source = remote ? from : resolve(from);
-  if (!remote && !existsSync(source)) throw new Error(`${source} is not there anymore. Use --from with the new place, or --from github.`);
+  if (!remote && !existsSync(source)) throw new Error(`${source} is not there anymore. Use --from with the new place, or --from npm.`);
+  if (byHand && !values.from && saved.source !== "npm") console.log(`Toscanini was installed again after ${saved.source} was chosen, so that choice does not count anymore. To go back to it: toscanini upgrade --from "${saved.source}"`);
+  console.log(`Installing the new version from ${source}.${source === "npm" ? "" : " To use npm instead: toscanini upgrade --from npm"}`);
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["install", "--global", ...(remote && source !== "npm" ? ["--allow-git=root"] : []), source === "npm" ? `${PACKAGE}@latest` : remote ? source.replace("github", REPOSITORY) : source], { stdio: "inherit" });
+  const result = spawnSync(npm, ["install", "--global", ...(source === "npm" ? ["--prefer-online"] : remote ? ["--allow-git=root"] : []), source === "npm" ? `${PACKAGE}@latest` : remote ? source.replace("github", REPOSITORY) : source], { stdio: "inherit" });
   if (result.error || result.status) throw new Error("npm could not install the new version. The one you had is still there.");
   write(settings, json({ ...saved, source }));
   const prefix = spawnSync(npm, ["root", "--global"], { encoding: "utf8" }).stdout?.trim();
