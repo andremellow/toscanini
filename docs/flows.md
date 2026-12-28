@@ -31,13 +31,15 @@ A task belongs to one conversation, by its session id, and the hooks look for th
 
 `toscanini task take <id>` gives an open or waiting task to this conversation, with everything that was done. Use it only for the conversation's own work, started under a wrong session or before the conversation was cleared. A task of another conversation that is working stays with it: start a new one. The old session cannot act on the task anymore, the report says who took it from whom, and Toscanini never does this by itself. A conversation with an open task cannot take a second one. `toscanini task list` shows the session of each task.
 
+Claude Code loads the agents of a project when a conversation starts or is resumed. In a conversation older than `toscanini init` they may be missing, so `toscanini task start` warns when Toscanini did not see the conversation start. If the agents are not found, resume the conversation, or start a new one and take the task there.
+
 ## What is enforced, and what is not
 
 With the hooks running:
 
 - the order of the steps, who joins each one, and where a rejection leads;
 - product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can. When Toscanini cannot read the task of the conversation, the edit is refused with the reason;
-- a verdict is read from the subagent's own last message, so the main agent cannot give it for them;
+- a verdict is read from the subagent's own last message, or from the report it hands back with Claude Code's `SubagentHandback` tool, so the main agent cannot give it for them. When both have a verdict, the first one counts;
 - a task that waits for the person goes on only after a message from them;
 - the main agent is sent back to work, up to three times in a row, when it tries to stop in the middle of a task.
 

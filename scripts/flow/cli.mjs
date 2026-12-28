@@ -183,6 +183,12 @@ function strange(root, given) {
   return given && own.length && !own.includes(given) && !tasks.readSession(root, given).seen ? own[0] : null;
 }
 
+/** Claude Code loads the agents of a project when a conversation starts or is resumed. This one may be older than the flow. */
+function unstarted(root, session) {
+  const known = tasks.readSession(root, session);
+  return Boolean(session) && !process.env.CODEX_THREAD_ID && session === process.env.CLAUDE_CODE_SESSION_ID && (!known.seen || Boolean(known.unstarted));
+}
+
 export async function taskCommand(args) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
@@ -192,9 +198,10 @@ export async function taskCommand(args) {
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
-    const note = await freshen(root), own = strange(root, values.session);
+    const note = await freshen(root), own = strange(root, values.session), early = unstarted(root, session);
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
-    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n` : "";
+    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
+      : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     return console.log(warning + note + tasks.inTurn(root, () => tasks.say(root, task)));
   }
   if (action === "skip") { tasks.inTurn(root, () => tasks.skip(root, session, rest.join(" "))); return console.log("This conversation now works without the flow, until a new task starts."); }

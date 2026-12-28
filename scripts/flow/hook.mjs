@@ -58,7 +58,9 @@ async function handle(root, input, tool) {
     const before = readSession(root, session), busy = before.task && ["open", "waiting"].includes(readTask(root, before.task)?.status);
     const note = busy ? "" : await freshen(root);
     const text = inTurn(root, () => {
-      saveSession(root, session, { ...readSession(root, session), tool, seen: new Date().toISOString() });
+      const was = readSession(root, session);
+      // A compaction is not a start: the agents of a conversation older than the flow are still not loaded.
+      saveSession(root, session, { ...was, tool, seen: new Date().toISOString(), unstarted: input.source === "compact" ? !was.seen || was.unstarted : undefined });
       const known = readSession(root, session), task = known.task && readTask(root, known.task);
       return `This project follows a Toscanini flow, in .toscanini/flow.md. The Toscanini session of this conversation is ${session}: add --session ${session} to every 'toscanini task' command.${task && ["open", "waiting"].includes(task.status) ? ` The task "${task.title}" is open. Run 'toscanini task next --session ${session}' to continue it.` : ""}${note ? ` ${note.trim()}` : ""}`;
     });
@@ -73,20 +75,30 @@ async function handle(root, input, tool) {
     if (words.trim() && !/^\s*<(task-notification|system-reminder|cross-session-message)/.test(words)) inTurn(root, () => hear(root, readTask(root, task.id), words));
     return null;
   }
+  const key = input.agent_id ?? input.agent_type;
   if (event === "SubagentStart") {
-    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[input.agent_id ?? input.agent_type] = { agent: flowAgent(input.agent_type), at: Date.now() }; store(root, fresh); });
+    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[key] = { agent: flowAgent(input.agent_type), at: Date.now() }; delete fresh.handed?.[key]; store(root, fresh); });
     return null;
   }
-  if (event === "SubagentStop") {
-    const id = flowAgent(input.agent_type), verdict = verdictIn(input.last_assistant_message), known = id && findAgent(task, id);
-    if (known && pending(task).includes(id) && !verdict && !input.stop_hook_active) return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
-    inTurn(root, () => {
-      const fresh = readTask(root, task.id);
-      delete fresh.running[input.agent_id ?? input.agent_type];
+  // In Claude Code's auto mode a subagent hands its report back with a tool, and the message of its stop can be empty or another one.
+  // Only a call made inside the subagent has its id, so the main agent cannot give a verdict this way.
+  const handing = event === "PostToolUse" && input.tool_name === "SubagentHandback" && Boolean(input.agent_id);
+  if (handing || event === "SubagentStop") {
+    const id = flowAgent(input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text);
+    return inTurn(root, () => {
+      const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
+      // The verdict of this ending is already here. The next stop of the same agent is another ending.
+      const over = !handing && before === "verdict";
+      if (known && pending(fresh).includes(id) && !verdict && !over && !(handing ? before === "asked" : input.stop_hook_active)) {
+        if (handing) { fresh.handed = { ...fresh.handed, [key]: "asked" }; store(root, fresh); }
+        return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
+      }
+      delete fresh.running[key];
+      if (!handing) delete fresh.handed?.[key];
+      if (known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true }) && handing) fresh.handed = { ...fresh.handed, [key]: "verdict" };
       store(root, fresh);
-      if (known && verdict) record(root, fresh, id, { verdict, text: String(input.last_assistant_message), witnessed: true });
+      return null;
     });
-    return null;
   }
   if (event === "Stop") {
     if (task.status === "waiting" || task.asking) return null;

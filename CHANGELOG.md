@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A verdict that a subagent hands back with Claude Code's `SubagentHandback` tool, used in auto mode, is recorded as seen. Before, the task stayed in the same step. A report handed back without a verdict is asked for one. Projects get the new hook with `toscanini update`, or by themselves with the first task after the upgrade.
+- `toscanini task start` warns when Toscanini did not see the conversation start, for example when it is older than `toscanini init`: the agents of the project may not be loaded there. It says how to go on, and stops nothing.
 - When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
 - What one step found stays in the brief until that step passes, also when another step rejects after it.
 - In a "Pick one" Build with an agent for each folder, each developer reads which findings are first for the others, and still fixes whatever they say about its own folders. A finding from an agent that checks none of their folders goes to all.

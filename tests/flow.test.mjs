@@ -2382,3 +2382,121 @@ test("a repository inside the project is not known in the report, by name, and `
   assert.match(here.next("task", "status"), /inside inner\/ during spec/, "one that was deleted in the step");
   assert.doesNotMatch(atWork(flow).turn({ clerk: "" }), /repository of its own/);
 });
+
+const handing = (flow) => {
+  const here = started(flow);
+  here.begins = (who, id = who) => here.hook("SubagentStart", { agent_type: `toscanini-${who}`, agent_id: id });
+  here.hands = (who, message, more = {}) => here.hook("PostToolUse", { tool_name: "SubagentHandback", tool_input: { message }, tool_response: "ok", agent_type: `toscanini-${who}`, agent_id: who, ...more });
+  here.stops = (who, text, more = {}) => here.hook("SubagentStop", { agent_type: `toscanini-${who}`, agent_id: who, stop_hook_active: false, ...(text === undefined ? {} : { last_assistant_message: text }), ...more });
+  here.next = () => here.ok("task", "next", "--session", "s1");
+  const id = here.ok("task", "start", "Hand", "--type", "feature", "--session", "s1").match(/tasks\/([^/]+)\/briefs/)[1];
+  here.task = () => JSON.parse(read(here.root, `.toscanini/runtime/tasks/${id}/task.json`));
+  return here;
+};
+
+test("a verdict handed back by a tool is recorded once, whatever the stop after it says", () => {
+  for (const closing of [undefined, "", "Done.", "VERDICT: APPROVE", "Broken.\nVERDICT: REJECT"]) {
+    const here = handing();
+    here.begins("clerk");
+    assert.equal(here.hands("clerk", "Broken.\nVERDICT: REJECT"), null);
+    assert.deepEqual(here.task().running, {}, "also when no stop comes");
+    assert.equal(here.stops("clerk", closing), null, `no request after: ${closing}`);
+    const { results, running } = here.task();
+    assert.deepEqual([results.clerk.verdict, results.clerk.text, results.clerk.witnessed, running], ["reject", "Broken.\nVERDICT: REJECT", true, {}]);
+  }
+});
+
+test("when the stop comes before the hand-back, the first verdict stays and nothing is asked", () => {
+  const here = handing();
+  here.begins("clerk");
+  assert.equal(here.stops("clerk", "Fine.\nVERDICT: APPROVE"), null);
+  assert.equal(here.hands("clerk", "Only the report."), null);
+  assert.equal(here.hands("clerk", "VERDICT: REJECT"), null);
+  assert.deepEqual([here.task().results.clerk.verdict, here.task().running], ["approve", {}]);
+});
+
+test("a late stop does not count in the next round, where the same agent gives a new verdict", () => {
+  const flow = small([step("build", [agent("dev", { edits: true })]), step("review", [agent("rev", { onReject: "step:build" })])]);
+  for (const again of ["hands", "stops"]) {
+    const here = handing(flow);
+    here.begins("dev"); here.hands("dev", "VERDICT: APPROVE"); here.next();
+    here.begins("rev"); here.hands("rev", "Bad.\nVERDICT: REJECT"); here.next();
+    assert.equal(here.stops("dev", "VERDICT: APPROVE"), null);
+    assert.equal(here.task().results.dev, undefined, "the stop of the first round is not a verdict of the second");
+    assert.equal(here[again]("dev", "Fixed.\nVERDICT: APPROVE"), null);
+    assert.equal(here.task().results.dev.text, "Fixed.\nVERDICT: APPROVE");
+    here.next();
+    // Its stop of the first round never came, and nothing said that it runs again.
+    if (again === "hands") assert.equal(here.hands("rev", "Good.").decision, "block");
+    else here.begins("rev");
+    assert.equal(here[again]("rev", "Good.\nVERDICT: APPROVE"), null);
+    assert.equal(here.task().results.rev.text, "Good.\nVERDICT: APPROVE");
+  }
+});
+
+test("a hand-back without a verdict is asked for one, once", () => {
+  for (const answer of ["hands", "stops"]) {
+    const here = handing();
+    here.begins("clerk");
+    const asked = here.hands("clerk", "All good.");
+    assert.deepEqual(Object.keys(asked), ["decision", "reason"]);
+    assert.equal(asked.decision, "block");
+    assert.match(asked.reason, /VERDICT: APPROVE or VERDICT: REJECT/);
+    assert.ok(here.task().running.clerk, "it is still working");
+    assert.equal(here[answer]("clerk", "All good.\nVERDICT: APPROVE"), null);
+    assert.deepEqual([here.task().results.clerk.witnessed, here.task().running], [true, {}]);
+  }
+  const here = handing();
+  here.begins("clerk"); here.hands("clerk", "All good.");
+  assert.equal(here.hands("clerk", "Still good."), null, "the tool is not refused forever");
+  assert.equal(here.stops("clerk", "").decision, "block", "the usual request of the stop");
+  assert.equal(here.stops("clerk", "", { stop_hook_active: true }), null);
+  assert.deepEqual([here.task().results, here.task().running], [{}, {}]);
+});
+
+test("only a hand-back of the subagent itself counts", () => {
+  const here = handing();
+  assert.equal(here.hands("clerk", "VERDICT: APPROVE", { agent_id: undefined }), null);
+  assert.equal(here.hands("dev", "VERDICT: APPROVE"), null, "not expected now");
+  assert.equal(here.hands("clerk", "VERDICT: APPROVE", { agent_type: "general-purpose" }), null);
+  assert.equal(here.hook("PostToolUse", { tool_name: "Agent", tool_input: { message: "VERDICT: APPROVE" }, agent_type: "toscanini-clerk", agent_id: "clerk" }), null);
+  assert.deepEqual(here.task().results, {});
+});
+
+test("the hooks of an earlier version get the hand-back with update and before a task, and what the person added stays", () => {
+  const here = started(), path = ".claude/settings.json", codex = read(here.root, ".codex/hooks.json");
+  const matchers = () => JSON.parse(read(here.root, path)).hooks.PostToolUse.map((group) => group.matcher);
+  const older = () => {
+    const settings = JSON.parse(read(here.root, path));
+    settings.hooks.PostToolUse = [{ matcher: "Bash", hooks: [{ type: "command", command: "mine.sh" }] }, { ...settings.hooks.PostToolUse.at(-1), matcher: "AskUserQuestion" }];
+    here.put(path, JSON.stringify({ ...settings, model: "x" }));
+    here.put(".toscanini/lock.json", JSON.stringify({ ...readLock(here.root), toscanini: "0.0.1" }));
+  };
+  assert.deepEqual(matchers(), ["AskUserQuestion|SubagentHandback"]);
+  for (const bring of [() => here.ok("update"), () => here.ok("task", "start", "X", "--type", "feature", "--session", "s1")]) {
+    older(); bring();
+    assert.deepEqual(matchers(), ["Bash", "AskUserQuestion|SubagentHandback"]);
+    assert.equal(JSON.parse(read(here.root, path)).model, "x");
+  }
+  assert.equal(read(here.root, ".codex/hooks.json"), codex);
+});
+
+test("a task in a conversation that was not seen starting warns that the agents may be missing", () => {
+  const here = started(), old = "33333333-aaaa-bbbb-cccc-444444444444", compact = () => here.hook("SessionStart", { source: "compact", session_id: old });
+  const start = (...more) => { const said = here.ok("task", "start", "X", "--type", "feature", ...more); here.ok("task", "cancel", "no", ...more); return said; };
+  here.env.CLAUDE_CODE_SESSION_ID = old;
+  assert.match(start(), /^Warning: Toscanini did not see this conversation start[^\n]*toscanini task take \S+-x\.\n\n/);
+  assert.match(start("--session", old), /^Warning/);
+  compact(); compact();
+  assert.match(start(), /^Warning/, "a compaction is not a start");
+  here.hook("SessionStart", { source: "resume", session_id: old });
+  assert.doesNotMatch(start(), /Warning/, "resumed");
+  compact();
+  assert.doesNotMatch(start(), /Warning/, "resumed and then compacted");
+  here.put(`.toscanini/runtime/sessions/${old}.json`, JSON.stringify({ tool: "claude", seen: "2026-01-01T00:00:00.000Z" }));
+  assert.doesNotMatch(start(), /Warning/, "seen by an earlier version");
+  here.env.CLAUDE_CODE_SESSION_ID = "";
+  assert.doesNotMatch(start("--session", "script"), /Warning/, "a script");
+  here.env.CODEX_THREAD_ID = "codex-thread";
+  assert.doesNotMatch(start(), /Warning/, "Codex");
+});
