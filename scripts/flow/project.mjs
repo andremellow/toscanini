@@ -66,7 +66,7 @@ export function projectConfig({ flow, areas = [], types = null }) {
 const HOOK = (tool) => `T="$HOME/.toscanini/bin/toscanini"; [ -x "$T" ] || T=$(command -v toscanini) || exit 0; exec "$T" hook ${tool}`;
 const ours = (group) => group.hooks?.some((hook) => /toscanini.* hook (claude|codex)$/.test(hook.command ?? ""));
 const ALLOW = "Bash(toscanini task:*)";
-const EVENTS = { claude: { PreToolUse: "Edit|Write|MultiEdit|NotebookEdit", PostToolUse: "AskUserQuestion" }, codex: { PreToolUse: "apply_patch|Edit|Write" } };
+const EVENTS = { claude: { PreToolUse: "Edit|Write|MultiEdit|NotebookEdit", PostToolUse: "AskUserQuestion|SubagentHandback" }, codex: { PreToolUse: "apply_patch|Edit|Write" } };
 
 function settings(text, tool, on) {
   let value = {};
