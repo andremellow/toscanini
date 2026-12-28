@@ -8,7 +8,7 @@ import { git, inside } from "../flow/common.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { runFrom } from "./runs.mjs";
+import { refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -129,7 +129,7 @@ export function pastTask({ id: project }, id, projects) {
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
+const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -142,11 +142,13 @@ export function collect(store) {
   });
   return news;
 }
-/** The tasks with a record here, and the ones Studio kept from before or from another computer. */
+/** The tasks with a record here, and the ones Studio kept from before or from another computer. `shared` is how many went to the account
+    with their texts. */
 export function allTasks(store) {
-  const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = ({ project, id }) => `${project} ${id}`;
-  const known = new Set(here.map(keyOf)), alive = new Set(projects.map(({ id }) => id));
-  return { tasks: [...here, ...store.runs().map(fromRun).filter((task) => alive.has(task.project) && !known.has(keyOf(task)))].sort(newestFirst), misses: store.misses().filter(({ project }) => alive.has(project)) };
+  const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = (project, id) => `${project} ${refOf(id)}`;
+  const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.runs(), misses = store.misses().filter(({ project }) => alive.has(project));
+  const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), ids = new Map(tasks.map(({ project, id }) => [keyOf(project, id), id]));
+  return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: ids.get(keyOf(miss.project, miss.run)) ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length };
 }
 export function oneTask(store, project, id) {
   const projects = placed(store), own = projects.find((item) => item.id === project), here = own && isId(id) && pastTask(own, id, projects);

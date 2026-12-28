@@ -22,7 +22,7 @@ const DEFAULT_PORT = 4400;
 // Where the page waits for news, once the person has an account.
 const LISTENING = "https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com";
 const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
-const STORED = ["flows", "projects", "members", "lessons", "kept"];
+const STORED = ["flows", "projects", "members", "lessons", "kept", "texts"];
 
 const NOT_SAVED = "This is too large to save";
 /** What went wrong inside is for the log of the server, not for whoever asked. */
@@ -74,6 +74,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         if (!task) throw new NotFound("This task is not kept anymore");
         return task;
       },
+      "PUT /api/texts": async ({ input }) => { if (!web && input.on === true) await sync.now().catch(() => {}); sync.texts(input.on === true); return {}; },
       "GET /api/found": () => ({ folders: installedIn(folders(), userHome) }),
       "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
       "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),

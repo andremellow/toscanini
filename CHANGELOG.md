@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
+- History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
+- Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.
 - Studio fills the screen it is on. The flow grows until it fits the window, in width and in height, and on a big monitor the whole page is drawn larger. The buttons in the corner of the flow zoom in and out, and so does pinching on a trackpad, or scrolling with ⌘ or Ctrl held. Drag an empty part of the flow to move around, and press Fit to see all of it again.
