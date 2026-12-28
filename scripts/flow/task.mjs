@@ -315,10 +315,10 @@ const usesTests = (flow) => flow.steps.some((step) => [step, ...step.agents].som
 /** As the project says now: the answer of the agent, or a change of the person, can come while the task goes on. */
 function testsOf(root, task) { try { return readFlow(root).tests; } catch { return task.tests; } }
 /** The paths a check is about, inside the folders of one agent when it has its own. */
-function inFolders(files, dirs) {
+function inFolders(files, dirs, all = dirs) {
   const paths = files.length ? files.map(about) : ["."];
   if (!dirs) return paths;
-  return dirs.flatMap((dir) => { const top = folder(dir), mine = paths.filter((path) => folder(path).startsWith(top)); return mine.length ? mine : [dir]; });
+  return dirs.flatMap((dir) => { const top = folder(dir), mine = paths.filter((path) => folder(path).startsWith(top) && !all.some((other) => folder(other).length > top.length && folder(path).startsWith(folder(other)))); return mine.length ? mine : [dir]; });
 }
 /** Asks the coding agent how the tests run, when nobody said it yet: once for the project, and once more for places the answer left out.
     It never holds the task. Without an answer nothing runs there, and the report says so. */
@@ -338,7 +338,7 @@ function fixer(task) {
 /** What the flow runs on one side of a step, for the step and for each agent that joined. */
 function checksOf(root, task, step, joined, side, own = task.folders) {
   const real = task.git ? Object.keys(changed(root, task) ?? {}) : [], files = side === "after" && real.length ? real : [...(task.planned ?? []).flatMap((file) => planned(root, file)), ...real];
-  const agents = joined.map((id) => findAgent(task, id)).map((agent) => { const dirs = own?.[agent.id] ?? null; return { around: agent[side], from: agent.name, dirs: { tests: inFolders(files, dirs), check: dirs ?? [""] } }; });
+  const agents = joined.map((id) => findAgent(task, id)).map((agent) => { const dirs = own?.[agent.id] ?? null; return { around: agent[side], from: agent.name, dirs: { tests: inFolders(files, dirs, Object.values(own ?? {}).flat()), check: dirs ?? [""] } }; });
   return checksFor(root, [...agents, { around: step[side], from: step.name, dirs: { tests: inFolders(files), check: [""] } }], testsOf(root, task));
 }
 /** The checks that come after this step and after the next ones, as far as it can be known who will join them. */
@@ -876,7 +876,7 @@ Change nothing meanwhile, and do not run it yourself. Run this again now. It wai
   }
   if (task.needs === "learn") {
     const { places } = task.asked, saved = { areas: task.areas, tests: testsOf(root, task) };
-    return `${where}. ${places ? `Nobody said how the tests of ${few(places.map((path) => `\`${path}\``))} run.` : "Toscanini runs the tests of this project in this flow, and nobody said yet how they run."}
+    return `${where}. ${places ? `Nobody said how the tests of ${few(places.map((path) => (path === "." ? "this project" : `\`${path}\``)))} run.` : "Toscanini runs the tests of this project in this flow, and nobody said yet how they run."}
 
 ${question(saved, "toscanini task learn")}
 
@@ -888,7 +888,7 @@ Then go on, also if you could not find out. The report will say that nothing ran
 Look at the project, without changing anything, and name the files or folders you expect to change, existing or new. End a new folder with "/":
   toscanini task files <path> [<path>...]${flag}${task.areas.length ? `
 
-The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, tell the person. They add it in Toscanini Studio, in the project's settings, under "Technologies, by folder", and it counts from the next task.` : ""}`;
+The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, say it with toscanini task learn "<folder> | <technologies> | <test command>". It counts from the next task.` : ""}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
   for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];

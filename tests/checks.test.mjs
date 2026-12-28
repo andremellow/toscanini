@@ -133,13 +133,13 @@ test("the instructions before and after are in the agent's file, the step's firs
 });
 
 test("runs the tests of a folder as somebody said, or of the closest one around it, in any language", () => {
-  const top = mkdtempSync(join(tmpdir(), "toscanini-tests-")); for (const dir of ["web", "api"]) mkdirSync(join(top, dir));
+  const top = mkdtempSync(join(tmpdir(), "toscanini-tests-")); for (const dir of ["web", "api", "docs"]) mkdirSync(join(top, dir));
   const tests = [{ dir: "/", command: "zork check" }, { dir: "api/", command: "blub test | cat" }, { dir: "docs", command: "" }, { dir: "gone", command: "x" }];
   const run = (paths, known = tests) => checksFor(top, [{ around: { tests: true }, from: "Build", dirs: { tests: paths, check: [""] } }], known);
   const of = (...paths) => run(paths).checks.map(({ dir, command }) => [dir, command]);
   assert.deepEqual(of("web/src/a.zk", "api/x"), [["", "zork check"], ["api", "blub test | cat"]]);
   assert.deepEqual(of("api"), [["api", "blub test | cat"]]); assert.deepEqual(of("apis/a"), [["", "zork check"]]);
-  assert.deepEqual(of("gone/a"), []); assert.deepEqual(run(["docs/a.md"]).none, [{ dir: "docs", from: "Build" }]);
+  assert.deepEqual(of("gone/a"), [["", "zork check"]], "a folder that is not there says nothing"); assert.deepEqual(run(["docs/a.md"]).none, [{ dir: "docs", from: "Build" }]);
   assert.deepEqual(of("."), [["", "zork check"], ["api", "blub test | cat"]], "the whole project");
   assert.deepEqual(run(["web/a", "api/b"], tests.slice(1)).none, [{ dir: "", from: "Build", unknown: ["web/a"] }]);
   assert.deepEqual(checksFor(top, [{ around: { tests: true, check: "lint" }, from: "Dev", dirs: { tests: ["api"], check: ["gone/", "web/"] } }], tests).checks.map(({ dir, command }) => [dir, command]), [["api", "blub test | cat"], ["web", "lint"]]);

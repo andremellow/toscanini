@@ -3,6 +3,7 @@
 
 import { statSync } from "node:fs";
 import { cleanCommand, isId } from "../studio/flow.mjs";
+import { withoutSecrets } from "../studio/runs.mjs";
 import { inside } from "./common.mjs";
 import { folder } from "./join.mjs";
 
@@ -24,14 +25,19 @@ export function testsFor(tests, paths) {
 }
 
 /** One answer for each folder: "<folder> | <technologies> | <test command>". Only the first two bars count: a command can have more. */
-export function parseAnswers(root, texts) {
+export function parseAnswers(root, texts, known = []) {
   const answers = texts.map((text) => {
     const [dir, technologies, ...rest] = text.trim().split(SPLIT), command = text.trim().replace(/^[^|]*\|[^|]*\|?\s*/, "");
     if (!dir || technologies === undefined || !rest.length) throw new Error(`"${text}" needs three parts: "<folder> | <technologies> | <test command>". Use "/" for the whole project, and "-" for what it does not have.`);
     const path = place(dir);
-    if (path.split("/").includes("..") || (path && !statSync(inside(root, path.slice(0, -1)), { throwIfNoEntry: false })?.isDirectory())) throw new Error(`There is no folder "${dir}" in this project`);
+    if (path.split("/").includes("..") || (path && !statSync(inside(root, path.slice(0, -1)), { throwIfNoEntry: false })?.isDirectory())) {
+      // One that was renamed or taken away can still be in the list.
+      if (known?.some((test) => place(test.dir) === path)) return { dir: path, gone: true };
+      throw new Error(`There is no folder "${dir}" in this project`);
+    }
     const named = NOTHING.test(technologies) ? [] : technologies.split(/[\s,]+/).filter(Boolean).map((name) => name.toLowerCase());
     for (const name of named) if (!isId(name)) throw new Error(`"${name}" is not a name for a technology: use lowercase letters, digits and "-", such as c-sharp`);
+    if (withoutSecrets(command) !== command) throw new Error("This command seems to have a password or a key in it, and it goes into the repository. Leave it out, and let the command read it from where the project keeps it");
     return { dir: path || "/", technologies: named, command: NOTHING.test(command) ? "" : cleanCommand(command) };
   });
   if (new Set(answers.map(({ dir }) => dir)).size !== answers.length) throw new Error("Say each folder only once. For two commands in one folder, join them with &&");
@@ -41,17 +47,20 @@ export function parseAnswers(root, texts) {
 /** Puts the answers with what was known. The person may have corrected something in Studio, so a technology that is there stays, and so does
     a command that somebody says is not needed: otherwise an agent could turn the tests off by itself. */
 export function learned({ areas, tests }, answers) {
-  const kept = [], known = tests ?? [], next = { areas: [...areas], tests: [...known] };
-  for (const { dir, technologies, command } of answers) {
+  const kept = [], replaced = [], known = tests ?? [], next = { areas: [...areas], tests: [...known] };
+  for (const { dir, technologies, command, gone } of answers) {
+    if (gone) { next.tests = next.tests.filter((test) => place(test.dir) !== place(dir)); replaced.push(`\`${dir}\` is out of the list, because the folder is not there`); continue; }
     const here = areas.filter((area) => place(area.dir) === place(dir)).map(({ technology }) => technology).filter((name) => name !== "other");
     if (!here.length && technologies.length) next.areas = [...next.areas.filter((area) => place(area.dir) !== place(dir)), ...technologies.map((technology) => ({ dir, technology }))];
     else if (technologies.length && [...technologies].sort().join() !== [...here].sort().join()) kept.push(`\`${dir}\` stays as ${here.join(", ")}, and not ${technologies.join(", ")}`);
     const before = closest(known, place(dir));
     if (!command && before?.command) { kept.push(`the tests of \`${dir}\` stay as \`${before.command}\``); continue; }
+    const old = known.find((test) => place(test.dir) === place(dir));
+    if (old?.command && old.command !== command) replaced.push(`the tests of \`${dir}\` were \`${old.command}\``);
     next.tests = [...next.tests.filter((test) => place(test.dir) !== place(dir)), { dir, command }];
   }
   next.tests.sort((a, b) => place(a.dir).localeCompare(place(b.dir)));
-  return { ...next, kept };
+  return { ...next, kept, replaced };
 }
 
 export const testLines = (tests) => tests.map(({ dir, command }) => `- \`${shownDir(dir)}\`: ${command ? `\`${command}\`` : "no tests"}`).join("\n");
@@ -62,5 +71,5 @@ export function question({ areas, tests }, run = "toscanini learn") {
   return `Look at the project, without changing anything: its README, what runs on each pull request, and its own files. Find how its tests run, all of them, once, without waiting for changes. Do not guess, and do not run them. Then answer with one text for each folder that has its own way:
   ${run} "<folder> | <technologies> | <test command>" ["<folder> | ..." ...]
 
-Use "/" for the whole project. The command runs inside that folder, and a folder that is not here uses the closest one around it. Technologies are plain names, for example "gleam". Put "-" where there are no tests or no technology. If a program is started another way on this computer, such as in a container, write the command that works here.${guess.length ? `\n\nFolders that Toscanini saw, to check: ${guess.join(", ")}.` : ""}${tests?.length ? `\n\nWhat it knows today:\n${testLines(tests)}` : ""}`;
+Use "/" for the whole project. The command runs inside that folder, and a folder that is not here uses the closest one around it. Technologies are plain names, for example "gleam". Put "-" where there are no tests or no technology. If a program is started another way on this computer, such as in a container, write the command that works here. No passwords, keys or full paths of this computer: this goes into the repository. Give each command to the folder it is about, and not with "cd" or "--prefix".${guess.length ? `\n\nFolders that Toscanini saw, to check: ${guess.join(", ")}.` : ""}${tests?.length ? `\n\nWhat it knows today:\n${testLines(tests)}` : ""}`;
 }

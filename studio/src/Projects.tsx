@@ -109,6 +109,7 @@ function EditProject({ project, owned, onClose, onSave, onRemove }: { project: P
   const [tests, setTests] = useState(project.tests);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState("");
+  const places = (tests ?? []).map(({ dir }) => dir.trim().replace(/^(\.?\/+)+|\/+$/g, "")), twice = new Set(places).size !== places.length;
   if (asking) return <Confirm title={`Take ${project.name} out of Studio?`} action="Take out" onClose={() => setAsking(false)} onYes={() => { setAsking(false); onRemove().catch((error) => setProblem(messageOf(error))); }}>The folder stays as it is. {owned ? "The flow made only for it goes with it." : "What you changed in the flow only for it goes with it."} So does what your team learned only there.</Confirm>;
   return (
     <Dialog title={project.name} onClose={onClose}>
@@ -116,8 +117,8 @@ function EditProject({ project, owned, onClose, onSave, onRemove }: { project: P
         <label className="stack">Name<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <h3>Technologies, by folder</h3><Areas areas={areas} onChange={setAreas} />
         <h3>Tests, by folder</h3><TestsBy tests={tests} onChange={setTests} />
-        <Problem>{problem}</Problem>
-        <div className="row foot"><button className="solid" disabled={!name.trim()}>Save</button><span className="space" /><button type="button" className="link" onClick={() => setAsking(true)}>Take out of Studio</button></div>
+        <Problem>{problem || (twice ? "Two test commands are for the same folder. Join them with &&, or change one folder." : "")}</Problem>
+        <div className="row foot"><button className="solid" disabled={!name.trim() || twice}>Save</button><span className="space" /><button type="button" className="link" onClick={() => setAsking(true)}>Take out of Studio</button></div>
       </form>
     </Dialog>
   );

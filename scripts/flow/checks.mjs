@@ -60,15 +60,16 @@ export const sameCheck = ({ dir, command }) => `${dir} ${command}`;
 /** What to run for some places: `places` has, for each, what the flow says there and the folders or files it is about. `tests` is what the agent
     said of each folder of the project. `none` says where nothing runs, and `unknown` in it has the paths nobody spoke of. */
 export function checksFor(root, places, tests) {
-  const all = new Map(), none = [];
+  // An answer about a folder that is not there says nothing: the task may have taken it away, and then the one around it counts.
+  const all = new Map(), none = [], there = (dir) => { try { return !dir || existsSync(inside(root, dir)); } catch { return false; } };
+  const known = (tests ?? []).filter(({ dir }) => there(folder(dir).slice(0, -1)));
   for (const { around, from, dirs } of places) {
     const add = (check) => { if (!all.has(sameCheck(check))) all.set(sameCheck(check), { ...check, from }); };
     if (around?.tests) {
-      const found = testsFor(tests ?? [], dirs.tests);
+      const found = testsFor(known, dirs.tests);
       for (const { dir, command } of found.tests) {
         const at = folder(dir).slice(0, -1);
-        // A folder that is not there, because the task took it away, has nothing to check.
-        if (!command) none.push({ dir: at, from }); else if (!at || existsSync(inside(root, at))) add({ command, dir: at });
+        if (command) add({ command, dir: at }); else none.push({ dir: at, from });
       }
       if (found.unknown.length) none.push({ dir: "", from, unknown: found.unknown });
     }

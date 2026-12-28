@@ -77,6 +77,8 @@ export function cleanCommand(value) {
 export function cleanTests(value) {
   const tests = list(value, "test commands", 200).map((test) => ({ dir: text(String(test?.dir ?? ""), "folder", 1000), command: cleanCommand(test.command) }));
   if (tests.some(({ dir }) => dir.split(/[\\/]/).includes(".."))) throw new Error("A folder of the tests is outside the project");
+  const places = tests.map(({ dir }) => dir.replace(/^(\.?\/+)+|\/+$/g, "").replace(/^\.$/, ""));
+  if (new Set(places).size !== places.length) throw new Error("Each folder has its tests only once. For two commands, join them with &&");
   return tests;
 }
 export function cleanAround(value) {

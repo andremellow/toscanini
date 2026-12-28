@@ -7,7 +7,7 @@ import { connectWith } from "../studio/link.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { learned, parseAnswers } from "./learn.mjs";
-import { apply, checkRuntime, compare, flowDigest, leftovers, plan, projectConfig, putFlow, readFlow, readLock } from "./project.mjs";
+import { apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
 import { technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
@@ -55,27 +55,46 @@ export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
 
 const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
 
-/** Keeps what the coding agent said about the project, in Studio and in the repository. Gives what it knew and stays, in words. */
+/** An answer about the tests can be only in the repository: a teammate brought it, or Studio could not be opened when it was given. Studio takes
+    it when it has none, or the next change there would erase it. Gives the project as it is then. */
+export function takeAnswers(store, root, project) {
+  const here = project && readFlow(root);
+  if (!project || project.tests || !here.tests) return project;
+  const state = compare(root, studioConfig(store, project)), last = lastApplied(root), known = project.areas.map(({ dir }) => dir);
+  const saved = store.saveProject(project.id, { ...project, tests: here.tests, areas: [...project.areas, ...here.areas.filter(({ dir }) => !known.includes(dir))] }, project.rev, true);
+  const mine = flowDigest(here), studio = flowDigest(studioConfig(store, saved)), { tests: _, ...before } = here;
+  if (mine === studio) remember(root, { project: mine, studio });
+  else if (state === "project") remember(root, { ...last, studio });
+  // Only the answer is new in the repository, so what changed in Studio is all that is left to bring.
+  else if (state === "both" && last && [here.areas, here.areas.filter(({ dir }) => known.includes(dir))].some((areas) => flowDigest({ ...before, areas }) === last.project)) remember(root, { ...last, project: mine });
+  return saved;
+}
+
+/** Keeps what the coding agent said about the project, in the repository and in Studio. Gives, in words, what did not change and what did. */
 export async function learn(root, texts) {
-  const answers = parseAnswers(root, texts);
-  let kept;
-  const put = (config) => { const { areas, tests, kept: said } = learned(config, answers); kept = said; return { ...config, areas, tests }; };
+  const put = (config, known = config) => { const { areas, tests, kept, replaced } = learned(known, parseAnswers(root, texts, known.tests)); return { config: { ...config, areas, tests }, kept, replaced }; };
+  let said = put(readFlow(root)), here = false;
   try {
     await withStudio(async (store) => {
-      const project = studioProject(store, root), studio = project && studioConfig(store, project), state = compare(root, studio);
+      const project = takeAnswers(store, root, studioProject(store, root)), state = compare(root, project && studioConfig(store, project));
       if (state === "both") throw Object.assign(new Error("The flow is different in Studio and in this repository, so nothing was kept. The person chooses one first: toscanini update --from studio, or toscanini update --from project"), { final: true });
-      if (!["same", "studio"].includes(state)) return bring(root, put(readFlow(root)), store, studio);
-      const { areas, tests } = put(project), saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), config = studioConfig(store, saved);
-      await bring(root, config, store, config);
+      // What the person corrected in Studio counts, also before it is here.
+      if (project) said = put(readFlow(root), project);
+      const last = lastApplied(root);
+      putFlow(root, said.config); here = true;
+      if (!project) { await bring(root, said.config, store, null); said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
+      const saved = store.saveProject(project.id, { ...project, areas: said.config.areas, tests: said.config.tests }, project.rev, true), studio = studioConfig(store, saved);
+      await bring(root, state === "project" ? said.config : studio, store, studio);
+      if (state === "project") remember(root, { ...last, studio: flowDigest(studio) });
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
     });
   } catch (error) {
     if (error.final) throw error;
-    // Codex keeps commands away from the home folder. The repository has it then, and Studio takes nothing from there by itself.
-    putFlow(root, put(readFlow(root)));
-    kept.push(`it is only in this repository, because Toscanini could not open Studio (${error.message})`);
+    // Codex keeps commands away from the home folder. The repository has it then, and Studio takes it when it can.
+    if (!here) putFlow(root, said.config);
+    said.kept.push(`it is only in this repository for now, because Studio did not take it (${error.message})`);
   }
-  return kept;
+  return said;
 }
 
 /** Before a task: take the flow from Studio if it changed there. A problem here never stops the work. */
@@ -94,7 +113,8 @@ export async function freshen(root) {
     return checkedLately(root) ? "" : `Note: Toscanini could not check Studio for changes (${error.message}). This task uses the flow in the repository.\n\n`;
   }
 }
-async function freshenNow(store, root, project) {
+async function freshenNow(store, root, found) {
+  const project = takeAnswers(store, root, found);
   if (!project) return "";
   const studio = studioConfig(store, project), state = compare(root, studio);
   keepLessons(root, store.projectFlow(project.id));

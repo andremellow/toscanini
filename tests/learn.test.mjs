@@ -1,12 +1,12 @@
 // What the coding agent says about a project: technologies and test commands, in any language.
 import assert from "node:assert/strict";
-import { chmodSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { learned, parseAnswers } from "../scripts/flow/learn.mjs";
 import { cleanProject, cleanTests, keepAround } from "../scripts/studio/flow.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
-import { FILES, read, small, started } from "./checks-place.mjs";
+import { agent, FILES, flowOf, read, small, started, step } from "./checks-place.mjs";
 
 // A language that does not exist, so nothing in Toscanini can know it.
 const ZORK = { "app.zk": "one\n", "zorkfile": "", "check": "#!/bin/sh\nif grep -q BAD app.zk; then echo '1 zork broken'; exit 1; fi\n" };
@@ -103,6 +103,61 @@ test("where Studio cannot be opened, the answer stays in the repository", () => 
   assert.match(here.ok("learn", "/ | zork | ./check"), /only in this repository/);
   here.env.TOSCANINI_HOME = home;
   assert.deepEqual(saved(here).tests, [{ dir: "/", command: "./check" }]);
-  assert.match(here.begin(), /`\.\/check`/, "the next task does not lose it");
   assert.match(here.ok("doctor"), /Everything is in place/);
+  // A change of the person in Studio, meanwhile, does not erase it, and is not a conflict.
+  studio(here, (store, project) => store.saveProject(project.id, { ...project, types: ["bug-fix", "feature"] }, project.rev, true));
+  assert.match(here.begin(), /`\.\/check`/, "the next task does not lose it");
+  assert.deepEqual([saved(here).types, saved(here).tests], [["bug-fix", "feature"], [{ dir: "/", command: "./check" }]]);
+  assert.deepEqual(studio(here, (_, { tests }) => tests), saved(here).tests);
+});
+
+test("an answer that came with the repository goes into Studio, also when the flow of the repository is another one", () => {
+  for (const command of [["learn", "sub | - | true"], ["update"]]) {
+    const here = started(small(), { ...FILES, "sub/a": "" }, null), flow = saved(here);
+    flow.flow.name = "Of the team"; flow.tests = [{ dir: "/", command: "npm test" }];
+    writeFileSync(join(here.root, ".toscanini/flow.json"), JSON.stringify(flow, null, "\t"));
+    here.ok(...command);
+    assert.equal(studio(here, (_, { tests }) => tests)[0].command, "npm test");
+    assert.deepEqual([saved(here).flow.name, saved(here).tests[0].command], ["Of the team", "npm test"]);
+  }
+});
+
+test("a flow.json with other spaces takes the answer too", () => {
+  const here = started(small(), FILES, null), path = join(here.root, ".toscanini/flow.json");
+  writeFileSync(path, JSON.stringify(saved(here), null, "\t").replaceAll("\n", "\r\n"));
+  assert.match(here.ok("learn", "/ | - | npm test"), /`npm test`/);
+  assert.deepEqual([saved(here).tests, studio(here, (_, { tests }) => tests)], Array(2).fill([{ dir: "/", command: "npm test" }]));
+  writeFileSync(path, JSON.stringify(saved(here)));
+  assert.match(here.ok("learn", "/ | - | node suite.cjs"), /`node suite\.cjs`\nReplaced, so tell the person: the tests of `\/` were `npm test`/);
+});
+
+test("init with another flow keeps the answer that is in the repository", () => {
+  const here = started();
+  rmSync(here.env.TOSCANINI_HOME, { recursive: true });
+  const store = openStore(here.env.TOSCANINI_HOME); try { store.createFlow({ ...small(), name: "Other" }); } finally { store.close(); }
+  assert.doesNotMatch(here.ok("init", "--flow", "Other", "--yes"), /For the coding agent, now/);
+  assert.deepEqual([saved(here).tests, studio(here, (_, { tests }) => tests)], Array(2).fill([{ dir: "/", command: "npm test" }]));
+});
+
+test("a folder the task takes away leaves its tests to the one around it, and can leave the list", () => {
+  const here = started(small(), { ...FILES, "old/a": "" }, ["/ | - | npm test", "old | - | true"]);
+  here.begin(); here.ok("task", "files", "old", "--session", "s1"); here.answers("yes", "--go-on");
+  rmSync(join(here.root, "old"), { recursive: true });
+  assert.match(here.work("dev"), /`npm test`, which now does `node suite\.cjs`/);
+  assert.match(here.ok("task", "learn", "old | - | -"), /`old\/` is out of the list/);
+  assert.deepEqual(saved(here).tests, [{ dir: "/", command: "npm test" }]);
+});
+
+test("an agent of the top folder leaves the tests of the others to them", () => {
+  const picked = (id, technology) => agent(id, { edits: true, when: { technologies: [technology] }, before: { tests: true } });
+  const here = started(flowOf(step("build", [picked("back", "php"), picked("front", "react")], { mode: "pick-one" })), { "composer.json": "{}", "a.php": "", "web/package.json": '{"dependencies":{"react":"1"}}', "web/b": "" }, ["/ | - | top", "web | - | side"]);
+  here.begin(); const text = here.ok("task", "files", "a.php", "web/b", "--session", "s1");
+  assert.match(text, /`top` \(asked for by back\)/); assert.match(text, /`side` in `web\/` \(asked for by front\)/);
+});
+
+test("a command with a secret in it is refused, and so are two for one folder", () => {
+  const here = started(small(), FILES, null);
+  assert.match(here.no("learn", "/ | - | DATABASE_URL=postgres://u:p4ssw0rd@db/x npm test"), /password or a key/);
+  assert.equal(saved(here).tests, undefined);
+  assert.throws(() => cleanTests([{ dir: "/", command: "a" }, { dir: "./", command: "b" }]), /only once/);
 });

@@ -265,7 +265,8 @@ export function ignored(root, paths) {
 
 // What each side had when this computer last wrote the project. They differ after the person kept the repository's flow.
 const memory = () => join(toscaniniHome(), "applied.json");
-function remember(root, value) {
+export const lastApplied = (root) => { const applied = readJson(memory(), {}); return applied[root] ?? applied[mainCheckout(root)] ?? null; };
+export function remember(root, value) {
   locked(join(toscaniniHome(), "locks"), () => write(memory(), json({ ...readJson(memory(), {}), [root]: value })));
 }
 
@@ -281,8 +282,7 @@ export function compare(root, fromStudio) {
   if (!fromStudio) return "none";
   const here = flowDigest(readFlow(root)), there = flowDigest(fromStudio);
   if (here === there) return "same";
-  const applied = readJson(memory(), {});
-  const last = applied[root] ?? applied[mainCheckout(root)];
+  const last = lastApplied(root);
   if (!last?.studio) return "both";
   if (last.studio === there) return "project";
   // An older version wrote the flow with fewer fields, and remembered it that way.

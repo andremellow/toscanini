@@ -16,7 +16,7 @@ import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink } from "../studio/runs.mjs";
 import { question, testLines } from "./learn.mjs";
-import { adopt, bring, freshen, learn, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, bring, freshen, learn, takeAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
 
@@ -109,7 +109,7 @@ export async function initCommand(args) {
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null, tests: project?.tests });
+      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null, tests: project?.tests ?? (here ? readFlow(root).tests : undefined) });
       return { project, flow, config };
     };
     const { project, flow, config } = look();
@@ -129,8 +129,7 @@ export async function initCommand(args) {
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
     const saved = !pick ? project ?? adopt(store, root, config)
-      : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev, true)
-      : store.useProject({ path: root, flow: pick, areas: config.areas });
+      : ((made) => store.saveProject(made.id, { ...made, flow: pick, base: flow, changes: {}, ...(config.tests ? { tests: config.tests } : {}) }, made.rev, true))(project ?? store.useProject({ path: root, flow: pick, areas: config.areas }));
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
@@ -162,7 +161,7 @@ function retireClassic(root) {
 
 export async function updateCommand(root, { dryRun, from, force }) {
   await withStudio(async (store) => {
-    const project = studioProject(store, root), studio = project && studioConfig(store, project), state = compare(root, studio);
+    const project = dryRun ? studioProject(store, root) : takeAnswers(store, root, studioProject(store, root)), studio = project && studioConfig(store, project), state = compare(root, studio);
     if (from && !["studio", "project"].includes(from)) throw new Error("--from accepts studio or project");
     if (from === "studio" && !studio) throw new Error("This project is not in Studio on this computer. Run 'toscanini init'.");
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
@@ -177,8 +176,8 @@ export async function updateCommand(root, { dryRun, from, force }) {
 /** What the coding agent says about the project, or the question for it when there is no answer yet. */
 export async function learnCommand(root, texts, own = "toscanini learn") {
   if (!texts.length) return console.log(question(readFlow(root), own));
-  const kept = await learn(root, texts), { tests } = readFlow(root);
-  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests)}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
+  const { kept, replaced } = await learn(root, texts), { tests } = readFlow(root);
+  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
 }
 
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow

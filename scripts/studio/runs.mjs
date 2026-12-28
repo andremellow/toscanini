@@ -29,7 +29,7 @@ const SECRETS = [
   // Long, with capitals, small letters and numbers mixed: no word and no Git id is like that.
   [/(?<![\w/.+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{28,}(?![\w/.])/g, "[secret]"],
 ];
-const withoutSecrets = (text) => SECRETS.reduce((left, [secret, instead]) => left.replace(secret, instead), text);
+export const withoutSecrets = (text) => SECRETS.reduce((left, [secret, instead]) => left.replace(secret, instead), text);
 /** An address without who enters, and without what looks like a secret in it. The rest stays: it can be all that tells one comment from another. */
 export function plainLink(link) {
   if (!link) return "";
