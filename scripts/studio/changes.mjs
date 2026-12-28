@@ -13,14 +13,14 @@ export function applyChanges(base, changes) {
   if (!layout) return { ...base, steps: base.steps.map((step) => ({ ...step, agents: pick(step.agents.map((agent) => agent.id)) })), bench: pick(base.bench.map((agent) => agent.id)) };
   const steps = layout.steps.map((step) => ({ ...step, agents: pick(step.agents) }));
   const bench = pick(layout.bench);
-  const arrived = (agent) => !layout.seen.includes(agent.id);
+  const seen = new Set(layout.seen), arrived = (agent) => !seen.has(agent.id);
   base.steps.forEach((step, at) => {
     const fresh = pick(step.agents.filter(arrived).map((agent) => agent.id));
     if (!fresh.length) return;
     const here = steps.find((other) => other.id === step.id);
     if (here) { here.agents = [...here.agents, ...fresh]; return; }
-    const before = base.steps.slice(0, at).map((other) => steps.findIndex((mine) => mine.id === other.id));
-    steps.splice(Math.max(-1, ...before) + 1, 0, { ...step, agents: fresh });
+    const before = new Set(base.steps.slice(0, at).map((other) => other.id));
+    steps.splice(steps.findLastIndex((mine, place) => before.has(mine.id) && steps.findIndex((other) => other.id === mine.id) === place) + 1, 0, { ...step, agents: fresh });
   });
   bench.push(...pick(base.bench.filter(arrived).map((agent) => agent.id)));
   // A step left empty because the global flow dropped it and its agents goes too. One the project emptied stays.
