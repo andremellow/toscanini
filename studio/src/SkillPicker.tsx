@@ -43,7 +43,9 @@ export function SkillPicker({ state, chosen, inUse = false, onChoose }: { state:
   const topics = tally(byStars.filter(forTechnology).map((skill) => skill.topics)).toSorted(([a], [b]) => topicName(a).localeCompare(topicName(b)));
   const all: Skill[] = tab === "used" ? used.map(({ skill }) => ({ ...skill, about: aboutOf(skill) })) : tab === "computer" ? state.skills : tab === "catalog" ? byStars.filter((skill) => forTechnology(skill) && forTopic(skill)) : found;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = all.filter((skill) => words.every((word) => searched(skill).includes(word)));
+  // The ones with the words in their name come first, and the others keep their order.
+  const named = (skill: Skill) => words.every((word) => skill.title.toLowerCase().includes(word));
+  const list = all.filter((skill) => words.every((word) => searched(skill).includes(word))).toSorted((a, b) => Number(named(b)) - Number(named(a)));
   const filtered = !!(technology || topic);
   async function look() {
     setBusy(true); setProblem(""); setFound([]);

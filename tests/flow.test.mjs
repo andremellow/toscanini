@@ -1344,3 +1344,13 @@ test("a copy that stayed behind without a connection, and is then changed, stays
   await update(root, web, [reader("two", at("a")), reader("one", at("b"))]);
   assert.deepEqual([folderOf(root, "one"), within(root, "ui"), within(root, folderOf(root, "two"))], ["ui", whole("a", { "SKILL.md": "Mine.\n" }), whole("a")]);
 }));
+
+test("agents that change code run one after the other, and the others at the same time", () => {
+  const here = place(), pair = (step, edits) => ({ ...step, agents: step.agents.map((item) => ({ ...item, edits })) });
+  here.studio((store) => store.createFlow(small([pair(step("build", [agent("one"), agent("two")]), true), pair(step("review", [agent("three"), agent("four")]), false)])));
+  here.ok("init", "--flow", "Small", "--yes");
+  assert.match(read(here.root, ".toscanini/flow.md"), /build\n\nThese agents run one after the other\.[\s\S]*review\n\nThese agents run at the same time\./);
+  assert.match(here.ok("task", "start", "Go", "--type", "feature", "--session", "s1"), /Start these agents now, one after the other in this order/);
+  here.says("one", "VERDICT: APPROVE"); here.says("two", "VERDICT: APPROVE");
+  assert.match(here.ok("task", "next", "--session", "s1"), /Start these agents now, at the same time/);
+});

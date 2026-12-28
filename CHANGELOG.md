@@ -10,7 +10,8 @@
 - A project gets copies only of the skills that count for its technologies. `toscanini update` says again which skill could not be copied.
 - A skill copy changed by hand in a project stays, with its whole folder, also after more updates and when its technology leaves the project. Before, it could be deleted or given to another skill. `--force` names every skill file it replaces or removes. The automatic update before a task says which files stayed, which skills were removed and which could not be copied.
 - Two agents can follow different versions of the same skill.
-- Studio: picking a skill opens on the community list.
+- Studio: picking a skill opens on the community list, a search shows first the skills with that name, and one that is already there is pointed out.
+- Two agents that change code in the same step now run one after the other, as Studio says. Before, the task told the coding agent to start them at the same time.
 - Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
 - The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
 - `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.

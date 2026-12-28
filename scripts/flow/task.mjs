@@ -11,7 +11,7 @@ import { isId, slugify } from "../studio/flow.mjs";
 import { agentsIn, canBlock, joining, technologiesOf, whyOut } from "./join.mjs";
 import { digest, git, inside, json, locked, PREFIX, readJson, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
-import { codexName } from "./render.mjs";
+import { codexName, inTurn as oneByOne } from "./render.mjs";
 
 const ROUNDS = 3;
 const runtime = (root, name) => inside(root, `${RUNTIME}/${name}`);
@@ -344,7 +344,7 @@ Look at the project, without changing anything, and name the files or folders yo
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];
   return `${where}. Task: ${task.title}
 ${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}
-Start ${agents.length > 1 ? "these agents now, at the same time, each one" : "this agent now"} as a subagent${task.tool === "codex" ? ', with agent_type and task_name both set to the name below and fork_turns set to "none"' : " with this exact name"}:
+Start ${agents.length > 1 ? `these agents now, ${oneByOne(agents) ? "one after the other in this order, waiting for each to finish before the next" : "at the same time"}, each one` : "this agent now"} as a subagent${task.tool === "codex" ? ', with agent_type and task_name both set to the name below and fork_turns set to "none"' : " with this exact name"}:
 ${agents.map((agent) => `- ${task.tool === "codex" ? codexName(agent.id) : PREFIX + agent.id}${task.tool ? "" : ` (${codexName(agent.id)} in Codex)`} — tell it to read ${relative(task.id, `briefs/${agent.id}.md`)} first, then add the person's request in their words and any file they pointed to`).join("\n")}
 ${task.out.length ? `\nStaying out: ${task.out.map((item) => `${findAgent(task, item.agent).name} (${item.why})`).join("; ")}.\n` : ""}${task.findings.length ? "\nThe task came back to this step. The brief has what must be fixed.\n" : ""}
 Do not add your own opinion of the work, and do not do it yourself. When ${agents.length > 1 ? "all of them have" : "it has"} finished:

@@ -55,10 +55,13 @@ function rejects(flow, agent) {
   return step ? `the task goes back to ${line(step.name)}` : "stop and ask the person";
 }
 
+/** Two agents that change code never work at the same time, or one would write over the other. Studio says the same. */
+export const inTurn = (agents) => agents.filter((agent) => agent.edits).length > 1;
+
 export function flowText(flow, { types }) {
   const steps = flow.steps.map((step, at) => [
     `## ${at + 1}. ${line(step.name)}`,
-    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first." : step.agents.length > 1 ? "These agents run at the same time." : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
+    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first." : step.agents.length > 1 ? `These agents run ${inTurn(step.agents) ? "one after the other" : "at the same time"}.` : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
     ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${PREFIX}${agent.id}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.\n  - If it rejects: ${rejects(flow, agent)}.`),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));

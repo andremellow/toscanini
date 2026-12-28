@@ -81,13 +81,14 @@ export function TechSelect({ label, taken, onPick }: { label: string; taken: str
   return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 
-export function ChangeSkill({ state, agent, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; onClose: () => void; onPick: (skill: Skill) => void }) {
-  const [skill, setSkill] = useState<Skill | null>(null);
+/** `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
+export function ChangeSkill({ state, agent, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
+  const [skill, setSkill] = useState<Skill | null>(null), there = !!skill && !fits(skill);
   return (
     <Dialog title={`Pick a skill for ${agent.name}`} onClose={onClose}>
       <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
       <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
-      <div className="row foot end-row"><button type="button" className="solid" disabled={!skill} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
+      <div className="row foot end-row"><span className="quiet" role="status">{there && `${agent.name} already has this skill.`}</span><button type="button" className="solid" disabled={!skill || there} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
     </Dialog>
   );
 }
