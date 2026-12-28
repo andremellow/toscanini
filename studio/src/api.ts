@@ -14,6 +14,15 @@ export type State = {
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
 export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null }>;
+export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
+/** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now. */
+export type Visit = {
+  step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; worked: number; waited: number;
+  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number }[];
+  out: { id: string; why: string }[]; answers: { words: string; go: string }[];
+};
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][] };
+export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string };
 export type Incoming = { flow: Flow; scripts: string[] };
 
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */
@@ -44,6 +53,8 @@ export const api = {
   news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
   pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
   activity: () => call<Activity>("GET", "/api/activity"),
+  history: () => call<{ tasks: PastTask[] }>("GET", "/api/history"),
+  pastTask: ({ id, project }: { id: string; project: string }) => call<PastTaskDetail>("GET", `/api/history/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
   createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),

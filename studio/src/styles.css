@@ -172,9 +172,26 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .check { display: flex; align-items: center; gap: 12px; padding: 8px 0; } .check input { width: 18px; height: 18px; } .check strong { font-weight: 600; }
 .areas { display: grid; gap: 6px; margin-top: 8px; justify-items: start; } .areas .row { width: 100%; }
 
+/* What already ran: the list of tasks, the path of one of them, and the same path over the drawing of its flow. */
+.page.history { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 32px; max-width: 1360px; } .history aside { display: grid; gap: 12px; align-content: start; } .history aside ul { display: grid; gap: 4px; list-style: none; } .history section { min-width: 0; }
+.past { display: grid; gap: 3px; width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 12px; background: none; text-align: left; font-size: 13px; } .past:hover { background: var(--soft); } .past[aria-pressed="true"] { border-color: var(--ink); background: #fff; } .past strong { font-weight: 600; overflow-wrap: anywhere; }
+.marks { display: flex; align-items: center; gap: 8px; font-size: 12px; } .marks > span:first-child { display: flex; flex-wrap: wrap; gap: 3px; } .marks .quiet { font-size: 12px; } .marks i { width: 12px; height: 6px; border-radius: 3px; background: #0b7a5c; } .marks i.back { background: #cc420c; } .marks i:is(.open, .waiting) { background: var(--blue); } .marks i.cancelled { background: #8a8a92; }
+.came-back { color: #a33a08; font-weight: 500; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 8px 0 20px; font-size: 13px; } .status { padding: 2px 10px; border-radius: 11px; background: #e4ebff; color: #1d44a8; font-weight: 500; } .status.finished { background: #dff3ec; color: #0b6149; } .status.cancelled { background: #ededf0; color: var(--quiet); }
+.trail { overflow-x: auto; margin: -4px -4px 0; padding: 4px; } .trail > div { position: relative; } .trail > div > * { position: absolute; } .trail > div > svg { inset: 0; width: 100%; height: 100%; overflow: visible; }
+.trail g { stroke: #a5a5ad; stroke-width: 1.5; cursor: pointer; } .trail g.went-back { stroke: #cc420c; } .trail g.shown { stroke: var(--blue); stroke-width: 3; } .trail g.went-back.shown { stroke: #cc420c; } .trail .wide { stroke: transparent; stroke-width: 18; pointer-events: stroke; }
+.visit { display: block; padding: 0 10px; border: 1px solid #d0d0d5; border-radius: 12px; background: #fff; text-align: left; font-size: 13px; } .visit.sent-back { border-color: #cc420c; } .visit.shown { border-color: var(--blue); box-shadow: 0 0 0 1.5px var(--blue); } .visit.sent-back.shown { border-color: #cc420c; box-shadow: 0 0 0 1.5px #cc420c; }
+.visit .line { align-items: center; height: 34px; } .visit .line strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .visit .quiet { flex: none; font-size: 12px; }
+.ran-agent { display: flex; align-items: center; gap: 6px; height: 24px; } .ran-agent > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .verdict { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 8px; color: #fff; } .verdict.good { background: #0b7a5c; } .verdict.bad { background: #cc420c; }
+.you { display: inline-block; max-width: 100%; margin-top: 3px; height: 18px; padding: 0 8px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 11px; font-weight: 500; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawing.over { max-height: none; margin-top: 20px; padding: 4px 12px 6px; border-radius: 16px; background: var(--soft); overflow-x: auto; } .drawing.over :is(.mode, .your-ok, .head .quiet) { display: none; } .sub.bad { color: #a33a08; }
+.way { stroke: var(--blue); stroke-width: 3; } .way.back-way { stroke: #cc420c; } .node.touched { border-color: var(--blue); box-shadow: 0 0 0 1.5px var(--blue); } .node.touched.back-way { border-color: #cc420c; box-shadow: 0 0 0 1.5px #cc420c; }
+.said { display: grid; gap: 8px; margin-top: 20px; font-size: 13px; } .said details { padding: 8px 14px; border: 1px solid #eaeaec; border-radius: 12px; } .said summary { display: flex; align-items: center; gap: 8px; cursor: pointer; } .said summary strong, .said blockquote strong { font-weight: 600; } .said summary .quiet { margin-left: auto; } .said details p { max-height: 340px; margin: 8px 0 4px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; } .said blockquote { margin: 0; padding: 8px 14px; border-radius: 12px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { display: grid; padding: 0; list-style: none; } .steps li { display: grid; justify-items: center; } .steps p { padding: 6px; } .steps .visit { width: 100%; padding: 4px 14px 10px; } .steps .end { width: 88px; }
+
 @media (max-width: 900px) {
   .flow.with-panel { flex-direction: column; } .panel { position: static; width: auto; flex: none; height: auto; }
-  .two, .page.team { grid-template-columns: 1fr; } .reader { position: static; max-height: none; }
+  .two, .page.team, .page.history { grid-template-columns: minmax(0, 1fr); } .reader { position: static; max-height: none; }
   .projects > li { grid-template-columns: 1fr; } .starts { grid-template-columns: 1fr 1fr; }
 }
 /* A phone. The flow goes from top to bottom (Column.tsx), the agent covers the screen, and everything is big enough for a finger. */

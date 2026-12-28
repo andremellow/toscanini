@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { request } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,8 @@ import { createStudio } from "../scripts/studio.mjs";
 import { activity, inspectFolder, installedIn } from "../scripts/studio/projects.mjs";
 import { applyChanges } from "../scripts/studio/changes.mjs";
 import { slugify } from "../scripts/studio/flow.mjs";
+import { answer, cancel, move, record, save, start } from "../scripts/flow/task.mjs";
+import { history, pastTask } from "../scripts/studio/history.mjs";
 import { check, isPrivate } from "../scripts/studio/network.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
@@ -459,4 +462,159 @@ test("the page gets the skills of a repository with how many there are, and the 
   tree.pop();
   assert.match((await call("POST", "/api/github/skills", { link: "github.com/a/b" })).body.error, /No skill in there/);
   assert.match((await call("POST", "/api/github/skills", { link: "nowhere" })).body.error, /GitHub link/);
+});
+
+test("history tells the way a task took, also in another working copy, and keeps the flow of that day", async () => {
+  const { call } = await studio(), path = realpathSync(project({ "package.json": "{}", ".gitignore": ".toscanini/runtime/\n" }));
+  const agent = (id, more = {}) => ({ id, name: id, color: "#112233", face: "plain", about: "", skill: null, skills: {}, when: { technologies: null, globs: null, skips: [] }, onReject: "ask", edits: false, instructions: "", rules: [], ...more });
+  const flow = cleanFlow({ schemaVersion: 1, name: "Flow", types: [{ id: "feature", name: "Feature" }], steps: [
+    { id: "plan", name: "Plan", approval: true, agents: [agent("planner")] },
+    { id: "build", name: "Build", agents: [agent("dev", { edits: true }), agent("ios", { edits: true })] },
+    { id: "review", name: "Review", agents: [agent("reviewer", { onReject: "step:build" })] },
+  ], bench: [] });
+  mkdirSync(join(path, ".toscanini"));
+  writeFileSync(join(path, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow, areas: [], types: null }));
+  const git = (...args) => assert.equal(spawnSync("git", ["-C", path, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).status, 0);
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "x");
+  const copy = `${path}-copy`;
+  git("worktree", "add", "-q", copy);
+  const made = (await call("POST", "/api/projects", { project: { name: "P", path, areas: [] } })).body.id;
+  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [] });
+
+  let task = start(copy, { title: "Login", type: "feature" });
+  const say = (id, verdict, text = "Fine") => record(copy, task, id, { verdict, text: `${text}\nVERDICT: ${verdict.toUpperCase()}`, witnessed: true });
+  say("planner", "approve"); task = move(copy, task);
+  assert.equal(task.status, "waiting");
+  assert.equal((await call("GET", `/api/history/${task.id}?project=${made}`)).body.visits[0].question, "approval");
+  task = answer(copy, task, "Go ahead", { go: "on" });
+  say("dev", "approve"); say("ios", "approve"); task = move(copy, task);
+  say("reviewer", "reject", "P1: broken"); task = move(copy, task);
+  say("dev", "approve"); say("ios", "approve"); task = move(copy, task);
+  say("reviewer", "approve"); task = move(copy, task);
+  assert.equal(task.status, "finished");
+
+  // Set the clock of the record: Plan 1 min and 2 of waiting, Build 5 and then 3, Review 4.
+  const file = join(copy, ".toscanini/runtime/tasks", task.id, "task.json"), kept = JSON.parse(readFileSync(file, "utf8")), at = (minute) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
+  kept.started = at(0); kept.answers[0].at = at(3); kept.finished = at(30);
+  const set = (entry, end, ...results) => { entry.at = at(end); results.forEach((minute, index) => { entry.results[index].at = at(minute); }); };
+  set(kept.history[0], 3, 1); set(kept.history[1], 11, 8, 11); set(kept.history[2], 15, 15); set(kept.history[3], 20, 18, 20); set(kept.history[4], 30, 30);
+  writeFileSync(file, JSON.stringify(kept));
+
+  const [head] = (await call("GET", "/api/history")).body.tasks;
+  assert.deepEqual([head.title, head.type, head.project, head.status, head.marks], ["Login", "Feature", made, "finished", ["passed", "passed", "back", "passed", "passed"]]);
+  const past = (await call("GET", `/api/history/${task.id}?project=${made}`)).body;
+  assert.deepEqual(past.visits.map(({ step, state, to, worked, waited }) => [step, state, to, worked / 60_000, waited / 60_000]), [["plan", "passed", undefined, 1, 2], ["build", "passed", undefined, 8, 0], ["review", "back", "build", 4, 0], ["build", "passed", undefined, 5, 0], ["review", "passed", undefined, 10, 0]]);
+  assert.deepEqual(past.visits[1].agents.map(({ id, took }) => [id, took / 60_000]), [["dev", 5], ["ios", 3]], "agents in turn do not count the time of each other");
+  assert.deepEqual([past.visits[2].agents[0].text, past.visits[0].answers], ["P1: broken", [{ words: "Go ahead", go: "on" }]]);
+  assert.equal(past.flow.steps.length, 3);
+
+  // The flow of the project may change later. The task keeps its own.
+  writeFileSync(join(copy, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: { ...flow, steps: flow.steps.slice(1) }, areas: [], types: null }));
+  assert.deepEqual((await call("GET", `/api/history/${task.id}?project=${made}`)).body.flow, flow);
+
+  // A working copy that is a project by itself keeps its tasks, and they are not told twice.
+  const apart = (await call("POST", "/api/projects", { project: { name: "Copy", path: copy, areas: [] } })).body.id;
+  assert.deepEqual((await call("GET", "/api/history")).body.tasks.map(({ project }) => project), [apart]);
+  // One that is not a project belongs to the main copy only.
+  const third = `${path}-third`;
+  git("worktree", "add", "-q", "--detach", third);
+  const projects = [{ id: "a-copy", path: copy }, { id: "main", path }];
+  assert.equal(history(projects).length, 1);
+  const other = start(third, { title: "Third", type: "feature" });
+  await new Promise((done) => setTimeout(done, 5));
+  const fresh = [{ id: "a-copy", path: `${copy}/.` }, { id: "main", path: `${path}/.` }];
+  assert.deepEqual(history(fresh).map(({ title, project }) => [title, project]).sort(), [["Login", "a-copy"], ["Third", "main"]]);
+  assert.equal(pastTask(fresh[0], other.id, fresh), null);
+  assert.equal(pastTask(fresh[1], other.id, fresh).title, "Third");
+  assert.deepEqual(history([fresh[0]]).map(({ project }) => project), ["a-copy", "a-copy"]);
+  await call("DELETE", `/api/projects/${apart}`, {});
+
+  // A record that is broken, or that points out of the project, does not hide the others or get read.
+  mkdirSync(join(path, ".toscanini/runtime/tasks/broken"), { recursive: true });
+  writeFileSync(join(path, ".toscanini/runtime/tasks/broken/task.json"), "{");
+  assert.equal((await call("GET", "/api/history")).body.tasks.length, 1);
+  for (const bad of ["broken", "nothing", "..%2f..", task.id.slice(1)]) assert.ok((await call("GET", `/api/history/${bad}?project=${made}`)).status >= 400);
+  assert.equal((await call("GET", `/api/history/${task.id}?project=other`)).status, 404);
+});
+
+/** A project with one flow, whose tasks really go through the engine. */
+function flowProject() {
+  const agent = (id, more = {}) => ({ id, name: id, color: "#112233", face: "plain", about: "", skill: null, skills: {}, when: { technologies: null, globs: null, skips: [] }, onReject: "step:build", edits: false, instructions: "", rules: [], ...more });
+  const flow = cleanFlow({ schemaVersion: 1, name: "Flow", types: [{ id: "feature", name: "Feature" }, { id: "fix", name: "Fix" }], steps: [
+    { id: "plan", name: "Plan", approval: true, agents: [agent("planner", { onReject: "ask" }), agent("designer", { onReject: "ask", when: { technologies: null, globs: null, skips: ["feature"] } })] },
+    { id: "build", name: "Build", agents: [agent("dev", { edits: true, onReject: "ask" })] },
+    { id: "review", name: "Review", agents: [agent("reviewer"), agent("hunter")] },
+  ], bench: [] });
+  const path = realpathSync(project({ ".toscanini/flow.json": JSON.stringify({ schemaVersion: 1, flow, areas: [], types: null }) })), one = { id: "p", path };
+  const say = (task, verdict, ...ids) => { for (const id of ids) record(path, task, id, { verdict, text: "x", witnessed: id !== "hunter" }); return move(path, task); };
+  return { path, one, say, look: (task) => pastTask(one, task.id, [one]) };
+}
+
+test("each answer of the person counts once, and a rejection after it is not theirs", () => {
+  const { path, say, look } = flowProject();
+  let task = say(start(path, { title: "Again", type: "feature" }), "approve", "planner");
+  task = answer(path, task, "Do it differently", { go: "again" });
+  // Written in the same millisecond, as it nearly always is.
+  task.history[0].at = task.answers[0].at; task.joined ??= ["planner"]; save(path, task);
+  assert.deepEqual(look(task).visits.map(({ state, answers }) => [state, answers.map(({ go }) => go)]), [["back", ["again"]], ["open", []]]);
+  assert.equal(look(task).visits[1].waited, 0);
+  assert.deepEqual(look(task).visits[0].out, [{ id: "designer", why: "off for Feature" }]);
+  task = answer(path, say(task, "approve", "planner"), "Yes", { go: "on" });
+  task = say(task, "approve", "dev");
+  record(path, task, "hunter", { verdict: "approve", text: "x", witnessed: false });
+  task = say(task, "reject", "reviewer");
+  const [, plan, , review] = look(task).visits;
+  assert.deepEqual([plan.answers.map(({ words }) => words), review.state, review.to, review.answers], [["Yes"], "back", "build", []]);
+  assert.deepEqual(review.agents.map(({ id, seen }) => [id, seen]), [["reviewer", true], ["hunter", false]]);
+  for (let round = 0; round < 2; round += 1) { task = say(task, "approve", "dev"); record(path, task, "hunter", { verdict: "approve", text: "x", witnessed: true }); task = say(task, "reject", "reviewer"); }
+  assert.equal(look(task).visits.at(-1).question, "rejected");
+  task = answer(path, task, "Fine for now", { go: "on" });
+  const last = look(task).visits.at(-1);
+  assert.deepEqual([last.state, last.agents[0].verdict, last.agents[0].accepted], ["passed", "reject", true]);
+});
+
+test("a task that waits, runs or was stopped shows where it is, and the list follows it", () => {
+  const { path, one, say, look } = flowProject(), list = () => history([one]);
+  let task = say(start(path, { title: "First", type: "feature" }), "approve", "planner");
+  assert.deepEqual(list().map(({ title, status }) => [title, status]), [["First", "waiting"]]);
+  const file = join(path, ".toscanini/runtime/tasks", task.id, "task.json"), hour = 3_600_000, before = (ms) => new Date(Date.now() - ms).toISOString();
+  task.started = before(3 * hour); task.results.planner.at = before(2 * hour); save(path, task); utimesSync(file, new Date(), new Date(Date.now() + 5000));
+  cancel(path, task, "Changed my mind"); utimesSync(file, new Date(), new Date(Date.now() + 9000));
+  assert.equal(list()[0].status, "cancelled");
+  const stopped = look(task);
+  assert.deepEqual([stopped.reason, stopped.visits[0].state, Math.round(stopped.visits[0].worked / hour), Math.round(stopped.visits[0].waited / hour)], ["Changed my mind", "cancelled", 1, 2], "the night it waited is not work");
+  let next = start(path, { title: "Second", type: "fix" });
+  next.started = new Date(Date.now() + 1000).toISOString(); next.running = { x: { agent: "planner", at: Date.now() } }; save(path, next);
+  assert.deepEqual(list().map(({ title }) => title), ["Second", "First"]);
+  assert.deepEqual(look(next).visits[0].agents.map(({ id, verdict }) => [id, verdict]), [["planner", "working"], ["designer", ""]]);
+});
+
+test("a step that still waits for its files does not show who stayed out of the one before", () => {
+  const { path, one, say, look } = flowProject();
+  let task = say(start(path, { title: "Files", type: "feature" }), "approve", "planner");
+  // As the engine leaves it when it needs the files: the next step has nobody yet, and `out` is still of the last one.
+  Object.assign(task, { status: "open", question: null, at: 1, joined: null, needs: "files" }); save(path, task);
+  assert.equal(task.out.length, 1);
+  assert.deepEqual(look(task).visits.at(-1).out, []);
+  assert.equal(history([one]).length, 1);
+});
+
+test("a record that came with a repository cannot break the page or lead out of the project", { skip: process.platform === "win32" }, () => {
+  const { path, one, say } = flowProject(), tasks = join(path, ".toscanini/runtime/tasks");
+  const good = say(start(path, { title: "Good", type: "feature" }), "approve", "planner"), text = readFileSync(join(tasks, good.id, "task.json"), "utf8");
+  const plant = (id, change) => { const task = { ...JSON.parse(text), id }; change(task); mkdirSync(join(tasks, id)); writeFileSync(join(tasks, id, "task.json"), JSON.stringify(task)); };
+  plant("agent-object", (task) => { task.history = [{ step: "plan", at: task.started, results: [{ agent: { x: 1 }, verdict: "approve", text: "" }], out: [] }]; });
+  plant("ghost", (task) => { task.history = [{ step: "ghost", back: "build", at: task.started, results: [], out: [] }]; });
+  plant("stranger", (task) => { task.history = [{ step: "plan", at: task.started, results: [{ agent: "constructor", verdict: "approve", text: "" }], out: [] }]; });
+  plant("endless", (task) => { task.answers = Array(5000).fill({ step: "plan", words: "", go: "on", at: task.started }); });
+  plant("lost", (task) => { task.history = [{ step: "plan", back: "ghost", at: task.started, results: [], out: [] }]; });
+  plant("rounds", (task) => { task.history = Array(1001).fill({ step: "plan", at: task.started, results: [], out: [] }); });
+  plant("crowd", (task) => { task.history = [{ step: "plan", at: task.started, results: Array(2).fill({ agent: "planner", verdict: "approve", text: "", at: task.started }), out: [] }]; });
+  plant("status", (task) => { task.status = "weird"; });
+  plant("started", (task) => { task.started = { a: 1 }; });
+  plant("large", (task) => { task.title = "x".repeat(21_000_000); });
+  const outside = project({ "task.json": JSON.stringify({ ...JSON.parse(text), id: "linked" }) });
+  symlinkSync(outside, join(tasks, "linked"));
+  for (const _ of [1, 2]) assert.deepEqual(history([one]).map(({ id }) => id), [good.id]);
+  for (const id of ["agent-object", "ghost", "stranger", "endless", "lost", "rounds", "crowd", "status", "started", "large", "linked"]) assert.throws(() => pastTask(one, id, [one]), id);
 });
