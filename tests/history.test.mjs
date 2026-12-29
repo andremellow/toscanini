@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, plain } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, plain, runFrom, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf } from "../scripts/studio/link.mjs";
@@ -468,6 +468,20 @@ test("what a check found shows in History, and no command, instruction or output
   } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
 });
 
+test("why each agent joined stays with the task, here and in the account, without folders of this computer", () => {
+  const mac = computer(createHub(memoryDrive())), task = mac.run("Login", "No"), file = mac.file(task.id), saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(oneTask(mac.store, mac.project.id, task.id).visits.map(({ agents }) => agents[0].why), ["always", "always", "always", "always"]);
+  saved.history[1].in[0].why = `for php: ${mac.root}/app/Login.php`; delete saved.history[2].in;
+  writeFileSync(file, JSON.stringify(saved));
+  const { visits } = runFrom(oneTask(mac.store, mac.project.id, task.id));
+  assert.deepEqual(visits.map(({ agents }) => agents[0].why), ["always", "for php: Login.php", undefined, "always"]);
+  // A reason is a text too: without the yes it stays here, and here it comes back to its place.
+  collect(mac.store);
+  const whole = mac.store.runs()[0], numbers = bare("run", whole);
+  assert.equal(JSON.stringify(numbers).includes('"why":"always"'), false);
+  assert.deepEqual(withWords("run", numbers, whole).visits.map(({ agents }) => agents[0].why), whole.visits.map(({ agents }) => agents[0].why));
+});
+
 const PERSON = "The customer Maria Souza (maria@acme.com, CPF 123.456.789-00) could see invoice 4411 of another tenant.";
 /** A task where somebody's data is in every place a person or an agent writes. */
 function sensitive(mac) {
@@ -478,7 +492,7 @@ function sensitive(mac) {
   collect(mac.store);
   // What this short task did not have: who stayed out, an answer of the person, a note and tokens.
   const run = mac.store.run(mac.project.id, task.id), [first, second, ...rest] = run.visits;
-  mac.store.keepRun({ ...run, notes: [`Note ${PERSON}`], visits: [{ ...first, agents: first.agents.map((one) => ({ ...one, tokens: 1500 })), out: [{ id: "reviewer", why: `Out ${PERSON}` }] }, { ...second, answers: [{ words: `Answer ${PERSON}`, go: "Ask Maria" }, { words: PERSON, go: "build" }] }, ...rest] });
+  mac.store.keepRun({ ...run, notes: [`Note ${PERSON}`], visits: [{ ...first, agents: first.agents.map((one) => ({ ...one, tokens: 1500, why: `Why ${PERSON}` })), out: [{ id: "reviewer", why: `Out ${PERSON}` }] }, { ...second, answers: [{ words: `Answer ${PERSON}`, go: "Ask Maria" }, { words: PERSON, go: "build" }] }, ...rest] });
   mac.store.keepMiss(miss(task, { project: mac.project.id, title: `Problem ${PERSON}`, why: PERSON, by: "Maria Souza", link: "https://acme.com/Maria-Souza", agents: [{ id: "reviewer", name: "The reviewer", why: PERSON }], learned: [{ text: PERSON, done: true }, { text: PERSON, done: false }] }));
   return task;
 }

@@ -70,7 +70,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
           <label htmlFor="files">If</label>
           <select id="files" value={files.length ? preset?.id ?? "own" : ""} onChange={(event) => when({ globs: event.target.value === "own" ? ["src/**"] : FILE_KINDS.find((kind) => kind.id === event.target.value)?.globs ?? [] })}><option value="">anything changes</option>{FILE_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.phrase}</option>)}<option value="own">files from my own list change</option></select>
           {files.length > 0 && !preset && <><span /><textarea aria-label="File patterns, one per line" rows={3} className="mono" value={files.join("\n")} onChange={(event) => when({ globs: event.target.value.split("\n") })} /></>}
-          {preset && <><span /><p className="hint">Joins when the task touches files like {preset.globs.slice(-3).join(", ")}.</p></>}
+          {preset && <><span /><p className="hint">Each task answers this with a reason, in its spec or before the code. A reviewer checks a "no" in the finished code. History shows both.</p></>}
           {(never || parts > 1) && <><span /><p className={never ? "hint wrong" : "hint"}>{never ? "Off for every type of work, so it never joins." : "It joins only when all of these are true."}</p></>}
           <h3 className="wide">In the flow</h3>
           <label htmlFor="step">Step</label>

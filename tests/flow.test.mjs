@@ -1603,7 +1603,7 @@ test("an agent for a technology still joins for a file outside the folders that 
   assert.deepEqual(who(build, "odkey/docs/a.md", "relay/a.php"), ["dev-php"], "beside a folder, a file outside adds nobody to a step that picks");
 });
 
-test("where a file outside the folders would leave a step with nobody, any technology counts", () => {
+test("where a file outside the folders would leave a step that edits code with nobody, any technology counts, and a review brings no specialist", () => {
   const here = inFolders(reviewed(false));
   here.ok("task", "start", "Work", "--type", "feature", "--session", "s1");
   const build = here.ok("task", "files", "README.md", "--session", "s1");
@@ -1611,7 +1611,7 @@ test("where a file outside the folders would leave a step with nobody, any techn
   assert.match(build, /dev-swift \(only one agent runs in build\)/);
   here.put("README.md", "x");
   here.says("dev-php", "VERDICT: APPROVE");
-  assert.deepEqual(called(here.ok("task", "next", "--session", "s1")), ["rev-php", "rev-swift"]);
+  assert.match(here.ok("task", "next", "--session", "s1"), /finished[\s\S]*review: nobody joined; rev-php stayed out, only for laravel; rev-swift stayed out, only for swift/);
 
   const task = (type) => ({ type, ...touched(AREAS, ["README.md"]) }), [step_] = byFolder().steps;
   step_.agents[3].when.skips = ["small-fix"];
@@ -1626,7 +1626,9 @@ test("a file outside the folders calls nobody more in a task that touches a fold
     assert.deepEqual(joining(step_, task), [], `${step_.id}: ${files}`);
     assert.equal(whyOut(flow, step_, step_.agents[0], task), "only for laravel");
   }
-  assert.deepEqual(joining(review, { type: null, ...touched(AREAS, ["README.md"]) }).map((one) => one.id), ["rev-php"]);
+  // Only files outside bring somebody just to the step that edits code. A task of an earlier version keeps the rule it began with.
+  const outside = { type: null, ...touched(AREAS, ["README.md"]) }, who = (step_, task) => joining(step_, task).map((one) => one.id);
+  assert.deepEqual([who(build, outside), who(review, outside), who(review, { ...outside, old: true })], [["dev-php"], [], ["rev-php"]]);
 });
 
 test("nobody is said to have missed files that are for no technology", () => {
@@ -1849,9 +1851,9 @@ test("the screen and the project agree about who joins", { skip: Number(process.
   const flow = byFolder(), odd = agent("odd", { when: { technologies: ["swift"], globs: ["relay/**"] } });
   flow.types = []; flow.steps[0].agents.push(odd);
   assert.equal(model.reason(flow, flow.steps[0], odd, { type: null, ...touched(AREAS, ["relay/a.php", "odkey/ios/a"]) }), "only if relay/** changes in the folders it could be picked for");
-  const docs = agent("docs", { when: { technologies: ["kotlin"], globs: ["docs/**"] } }), only = { ...flow.steps[0], agents: flow.steps[0].agents.filter((one) => one.when.technologies) };
+  const docs = agent("docs", { when: { technologies: ["kotlin"], globs: ["docs/**"] } }), only = { ...flow.steps[0], agents: flow.steps[0].agents.filter((one) => one.when.technologies) }, looks = { ...flow.steps[1], agents: flow.steps[1].agents.filter((one) => one.when.technologies) };
   assert.equal(model.reason(flow, flow.steps[0], docs, { type: null, ...touched(AREAS, ["docs/a.md", "relay/a.php"]) }), "only for Kotlin, and files outside the folders add nobody here");
-  for (const mode of ["pick-one", "together"]) for (const files of [["docs/a.md"], ["docs/a.md", "relay/a.php"], ["odkey/ios/a.swift"], ["odkey/ios/a.swift", "relay/a.php"], ["odkey"], ["odkey/"], ["docs/"], ["relay/"], ["README.md"], ["README.md", "odkey/android/a.kt"], [], null]) for (const place_ of [...flow.steps, only, { ...only, agents: only.agents.slice(0, 1) }, { ...only, agents: [...only.agents, docs] }]) {
+  for (const mode of ["pick-one", "together"]) for (const files of [["docs/a.md"], ["docs/a.md", "relay/a.php"], ["odkey/ios/a.swift"], ["odkey/ios/a.swift", "relay/a.php"], ["odkey"], ["odkey/"], ["docs/"], ["relay/"], ["README.md"], ["README.md", "odkey/android/a.kt"], [], null]) for (const place_ of [...flow.steps, only, looks, { ...only, agents: only.agents.slice(0, 1) }, { ...only, agents: [...only.agents, docs] }]) {
     const task = { type: null, ...touched(AREAS, files) }, at = { ...place_, mode }, picked = joining(at, task);
     assert.deepEqual(picked.map((item) => item.id), model.joining(at, task).map((item) => item.id));
     for (const item of at.agents) { assert.ok(model.reason(flow, at, item, task)); if (!picked.includes(item)) assert.ok(whyOut(flow, at, item, task)); }

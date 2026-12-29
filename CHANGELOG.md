@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Agents that join if screens, the database or payments change do not depend on file names anymore. The spec answers with a reason, and a reviewer checks each "no" in the finished code. An agent can also call one that would stay out.
+- `toscanini task next`, the report and History say why each agent joined, not only why the others stayed out.
+- What came from the main branch during a task, by a merge, a pull or a rebase, does not count as changed by the task.
+- A task with only files outside every registered folder, such as a document, does not call the agents for one technology in a step that edits no code, like Review or QA. A Review with only such agents has nobody then: keep one for any technology to have those changes reviewed.
 - Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.
 - The two flows that come with Toscanini run the project's tests after Build. A flow you already have stays as it is: turn it on in its Build step. Toscanini asks you before it runs a command for the first time on each computer, and again when it changes.
 - Your coding agent says how the tests of each folder run, and its technologies by any name, so no language is special. `toscanini init` ends with the question, a project that never answered gets it in its next task, and each task ends by checking that it is still right. `toscanini tests` does it at any time, and Studio shows the commands in the settings of the project, where you can change them.

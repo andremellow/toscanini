@@ -61,7 +61,7 @@ export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finis
 }
 
 export const short = (tokens: number) => (tokens < 1000 ? String(tokens) : tokens < 999_500 ? `${Math.round(tokens / 1000)}k` : `${(tokens / 1_000_000).toFixed(1)}M`);
-export type Whole = { id: string; name: string; face: string; color?: string; step: string; ran: number; rejected: number; took: number; tokens: number; why: string };
+export type Whole = { id: string; name: string; face: string; color?: string; step: string; ran: number; rejected: number; took: number; tokens: number; why: string; /** Why it joined, the last time it ran. */ joined: string };
 /** Every agent of the flow, in its order: how often it ran, how long it took, or why it did not. */
 export function whoRan(flow: Flow, visits: Visit[], status: TaskStatus): Whole[] {
   const last = flow.steps.findIndex((step) => step.id === visits.at(-1)?.step);
@@ -69,7 +69,7 @@ export function whoRan(flow: Flow, visits: Visit[], status: TaskStatus): Whole[]
     const mine = visits.flatMap((visit) => visit.agents.filter((agent) => agent.id === id && (agent.verdict === "approve" || agent.verdict === "reject")));
     const sum = (of: (agent: Visit["agents"][number]) => number) => mine.reduce((all, agent) => all + of(agent), 0);
     const out = visits.flatMap((visit) => visit.out.filter((agent) => agent.id === id)).at(-1)?.why ?? "";
-    return { id, name, face, color, step: step.name, ran: mine.length, rejected: mine.filter(({ verdict }) => verdict === "reject").length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), why: mine.length ? "" : out || ((status === "open" || status === "waiting") && at >= last ? "not yet" : "did not run") };
+    return { id, name, face, color, step: step.name, ran: mine.length, rejected: mine.filter(({ verdict }) => verdict === "reject").length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), joined: mine.at(-1)?.why ?? "", why: mine.length ? "" : out || ((status === "open" || status === "waiting") && at >= last ? "not yet" : "did not run") };
   }));
 }
 
@@ -238,7 +238,7 @@ function Who({ all, missed }: { all: Whole[]; missed: string[] }) {
         <thead><tr><th>Agent</th><th>Step</th><th>Result</th><th>Time</th>{counted && <th title="What it read for the first time and what it wrote. What came again from the cache is not counted">Tokens</th>}</tr></thead>
         <tbody>{all.map((agent) => <tr key={agent.id} className={agent.ran ? "" : "stayed-out"}>
           <th scope="row"><span><Face face={agent.face as never} color={agent.ran ? agent.color : "#77777C"} size={22} />{agent.name}</span></th><td className="quiet">{agent.step}</td>
-          <td>{!agent.ran ? agent.why : agent.rejected ? `ran ${times(agent.ran)}, rejected ${times(agent.rejected)}` : `ran ${times(agent.ran)}`}{missed.includes(agent.id) && <span className="came-back"> missed a problem</span>}</td>
+          <td>{!agent.ran ? agent.why : agent.rejected ? `ran ${times(agent.ran)}, rejected ${times(agent.rejected)}` : `ran ${times(agent.ran)}`}{missed.includes(agent.id) && <span className="came-back"> missed a problem</span>}{agent.joined && <small>{agent.joined}</small>}</td>
           <td>{agent.ran > 0 && <span className="timed"><Bar of={agent.took} most={most} />{long(agent.took)}</span>}</td>{counted && <td>{agent.tokens ? short(agent.tokens) : agent.ran ? <span className="quiet">not known</span> : ""}</td>}</tr>)}</tbody>
       </table>
     </div>
@@ -331,6 +331,8 @@ function Steps(props: TrailProps) {
 
 function Said({ flow, visit, title }: { flow: Flow; visit: Visit; title: string }) {
   const spoke = visit.agents.filter((agent) => agent.text).sort((a, b) => Number(b.verdict === "reject") - Number(a.verdict === "reject"));
+  const named = (list: { id: string; why?: string }[]) => list.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${why})`}`).join(", ");
+  const joined = visit.agents.filter((agent) => agent.why);
   return (
     <div className="said">
       <h3>{title}</h3>
@@ -340,7 +342,8 @@ function Said({ flow, visit, title }: { flow: Flow; visit: Visit; title: string 
           <summary><Face face={agent?.face ?? "plain"} color={agent?.color} size={22} /><strong>{agent?.name ?? id}</strong><span className={verdict === "reject" ? "came-back" : "sub good"}>{verdict === "reject" ? "rejected" : "approved"}</span><span className="quiet">{long(took)}{!!tokens && `, ${short(tokens)} tokens`}</span></summary>
           <p>{text}</p>
         </details>); })}
-      {visit.out.length > 0 && <p className="quiet">Stayed out: {visit.out.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${why})`}`).join(", ")}.</p>}
+      {joined.length > 0 && <p className="quiet">Joined: {named(joined)}.</p>}
+      {visit.out.length > 0 && <p className="quiet">Stayed out: {named(visit.out)}.</p>}
     </div>
   );
 }
