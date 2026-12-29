@@ -17,6 +17,8 @@ import { collectSkills } from "../scripts/flow/skills.mjs";
 import { REST, skillKey, skillsFor, withSkills } from "../scripts/studio/changes.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
+// The tests may run on a machine that has a key of its own.
+delete process.env.TOSCANINI_HISTORY_KEY;
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 const read = (...path) => readFileSync(join(...path), "utf8");
 const noTerminal = process.platform === "win32" ? "needs a Unix terminal" : spawnSync("python3", ["-c", "import pty"]).status !== 0 ? "needs python3" : false;
@@ -314,7 +316,7 @@ test("a link in the project does not lead Toscanini out of it", () => {
 });
 
 test("the record of the tasks stays inside the project", () => {
-  for (const [path, to] of [["", "out"], ["/tasks", "out"], ["/sessions", "out"], ["/events.jsonl", "out/note.md"], ["/lessons.json", "out/note.md"]]) {
+  for (const [path, to] of [["", "out"], ["/tasks", "out"], ["/sessions", "out"], ["/events.jsonl", "out/note.md"], ["/lessons.json", "out/note.md"], ["/history.json", "out/note.md"]]) {
     const here = started();
     elsewhere(here);
     rmSync(join(here.root, `.toscanini/runtime${path}`), { recursive: true, force: true });

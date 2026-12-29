@@ -75,7 +75,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         if (!task) throw new NotFound("This task is not kept anymore");
         return task;
       },
-      "PUT /api/texts": async ({ input }) => { if (!web && input.on === true) await sync.now().catch(() => {}); sync.texts(input.on === true); return {}; },
+      "PUT /api/texts": async ({ input }) => { if (!web && input.on === true) await sync.now().catch(() => {}); sync.texts(input.on === true, input.project); return {}; },
       "GET /api/found": () => ({ folders: installedIn(folders(), userHome) }),
       "GET /api/inspect": ({ query }) => inspectFolder(query.get("path")),
       "POST /api/skill-text": async ({ input }) => ({ text: await skillText(input.skill, skills(), fetcher) }),

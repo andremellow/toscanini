@@ -4,6 +4,12 @@
 
 - Every flow a project runs shows in Studio. A repository that comes with its own flow enters Studio with the first task or conversation there, and "Bring in" keeps that flow. When the repository gets another flow, for example with `git pull`, Studio shows it beside the one it has, on the web too, and changes nothing by itself: "Use it here", in Projects, or `toscanini update --from project` chooses it for both sides, and says which folders, types of work and test commands of Studio it replaces. In a repository with several projects, `toscanini init` connects the one of the folder where you run it. A flow only for one project can be opened for all with "Use in other projects".
 - `toscanini update` and `toscanini init` no longer say that the repository has a different flow when the only difference is who of the team an agent is. A teammate of another person, which your Studio does not have, stays in `flow.json` when you change the flow in Studio.
+- History: titles and texts can go to your account for only one project. Choose it in History and turn on its texts, or run `toscanini history texts on --project NAME` in a terminal. The other projects go on sending only numbers. Version 0.11.0 and earlier do not know `--project` here and take it as all projects, so upgrade before you use it.
+- History says "you" only for an answer that Toscanini saw you give. For the others it says that the main agent gave it, and an older record says neither. For a task that you brought in with `toscanini history add`, add the same folder again to correct it, on the computer where you added it before.
+- A task without its texts says where they are and how to read them here. Every task says which flow it ran, and whether Studio has a flow with that name.
+- A click on a ✗, or on any step of a task in History, brings what was said there into sight, also on a wide screen.
+- When several agents recorded exactly the same words, History shows them once, under all their names.
+- Tasks that run in the cloud go to your history by themselves. On the web, in Account, choose a project, press "Make a key" and paste the line in the cloud environment. The key only adds to the history of that project, without titles or texts, and you cancel it like a computer. `docs/web.md` has the details.
 
 ## 0.11.0
 

@@ -19,8 +19,13 @@ These agents run at the same time.
 
 ## 2. Build
 
-- **Developer** (`toscanini-developer`, changes code): Writes the test first, then the code.
-  - Joins: always.
+Only one of these agents runs: the first that fits, the most specific first. A task that touches folders with different technologies gets one for each folder, and those that change code run one after the other.
+
+- **Node Principal** (`toscanini-node-principal`, changes code): Knows Node deeply. Writes it the way the runtime and the project expect, and notices when something is not.
+  - Joins: only for node.
+  - If it rejects: stop and ask the person.
+- **React Principal** (`toscanini-react-principal`, changes code): Knows React deeply. Builds the screen the way the project expects, for every state and size, and notices when something is not.
+  - Joins: only for react.
   - If it rejects: stop and ask the person.
 
 ## 3. Review

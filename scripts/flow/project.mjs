@@ -21,7 +21,7 @@ export const FLOW = ".toscanini/flow.json";
 export const RUNTIME = ".toscanini/runtime";
 /** Everything Toscanini writes while a task runs, checked before the first of it is written. */
 export function checkRuntime(root) {
-  for (const name of ["tasks", "sessions", "events.jsonl", "lessons.json"]) inside(root, `${RUNTIME}/${name}`);
+  for (const name of ["tasks", "sessions", "events.jsonl", "lessons.json", "history.json"]) inside(root, `${RUNTIME}/${name}`);
 }
 /** The files a person shares with Toscanini. The other ones it writes are its own. */
 const HOOKS = { claude: ".claude/settings.json", codex: ".codex/hooks.json" };

@@ -9,9 +9,10 @@ import { after, test } from "node:test";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { createLimit, createOutbox, createTurns, placeOf } from "../scripts/studio/limits.mjs";
+import { createLimit, createOutbox, createTurns, placeOf, sizeOf } from "../scripts/studio/limits.mjs";
 import { createSite } from "../scripts/studio/site.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
+import { bare, cleanRun, markFor } from "../scripts/studio/runs.mjs";
 import { faultIn } from "../scripts/studio/sync.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { addresses, createWeb } from "../scripts/web.mjs";
@@ -303,6 +304,9 @@ test("the web shows what ran on a computer, right after it opens, and forgets it
   // The texts are taken out there and then, also for a server that starts after it. The rest stays.
   const page = await web(user, options), its = await page.session();
   assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: true } })).status, 400);
+  // For one project it is chosen where the tasks run, so here it is not taken for all.
+  assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: false, project: project.id } })).status, 400);
+  assert.match(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Nobody tried/);
   assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: false } })).status, 200);
   assert.doesNotMatch(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Login|Done|Nobody tried|Two windows|One only/);
   const after = await web(user, options), { body: { tasks: [task], misses: [problem], shared } } = await after.json("GET", "/api/history", { cookie: await after.session() });
@@ -549,4 +553,456 @@ test("what only looks like a list is not one", () => {
     assert.throws(() => cleanFlow(flow), /must be a list/);
     assert.ok(Date.now() - began < 100);
   }
+});
+
+// ---- a key for the history, for a machine in the cloud
+
+const FORM = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE }, AT = "2026-01-01T10:00:00.000Z";
+const agentNamed = (id) => ({ id, name: `The ${id}`, color: "#112233", face: "plain", about: "", skill: null, when: { technologies: null, globs: null, skips: [] }, onReject: "ask", edits: true, instructions: "Secret way", rules: [] });
+const FLOW = cleanFlow({ schemaVersion: 1, name: "Flow", types: [], steps: [{ id: "build", name: "Build", agents: [agentNamed("dev")] }], bench: [] });
+const ranVisit = (state = "passed") => ({ step: "build", state, worked: 5, waited: 0, agents: [{ id: "dev", verdict: state === "passed" ? "approve" : "", accepted: false, seen: true, text: "Maria said so", took: 5 }], out: [], answers: [] });
+const ranTask = (at, more = {}) => ({ task: `20260101-${String(100000 + at)}-login`, project: "another", title: "Login of Maria", type: "Feature", status: "finished", started: new Date(Date.parse(AT) + at * 60_000).toISOString(), finished: AT, flow: FLOW, notes: ["Maria"], reason: "Maria", visits: [ranVisit()], ...more });
+const gotThrough = (more = {}) => ({ run: "20260101-100000-login", project: "another", task: "Login of Maria", title: "Maria saw it", level: "P1", by: "Maria", link: "", at: AT, why: "Maria", agents: [], learned: [], ...more });
+/** Studio on the web with a computer that has the project Shop, and what is needed to make a key and use it. */
+async function cloud(options = {}) {
+  const drive = options.drive ?? memoryDrive(), user = { id: "user_1", email: "user_1@example.com", email_verified: true }, site = await web(user, { emails: [], ...options, drive }), hub = createHub(drive), { call, session } = site;
+  const enter = (id) => { Object.assign(user, { id, email: `${id}@example.com` }); return session(); };
+  const cookie = await session(), store = openStore(mkdtempSync(join(tmpdir(), "toscanini-mac-"))), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes) }) });
+  const project = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" });
+  await sync.now();
+  const say = (body, by = cookie, headers = FORM) => { const raw = new URLSearchParams(body).toString(); return call("POST", "/auth/computers", { cookie: by, headers: { ...headers, "content-length": raw.length }, raw }); };
+  const page = async (by = cookie) => (await call("GET", "/auth/computers", { cookie: by })).text;
+  const offered = async (by) => /name="secret" value="([\w-]{43})"/.exec(await page(by))?.[1];
+  const lineIn = (text) => /TOSCANINI_HISTORY_KEY=([^<\s]+)/.exec(text)?.[1];
+  const make = async () => { const secret = await offered(), answer = await say({ secret, project: project.id }); assert.equal(answer.status, 200, answer.text); return { secret, id: `key-${fingerprint(secret)}`, line: lineIn(answer.text), text: answer.text }; };
+  const send = async (secret, body, method = "POST", path = "/api/history") => { const raw = body && JSON.stringify(body), answer = await call(method, path, { headers: { authorization: `Bearer ${secret}`, ...(raw ? { "content-type": "application/json", "content-length": Buffer.byteLength(raw) } : {}) }, raw }); return { status: answer.status, body: JSON.parse(answer.text) }; };
+  const things = async (kind = "run") => (await drive.after("accounts/user_1/things", 0)).filter((item) => item.kind === kind && item.body !== null).map((item) => ({ ...item, body: JSON.parse(item.body) }));
+  const counter = async () => (await drive.read(["accounts/user_1"]))[0];
+  return { ...site, drive, hub, cookie, enter, store, sync, project, say, page, offered, lineIn, make, send, things, counter };
+}
+const only = (...runs) => ({ runs, misses: [] });
+/** Limits give back a little with every millisecond, so what counts them has a clock that moves only when told: `pass(ms)`. */
+async function still(work) {
+  const real = Date.now; let now = real();
+  Date.now = () => now;
+  try { return await work((ms) => { now += ms; }); } finally { Date.now = real; }
+}
+/** A record as big as this, for the hub alone. */
+const bulk = (n, size, more = {}) => ({ kind: "run", name: `r-${n}`, date: n, body: JSON.stringify({ started: AT, status: "finished", visits: [], flow: { steps: [] }, n, fill: "x".repeat(size), ...more }) });
+const withKeys = async (hub, ...names) => { await hub.exchange("user_1", 0, [{ kind: "project", id: "shop", base: 0, body: '{"name":"Shop"}' }]); for (const name of names) assert.equal(await hub.addComputer(name, { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" }), ""); };
+
+test("a person makes a key for one project in Account, sees it once, and it can be cancelled there", async () => {
+  const { page, offered, say, make, lineIn, project, drive, enter, send, cookie } = await cloud();
+  assert.match(await page(), new RegExp(`<option value="${project.id}">Shop</option>`));
+  const key = await make();
+  assert.equal(key.line, `shop:${key.secret}`);
+  assert.match(key.text, /studio\.example/);
+  assert.match(await page(), /Only adds to the history of Shop/);
+  assert.ok(!(await page()).includes(key.secret), "it is shown once");
+  assert.ok(!JSON.stringify(await drive.where("computers", "account", "user_1")).includes(key.secret), "it is not kept");
+  // The answer read again is the same key, also with another project in the form.
+  for (const wanted of [project.id, "none"]) assert.equal(lineIn((await say({ secret: key.secret, project: wanted })).text), key.line);
+  assert.equal((await drive.where("computers", "account", "user_1")).length, 1);
+
+  const secret = await offered();
+  assert.equal((await say({ secret, project: project.id }, cookie, { ...FORM, origin: "https://other.example" })).status, 403);
+  for (const body of [{ secret, project: "none" }, { secret: "short", project: project.id }]) assert.ok([400, 409].includes((await say(body)).status));
+  const other = await enter("user_2");
+  assert.match(await page(other), /first add a project/);
+  assert.equal((await say({ secret, project: project.id }, other)).status, 409, "a project of someone else");
+  assert.equal((await say({ secret: key.secret, project: project.id }, other)).status, 409, "a key of someone else");
+  assert.equal((await send(secret, only(ranTask(1)))).status, 401);
+
+  await say({ id: key.id }, other);
+  assert.equal((await send(key.secret, only(ranTask(1)))).status, 200, "nobody else cancels it");
+  assert.equal((await say({ id: key.id })).status, 303);
+  assert.equal((await send(key.secret, only(ranTask(2)))).status, 401);
+  assert.equal((await say({ secret: key.secret, project: project.id })).status, 409, "a cancelled key does not come back");
+  assert.equal((await send(key.secret, only(ranTask(2)))).status, 401);
+});
+
+test("two projects with the same name can be told apart, and there are never more than 20 computers and keys", async () => {
+  const { store, sync, page, offered, say, project, drive, hub, lineIn } = await cloud();
+  const two = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" }); await sync.now();
+  for (const { id } of [project, two]) assert.ok((await page()).includes(`<option value="${id}">Shop (${id})</option>`), id);
+  for (let at = 0; at < 19; at += 1) await hub.addComputer(`m${at}`, { account: "user_1", email: "", name: "", at: "" });
+  const secret = await offered(), form = { secret, project: project.id }, both = await Promise.all([say(form), say(form)]);
+  assert.deepEqual(both.map(({ status, text }) => [status, lineIn(text)]), Array(2).fill([200, `shop:${secret}`]), "pressed twice");
+  assert.equal((await drive.where("computers", "account", "user_1")).length, 20);
+  assert.match((await say({ secret: await offered(), project: project.id })).text, /too many computers/);
+  assert.equal((await say(form)).status, 200, "the last one can still be read again");
+  assert.equal((await drive.where("computers", "account", "user_1")).length, 20);
+});
+
+test("the page of a new key shows the code Account shows for it, so two keys of one project can be told apart", async () => {
+  const { make, page } = await cloud(), keys = [await make(), await make()], account = await page();
+  const shown = keys.map(({ text }) => /the code <strong>([\dA-F]{4}-[\dA-F]{4})<\/strong>/.exec(text)?.[1]);
+  const listed = keys.map(({ id }) => new RegExp(`the code ([\\dA-F]{4}-[\\dA-F]{4})</small></span><input type="hidden" name="id" value="${id}">`).exec(account)?.[1]);
+  assert.ok(listed.every(Boolean)); assert.deepEqual(shown, listed);
+  assert.notEqual(shown[0], shown[1]);
+});
+
+test("a button pressed twice at once in an account that is full now makes one key, and both answers show it", async () => {
+  for (const [others, more] of [[19, {}], [4, { project: "shop", kept: "[]" }]]) {
+    const { offered, say, project, drive, hub, lineIn } = await cloud(), where = drive.where;
+    for (let at = 0; at < others; at += 1) assert.equal(await hub.addComputer(`m${at}`, { account: "user_1", email: "", name: "", at: AT, ...more }), "");
+    const secret = await offered(), form = { secret, project: project.id }; let first;
+    // The second one already saw that the key is not there, and the first one takes the last place before it counts them.
+    drive.where = async (...asked) => { if (asked[0] === "computers") { drive.where = where; first = await say(form); } return where.apply(drive, asked); };
+    const second = await say(form);
+    assert.deepEqual([first, second].map(({ status, text }) => [status, lineIn(text)]), Array(2).fill([200, `shop:${secret}`]));
+    assert.equal((await hub.computers("user_1")).length, others + 1);
+    assert.match((await say({ secret: await offered(), project: project.id })).text, /too many computers|5 keys/, "another one still does not fit");
+  }
+});
+
+test("a key opens one address, and no computer opens that one", async () => {
+  const { make, send, hub, counter, enter, call, say } = await cloud(), key = await make(), before = JSON.stringify(await counter());
+  for (const [method, path, body] of [["POST", "/api/sync", { since: 0, changes: [], account: "user_1" }], ["GET", "/api/listen"], ["GET", "/auth/computer"], ["DELETE", "/auth/computer"], ["GET", "/api/history"], ["GET", "/api/state"], ["PUT", "/api/history", only()]]) assert.equal((await send(key.secret, body, method, path)).status, 401, `${method} ${path}`);
+  assert.equal(JSON.stringify(await counter()), before);
+  assert.equal((await send(key.secret, only())).status, 200, "it is still there");
+  const computer = "c".repeat(43); await hub.addComputer(fingerprint(computer), { account: "user_1", email: "user_1@example.com", name: "Mac", at: AT });
+  assert.equal((await send(computer, only(ranTask(1)))).status, 401);
+  assert.equal((await send(computer, { since: 0, changes: [], account: "user_1" }, "POST", "/api/sync")).status, 200);
+  for (const body of [{}, { runs: [] }, { runs: {}, misses: [] }, only(...Array(21).fill(ranTask(1)))]) assert.equal((await send(key.secret, body)).status, 400);
+  // The account goes, and a new one of the same person has nothing of it.
+  await call("POST", "/auth/delete", { cookie: await enter("user_1"), headers: { ...FORM, "content-length": 11 }, raw: "sure=delete" });
+  assert.equal((await send(key.secret, only(ranTask(1)))).status, 401);
+  assert.doesNotMatch((await call("GET", "/auth/computers", { cookie: await enter("user_1") })).text, /Only adds/);
+  assert.equal((await say({ id: key.id }, await enter("user_1"))).status, 303);
+});
+
+test("what a key sends is kept in its project, without any text, once, and only goes forward", async () => {
+  const { make, send, things, counter, project } = await cloud(), { secret } = await make();
+  const wild = ranTask(1, { texts: "a-1", from: "c-1", taken: "t-1", bare: false });
+  assert.deepEqual((await send(secret, { runs: [wild], misses: [gotThrough()] })).body, { runs: ["kept"], misses: ["kept"] });
+  const [run] = await things(), [miss] = await things("miss");
+  assert.deepEqual([run.body.project, run.body.bare, miss.body.project, miss.body.level], [project.id, true, project.id, "P1"]);
+  assert.deepEqual(["texts", "from", "taken"].filter((name) => name in run.body), []);
+  assert.doesNotMatch(JSON.stringify([run, miss]), /Maria|Secret way|login/);
+  const { seq } = await counter();
+  assert.deepEqual((await send(secret, { runs: [wild, wild], misses: [gotThrough()] })).body, { runs: ["kept", "kept"], misses: ["kept"] });
+  assert.equal((await counter()).seq, seq);
+
+  const slow = (status, visits) => ranTask(2, { status, finished: status === "finished" ? AT : null, visits: [...Array(visits - 1).fill(ranVisit()), ranVisit(status === "finished" ? "passed" : status)] });
+  for (const [given, word] of [[slow("open", 1), "kept"], [slow("waiting", 1), "kept"], [slow("finished", 2), "kept"], [slow("open", 1), "left"], [slow("open", 5), "left"]]) assert.deepEqual((await send(secret, only(given))).body.runs, [word], given.status);
+  assert.deepEqual((await things()).map(({ body }) => body.status), ["finished", "finished"]);
+  // One that is not right does not stop the others.
+  const large = ranTask(3, { visits: Array.from({ length: 700 }, () => ranVisit()) }), later = ranTask(4, { started: new Date(Date.now() + 2 * 86_400_000).toISOString() });
+  assert.deepEqual((await send(secret, only({ task: "x" }, null, large, later, ranTask(5)))).body.runs, ["left", "left", "left", "left", "kept"]);
+  assert.equal((await things()).length, 3);
+});
+
+test("what a computer wrote is not touched, and what a key added shows once everywhere and comes back from nobody", async () => {
+  const { make, send, things, counter, store, sync, project, json, cookie, hub } = await cloud(), { secret } = await make();
+  // The computer has this task open. The cloud saw it end.
+  store.keepRun(ranTask(1, { project: project.id, status: "open", finished: null, visits: [ranVisit("open")] })); await sync.now();
+  const [mine] = await things();
+  assert.deepEqual((await send(secret, only(ranTask(1), ranTask(2)))).body.runs, ["kept", "kept"]);
+  assert.deepEqual((await things()).find(({ id }) => id === mine.id), mine);
+  const { body } = await json("GET", "/api/history", { cookie });
+  assert.deepEqual(body.tasks.map(({ status, type }) => [status, type]), [["finished", "Feature"], ["finished", "Feature"]]);
+  assert.equal((await json("GET", "/api/eval", { cookie })).body.tasks, 2);
+  // Another computer takes them in and has nothing to say about it.
+  const far = openStore(mkdtempSync(join(tmpdir(), "toscanini-far-"))), its = far.sync({ connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes) }) }), { seq } = await counter();
+  await its.now(); await its.now();
+  assert.deepEqual([far.runs().length, (await counter()).seq], [2, seq]);
+  // Records of the same task brought to a computer are one task, with its texts there.
+  await sync.now(); store.keepRun(ranTask(2, { project: project.id, visits: [ranVisit(), ranVisit()] })); await sync.now();
+  assert.deepEqual(store.runs().map(({ title }) => title), ["Login of Maria", "Login of Maria"]);
+  const written = (await things()).map(({ id, seq: at }) => [id, at]);
+  assert.deepEqual((await send(secret, only(ranTask(2, { visits: [ranVisit(), ranVisit(), ranVisit()] })))).body.runs, ["left"], "a computer wrote over it");
+  assert.deepEqual((await things()).map(({ id, seq: at }) => [id, at]), written);
+  // The room of one of its records was used for another task.
+  assert.deepEqual((await send(secret, only(ranTask(3, { status: "open", finished: null })))).body.runs, ["kept"]);
+  const room = (await things()).at(-1), other = JSON.stringify({ ...room.body, task: "20270101-100000-r-abcd" });
+  await hub.exchange("user_1", 0, [{ kind: "run", id: room.id, base: room.seq, body: other }]);
+  assert.deepEqual((await send(secret, only(ranTask(3)))).body.runs, ["left"]);
+  assert.equal(JSON.stringify((await things()).find(({ id }) => id === room.id).body), other);
+  store.close(); far.close();
+});
+
+/** The no to the texts, said on the web by a server that just started. */
+const textsOut = async ({ drive }) => {
+  const user = { id: "user_1", email: "user_1@example.com", email_verified: true }, page = await web(user, { emails: [], drive }), cookie = await page.session();
+  await page.json("GET", "/api/state", { cookie });
+  assert.equal((await page.json("PUT", "/api/texts", { cookie, body: { on: false } })).status, 200);
+};
+
+test("a task that runs while the texts are taken out on the web still ends in History, and stays one of the key's", async () => {
+  const site = await cloud(), { make, send, things, store, sync, project, hub } = site, { secret } = await make(), open = (at) => ranTask(at, { status: "open", finished: null, visits: [ranVisit("open")] });
+  store.keepRun(ranTask(0, { project: project.id })); sync.texts(true); await sync.now();
+  const of = async (at) => (await things()).filter(({ body }) => body.started === ranTask(at).started), marks = new Set();
+  assert.deepEqual((await send(secret, { runs: [open(1), open(2), open(3)], misses: [gotThrough({ link: "https://x.yy/1" })] })).body, { runs: ["kept", "kept", "kept"], misses: ["kept"] });
+  // Twice, and the key writes in between.
+  for (const step of [ranTask(1, { status: "waiting", finished: null, visits: [ranVisit("waiting")] }), ranTask(1)]) {
+    await textsOut(site); const [{ body: { taken } }] = await of(1); assert.ok(taken); marks.add(taken);
+    assert.deepEqual((await send(secret, only(step))).body.runs, ["kept"]);
+    const [run, ...rest] = await of(1); assert.deepEqual([rest.length, run.body.status, run.body.taken, run.body.bare], [0, step.status, taken, true]);
+    const { seq } = await site.counter(); assert.deepEqual((await send(secret, only(step))).body.runs, ["kept"]); assert.equal((await site.counter()).seq, seq, "the same again writes nothing");
+  }
+  assert.equal(marks.size, 2);
+  // The server keeps for itself which number the key wrote. Nobody hears it, neither as news nor when a change is refused.
+  const [inside] = await of(3), { things: news } = await hub.exchange("user_1", 0, []), { things: refused } = await hub.exchange("user_1", inside.seq + 1000, [{ kind: "run", id: inside.id, base: 0, body: null }]);
+  assert.ok(inside.wrote < inside.seq); assert.deepEqual([news.some(({ id }) => id === inside.id), refused.map(({ id }) => id)], [true, [inside.id]]);
+  for (const thing of [...news, ...refused]) assert.deepEqual(Object.keys(thing).sort(), ["body", "id", "kind", "seq"], thing.id);
+  // Taken out twice and nothing sent in between, for a task and for a problem.
+  assert.deepEqual((await send(secret, { runs: [ranTask(2)], misses: [gotThrough({ link: "https://x.yy/1", at: "2026-01-01T11:00:00.000Z" })] })).body, { runs: ["kept"], misses: ["kept"] });
+  assert.deepEqual((await things("miss")).map(({ body }) => [body.at, marks.has(body.taken)]), [["2026-01-01T11:00:00.000Z", true]]);
+  await sync.now();
+  const status = (tasks) => tasks.map((task) => task.status).sort();
+  assert.deepEqual(status(store.runs()), ["finished", "finished", "finished", "open"]);
+  const fresh = await web({ id: "user_1", email: "user_1@example.com", email_verified: true }, { emails: [], drive: site.drive });
+  assert.deepEqual(status((await fresh.json("GET", "/api/history", { cookie: await fresh.session() })).body.tasks), ["finished", "finished", "finished", "open"]);
+  // A computer wrote this one, with its texts. After a no it reads as the key left it, and is still the one of the computer.
+  const [mine] = await of(3), { taken, bare: _, ...whole } = mine.body;
+  const { done } = await hub.exchange("user_1", 0, [{ kind: "run", id: mine.id, base: mine.seq, body: JSON.stringify({ ...whole, title: "Login", texts: markFor("user_1"), from: "c-1" }) }]);
+  assert.equal(done.length, 1); await textsOut(site); await textsOut(site);
+  const [left] = await of(3); assert.deepEqual([left.body.title, { ...left.body, taken }], ["Task", mine.body]);
+  assert.deepEqual((await send(secret, only(ranTask(3)))).body.runs, ["left"]); assert.deepEqual(await of(3), [left]);
+  // Another key does not go on with what the first one added.
+  const next = await make(); assert.deepEqual((await send(next.secret, only(ranTask(2, { visits: [ranVisit(), ranVisit()] })))).body.runs, ["kept"]);
+  assert.deepEqual((await of(2)).map(({ body }) => body.visits.length).sort(), [1, 2]);
+  store.close();
+});
+
+test("the tasks of a key go on counting in its 60 after the texts were taken out, and the mark stays", async () => {
+  const site = await cloud(), { make, send, things, counter } = site, { secret } = await make(), add = async (from, to) => { for (let at = from; at < to; at += 20) assert.deepEqual([...new Set((await send(secret, only(...Array.from({ length: 20 }, (_, n) => ranTask(at + n + 1))))).body.runs)], ["kept"]); };
+  await add(0, 60); await textsOut(site);
+  const marked = new Map((await things()).map(({ id, body }) => [id, body.taken])); assert.ok([...marked.values()].every(Boolean));
+  await add(60, 80);
+  const kept = await things(); assert.deepEqual([kept.length, (await counter()).gone], [60, 0]);
+  assert.deepEqual(new Map(kept.map(({ id, body }) => [id, body.taken])), marked);
+  assert.equal(kept.filter(({ body }) => body.started === ranTask(1).started).length, 0, "the oldest left");
+});
+
+test("a key that comes back while the account closes adds nothing", async () => {
+  const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a");
+  await hub.close("user_1", Date.now());
+  // Another server, which did not see it close.
+  for (const one of [hub, createHub(drive)]) await assert.rejects(one.add("key-a", "user_1", [bulk(1, 10)]), /deleted/);
+  await hub.clear("user_1");
+  assert.equal((await heldBy(drive, "run")).length, 0);
+});
+
+test("two keys made at the same moment never make more than 5", async () => {
+  const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a", "key-b", "key-c", "key-d");
+  const said = await Promise.all(["key-e", "key-f"].map((name) => hub.addComputer(name, { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" })));
+  const { length } = await hub.computers("user_1"); assert.ok(length <= 5, `${length} keys`);
+  assert.equal(said.filter((problem) => /5 keys/.test(problem)).length, 6 - length, said.join());
+});
+
+test("a save that is refused whole does not move the number of the account", async () => {
+  const hub = createHub(memoryDrive()), put = (id, base, body) => ({ kind: "member", id, base, body });
+  const { seq } = await hub.exchange("user_1", 0, [put("ana", 0, "{}")]);
+  const answer = await hub.exchange("user_1", seq, [put("bia", 0, "{}"), put("ana", 0, '{"a":1}')], { whole: true });
+  assert.deepEqual([answer.seq, answer.done.length, (await hub.exchange("user_1", 0, [])).seq], [seq, 0, seq]);
+});
+
+test("a key keeps 60 tasks, and a new one takes the place of its own oldest", async () => {
+  const { make, send, things, counter, hub, drive, project } = await cloud(), { secret } = await make(), tasks = Array.from({ length: 61 }, (_, at) => ranTask(at + 1));
+  const own = JSON.stringify({ ...ranTask(0), project: project.id }); await hub.exchange("user_1", 0, [{ kind: "run", id: "mine", base: 0, body: own }]);
+  for (let at = 0; at < 61; at += 20) assert.deepEqual([...new Set((await send(secret, only(...tasks.slice(at, at + 20)))).body.runs)], ["kept"]);
+  const kept = await things(), { things: count, gone } = await counter();
+  assert.deepEqual([kept.length, gone, count], [61, 0, (await drive.after("accounts/user_1/things", 0)).length]);
+  assert.deepEqual([kept.some(({ id }) => id === "mine"), kept.filter(({ body }) => body.started === tasks[0].started).length], [true, 0]);
+  assert.deepEqual((await send(secret, only(ranTask(0.5)))).body.runs, ["left"], "older than all of them");
+  // Several that change places in one request, in any order.
+  assert.deepEqual((await send(secret, only(ranTask(1), ranTask(2.5), ranTask(90), ranTask(91)))).body.runs, ["left", "left", "kept", "kept"]);
+  assert.equal((await things()).length, 61);
+});
+
+test("a full account says later, and a day that is used up stops the key and not the person", async () => {
+  const tight = memoryDrive(), small = createHub(tight, { mostThings: 3 }), body = (name) => JSON.stringify({ name }), item = (n) => ({ kind: "run", name: `r-${n}`, date: n, body: JSON.stringify({ started: AT, visits: [], flow: { steps: [] } }) });
+  await small.exchange("user_1", 0, [["project", "shop"], ["member", "ana"]].map(([kind, id]) => ({ kind, id, base: 0, body: body(id) })));
+  await small.addComputer("key-1", { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" });
+  assert.deepEqual(await small.add("key-1", "user_1", [item(1), item(2)]), ["later", "kept"]);
+  await small.exchange("user_1", 0, [{ kind: "member", id: "ana", base: 2, body: null }]);
+  assert.deepEqual(await small.add("key-1", "user_1", [item(1), item(2)]), ["kept", "kept"]);
+
+  const tired = createHub(tight, { mostThings: 3, keysADay: 12 }), day = () => tired.add("key-1", "user_1", [item(2)]);
+  await still(async () => {
+    for (let at = 0; at < 3; at += 1) await day();
+    await assert.rejects(day(), (error) => error.status === 429);
+    assert.equal(tired.keysOpen("user_1"), false);
+  });
+  assert.equal((await tired.exchange("user_1", 0, [])).things.length, 4);
+
+  const { make, send, page, say, hub, sync, store, counter } = await cloud(), key = await make(), second = await make(), answers = [];
+  await still(async () => { for (let at = 0; at < 62; at += 1) answers.push((await send(key.secret, only())).status); for (let at = 0; at < 2; at += 1) answers.push((await send(second.secret, only())).status); });
+  assert.deepEqual([answers[59], answers[61], answers[62], answers[63]], [200, 429, 200, 200], "each key has its own 60, from its second request on");
+  store.createMember({ name: "Ana" }); const { seq } = await counter(); await sync.now();
+  assert.ok((await counter()).seq > seq);
+  assert.match(await page(), /Only adds/);
+  for (const { id } of [key, second]) await say({ id });
+  assert.equal((await hub.computers("user_1")).length, 0);
+});
+
+test("a project that goes, a key that is cancelled or another machine, in the middle, leaves nothing half done", async () => {
+  const { make, send, things, hub, drive, project, say, counter } = await cloud(), one = await make(), write = drive.write;
+  const during = (work) => { drive.write = async (writes) => { drive.write = write; await work(); return drive.write(writes); }; };
+  during(() => say({ id: one.id }));
+  assert.equal((await send(one.secret, only(ranTask(1)))).status, 401);
+  assert.equal((await things()).length, 0);
+
+  const two = await make(), both = await Promise.all([1, 2].map((at) => send(two.secret, only(ranTask(at)))));
+  assert.deepEqual(both.map(({ body }) => body.runs), [["kept"], ["kept"]]);
+  const numbers = (await drive.after("accounts/user_1/things", 0)).map(({ seq }) => seq);
+  assert.deepEqual([new Set(numbers).size, Math.max(...numbers)], [numbers.length, (await counter()).seq]);
+
+  const base = (await things("project"))[0].seq;
+  during(() => hub.exchange("user_1", 0, [{ kind: "project", id: project.id, base, body: null }]));
+  assert.equal((await send(two.secret, only(ranTask(3)))).status, 410);
+  assert.equal((await send(two.secret, only(ranTask(4)))).status, 410);
+  assert.equal((await things()).length, 2);
+});
+
+const heldBy = async (drive, kind) => (await drive.after("accounts/user_1/things", 0)).filter((item) => item.kind === kind && item.body !== null);
+/** One that takes exactly so much. */
+const exactly = (size, make) => make(size - sizeOf("run", make(0).body));
+
+test("five full keys with records at the limit leave the person room, and a larger record does not get in", async () => {
+  const drive = memoryDrive(), hub = createHub(drive, { keysADay: 1e6, reads: 1e6, writes: 1e6 }), names = ["a", "b", "c", "d", "e"].map((name) => `key-${name}`);
+  await withKeys(hub, ...names);
+  assert.match(await hub.addComputer("key-f", { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" }), /5 keys/);
+  assert.equal(await hub.addComputer("mac", { account: "user_1", email: "", name: "Mac", at: AT }), "", "a computer still connects");
+  const task = (n, size) => exactly(size, (fill) => bulk(n, fill)), problem = (n, size) => exactly(size, (fill) => ({ kind: "miss", name: `p-${n}`, date: n, body: JSON.stringify({ at: AT, n, fill: "x".repeat(fill) }) }));
+  assert.deepEqual(await hub.add("key-a", "user_1", [task(1, 25_001), problem(1, 2001)]), ["left", "left"]);
+  for (const name of names) for (let at = 0; at < 100; at += 20) assert.deepEqual(new Set(await hub.add(name, "user_1", Array.from({ length: 40 }, (_, n) => (n % 2 ? task(at + n, 25_000) : problem(at * 2 + n, 2000))))), new Set(["kept"]));
+  assert.deepEqual([(await heldBy(drive, "run")).length, (await heldBy(drive, "miss")).length], [300, 500]);
+  const { full } = await hub.exchange("user_1", 0, [890_000, 610_000].map((size, n) => ({ kind: "member", id: `m-${n}`, base: 0, body: JSON.stringify({ fill: "x".repeat(size) }) })));
+  assert.deepEqual(full, [], "1.5 MB for the person");
+});
+
+test("in a full key each new task takes the place of the oldest and grows until it finished, whatever the size of the older ones", async () => {
+  const drive = memoryDrive(), hub = createHub(drive, { keysADay: 1e6 }), here = async () => (await heldBy(drive, "run")).map(({ body }) => JSON.parse(body)).sort((a, b) => a.n - b.n);
+  const add = (...items) => hub.add("key-a", "user_1", items), step = (n, part) => bulk(n, part * 6000, { status: part === 4 ? "finished" : "open", visits: Array(part).fill({ agents: [] }) });
+  await withKeys(hub, "key-a");
+  for (let at = 0; at < 60; at += 20) await add(...Array.from({ length: 20 }, (_, n) => bulk(at + n + 10, 100)));
+  assert.deepEqual(await add(bulk(1, 100)), ["left"], "older than all of them");
+  for (let n = 100; n < 110; n += 1) {
+    for (let part = 1; part <= 4; part += 1) assert.deepEqual(await add(step(n, part)), ["kept"], `${n} ${part}`);
+    const all = await here(); assert.deepEqual([all.length, all[0].n, all.at(-1).n, all.at(-1).status], [60, n - 89, n, "finished"]);
+  }
+  assert.deepEqual((await here()).slice(-10).map(({ n, status, visits }) => [n, status, visits.length]), Array.from({ length: 10 }, (_, at) => [100 + at, "finished", 4]));
+  assert.equal((await drive.read(["accounts/user_1"]))[0].gone, 0, "nothing is deleted");
+  // What a computer deleted or wrote over is not of the key anymore, and its place is free.
+  const taken = (await heldBy(drive, "run")).find(({ body }) => JSON.parse(body).n === 20);
+  await hub.exchange("user_1", 0, [{ kind: "run", id: taken.id, base: taken.seq, body: null }]);
+  assert.deepEqual(await add(bulk(200, 100)), ["kept"]);
+  assert.deepEqual([(await here()).length, (await here())[0].n, (await here()).at(-1).n], [60, 21, 200]);
+});
+
+test("60 normal tasks of a large flow fit in a key, and so do 100 problems", async () => {
+  const { make, send, things } = await cloud(), { secret } = await make(), named = (id) => ({ ...agentNamed(id), name: `The agent called ${id}` });
+  const flow = cleanFlow({ ...FLOW, steps: Array.from({ length: 5 }, (_, step) => ({ id: `s-${step}`, name: `Step ${step}`, agents: [0, 1].map((at) => named(`a-${step}-${at}`)) })) }), visits = Array.from({ length: 7 }, (_, at) => ({ ...ranVisit(), step: `s-${at % 5}`, agents: [0, 1].map((one) => ({ ...ranVisit().agents[0], id: `a-${at % 5}-${one}`, tokens: 123456 })) }));
+  const told = (at) => gotThrough({ link: `https://github.com/a/b/pull/${at}`, at: new Date(Date.parse(AT) + at * 1000).toISOString(), agents: [0, 1, 2].map((one) => ({ id: `a-${one}-0`, name: "The agent called so", why: "Maria" })), learned: [{ text: "Maria", done: true }] });
+  for (let at = 0; at < 60; at += 20) assert.deepEqual(new Set((await send(secret, only(...Array.from({ length: 20 }, (_, n) => ranTask(at + n, { flow, visits }))))).body.runs), new Set(["kept"]));
+  assert.ok(Buffer.byteLength(JSON.stringify((await things())[0].body)) > 4000);
+  for (let at = 0; at < 120; at += 20) assert.deepEqual(new Set((await send(secret, { runs: [], misses: Array.from({ length: 20 }, (_, n) => told(at + n)) })).body.misses), new Set(["kept"]));
+  assert.deepEqual([(await things()).length, (await things("miss")).length], [60, 100]);
+});
+
+test("the list of projects counts in the day of the account, and its page opens without it", async () => {
+  const drive = memoryDrive(), { page, say, make, hub, project, offered, lineIn } = await cloud({ drive }), key = await make(), { where, read } = drive, looked = [];
+  drive.where = async (...asked) => { looked.push(asked[0]); return where(...asked); };
+  const secret = await offered(); looked.length = 0;
+  assert.equal(lineIn((await say({ secret, project: project.id })).text), `shop:${secret}`);
+  assert.ok(!looked.some((folder) => folder.endsWith("/things")), "one project is looked up alone");
+  await drive.write(Array.from({ length: 6000 }, (_, at) => [`accounts/user_1/things/project:p-${at}`, { kind: "project", id: `p-${at}`, seq: 9, body: '{"name":"Many"}' }]));
+  await still(async () => {
+    for (let at = 0; at < 3; at += 1) assert.match(await page(), /Make a key/);
+    looked.length = 0;
+    const text = await page();
+    assert.ok(!looked.some((folder) => folder.endsWith("/things")));
+    assert.match(text, /too much today/); assert.doesNotMatch(text, /Make a key/); assert.match(text, /Only adds to the history of Shop/);
+    assert.equal((await say({ id: key.id })).status, 303);
+    assert.equal((await hub.computers("user_1")).length, 1);
+    assert.match((await say({ secret: "z".repeat(43), project: project.id })).text, /not made.*too much today/s);
+  });
+  Object.assign(drive, { where, read });
+});
+
+test("Account opens as many times a day as before there were keys", async () => {
+  const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a");
+  await still(async () => { for (let at = 0; at < 295; at += 1) { await hub.computers("user_1"); assert.equal((await hub.projects("user_1")).length, 1); } });
+});
+
+test("what a key reads and writes is not taken from the day of the person, nor the other way", async () => {
+  const drive = memoryDrive(), first = createHub(drive); await withKeys(first, "key-a");
+  await still(async () => {
+    const hub = createHub(drive, { reads: 12, writes: 6, keysADay: 400 });
+    for (let at = 0; at < 30; at += 1) { assert.ok(await hub.computer("key-a", true)); assert.deepEqual(await hub.add("key-a", "user_1", [bulk(at, 10)]), ["kept"]); }
+    const put = (id) => hub.exchange("user_1", 1e9, [{ kind: "member", id, base: 0, body: "{}" }]);
+    assert.equal((await put("ana")).done.length, 1);
+    await assert.rejects(async () => { for (let at = 0; at < 9; at += 1) await put(`m-${at}`); }, /too much today/);
+    assert.deepEqual(await hub.add("key-a", "user_1", [bulk(99, 10)]), ["kept"]);
+    // And the writes alone: each time costs four reads and three writes.
+    const other = createHub(drive, { keysADay: 20 }); let went = 0;
+    await assert.rejects(async () => { for (; went < 9; went += 1) await other.add("key-a", "user_1", [bulk(200 + went, 10)]); }, (error) => error.status === 429);
+    assert.equal(went, 3);
+  });
+});
+
+test("the words of an answer are in the order of what was sent, for tasks and for problems", async () => {
+  const { make, send, things } = await cloud(), { secret } = await make(), ahead = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  assert.deepEqual((await send(secret, { runs: [ranTask(1, { finished: ahead }), ranTask(2), null], misses: [gotThrough(), gotThrough({ at: ahead, link: "https://x.yy/1" })] })).body, { runs: ["left", "kept", "left"], misses: ["kept", "left"] });
+  assert.deepEqual([(await things()).length, (await things("miss")).length], [1, 1]);
+  assert.equal((await send(secret, { runs: [], misses: [], more: "x".repeat(1_000_000) })).status, 400);
+});
+
+test("a key works only while the email of the person may enter, and is not one of their computers", async () => {
+  const { make, drive, page, hub } = await cloud(), key = await make(), ask = async (emails) => {
+    const { call } = await web(undefined, { emails, drive }), raw = JSON.stringify(only(ranTask(1)));
+    return (await call("POST", "/api/history", { headers: { authorization: `Bearer ${key.secret}`, "content-type": "application/json", "content-length": raw.length }, raw })).status;
+  };
+  assert.deepEqual([await ask(["someone@example.com"]), await ask(["user_1@example.com"])], [401, 200]);
+  await hub.addComputer(fingerprint("c".repeat(43)), { account: "user_1", email: "", name: "Mac", at: AT });
+  const [, computers, keys] = /Your computers(.*)Keys for the cloud(.*)/s.exec(await page());
+  assert.deepEqual([/Mac/.test(computers), /Shop/.test(computers), /Mac/.test(keys), /Only adds to the history of Shop/.test(keys)], [true, false, false, true]);
+});
+
+test("the name of a project is only text in the page", async () => {
+  const { store, sync, project, page, say, offered } = await cloud(), name = `<b>"Shop's" & more`, text = "&#60;b&#62;&#34;Shop&#39;s&#34; &#38; more";
+  const own = store.readProject(project.id); store.saveProject(own.id, { ...own, name }, own.rev); await sync.now();
+  const answer = (await say({ secret: await offered(), project: project.id })).text, all = await page();
+  assert.ok(answer.includes(`history of ${text}`) && answer.includes("TOSCANINI_HISTORY_KEY=b-shop"), answer);
+  for (const part of [`">${text}</option>`, `Only adds to the history of ${text}`, `aria-label="Disconnect the key of ${text}"`]) assert.ok(all.includes(part), part);
+  for (const html of [answer, all]) assert.doesNotMatch(html, /<b>|"Shop/);
+});
+
+test("whoever comes with keys nobody knows has to wait, and keys that used up the day cost nothing more", async () => {
+  const one = await cloud(), { drive, make, send } = await cloud(), { secret } = await make(), answers = [];
+  await still(async (pass) => {
+    for (let at = 0; at < 121; at += 1) answers.push((await one.send(String(at).padStart(43, "x"), only())).status);
+    assert.deepEqual([answers[119], answers[120]], [401, 429]);
+    const body = only(...Array.from({ length: 20 }, (_, at) => ranTask(at))), { read } = drive;
+    let status = 200, looks = 0;
+    for (let at = 0; status === 200 && at < 400; at += 1) { if (at % 50 === 49) pass(60_000); ({ status } = await send(secret, body)); }
+    assert.equal(status, 429);
+    await send(secret, body);
+    drive.read = async (paths) => { looks += 1; return read(paths); };
+    assert.deepEqual([(await send(secret, body)).status, looks], [429, 0]);
+    drive.read = read;
+  });
+});
+
+test("the keys of an account wait for each other, and the person does not wait for them", async () => {
+  const { drive, make, send, hub, port } = await cloud(), { secret } = await make(), computer = "c".repeat(43), { write } = drive, held = [];
+  await hub.addComputer(fingerprint(computer), { account: "user_1", email: "user_1@example.com", name: "Mac", at: AT });
+  const synced = async () => (await send(computer, { since: 0, changes: [], account: "user_1" }, "POST", "/api/sync")).status, until = async (ready) => { for (let at = 0; !ready() && at < 400; at += 1) await new Promise((done) => setTimeout(done, 5)); assert.ok(ready()); };
+  assert.equal((await send(secret, only())).status, 200);
+  // Two that are being written.
+  drive.write = (writes) => new Promise((done) => held.push(() => done(write(writes))));
+  const two = [1, 2].map((at) => send(secret, only(ranTask(at)))); await until(() => held.length === 2);
+  assert.deepEqual([(await send(secret, only(ranTask(3)))).status, await synced()], [429, 200]);
+  drive.write = write; for (const go of held) go();
+  assert.deepEqual((await Promise.all(two)).map(({ status }) => status), [200, 200]);
+  // Two that are still arriving.
+  let looks = 0; const { read } = drive; drive.read = async (paths) => { looks += 1; return read(paths); };
+  const slow = [1, 2].map(() => { const line = connect(port(), "127.0.0.1"); line.on("error", () => {}); line.write(`POST /api/history HTTP/1.1\r\nHost: ${HOST}\r\nAuthorization: Bearer ${secret}\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{`); return line; });
+  await until(() => looks >= 2); await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual([(await send(secret, only(ranTask(3)))).status, await synced()], [429, 200]);
+  for (const line of slow) line.destroy();
+  drive.read = read;
 });

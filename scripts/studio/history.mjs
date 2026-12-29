@@ -78,7 +78,7 @@ function visitsOf(task, now = Date.now()) {
     const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
     for (const agent of agents) Object.assign(agent, reason(agent.id));
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
@@ -185,6 +185,13 @@ export function agentsOver(store, project = "") {
   return { tasks: runs.length, agents: [...agents.values()].sort((a, b) => b.missed - a.missed || b.rejected - a.rejected || b.ran - a.ran) };
 }
 
+/** The tasks that left a record in a folder, the newest first, with when each record last changed. An id starts with the date. */
+export function recordedIn(root) {
+  try {
+    const folder = inside(root, TASKS);
+    return readdirSync(folder).sort().reverse().flatMap((id) => { const file = lstatSync(join(folder, id, "task.json"), { throwIfNoEntry: false }); return file?.isFile() ? [{ id, folder: join(folder, id), mtimeMs: file.mtimeMs }] : []; });
+  } catch { return []; }
+}
 /** Records copied from another place, such as a run in the cloud: the folder of one task, or a folder with several. No link is followed. */
 export function recordsIn(folder, project) {
   const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], learned = [], problems = [];

@@ -77,10 +77,12 @@ const partsIn = {
   project: ({ base, changes }) => inSteps(base.steps) + (base.bench?.length ?? 0) + Object.keys(changes?.agents ?? {}).length + (changes?.added?.length ?? 0) + (changes?.layout?.steps?.length ?? 0),
   run: ({ flow }) => inSteps(flow.steps),
 };
-/** How much a thing takes of its account: its text, and something more for each agent and step in it. */
+/** How much a thing takes of its account: its text, and something more for each agent and step in it. The mark of a no to the texts counts
+    nothing, so a full account can still take them out. */
 export function sizeOf(kind, body) {
   const text = Buffer.byteLength(body ?? "");
-  if (!text || !Object.hasOwn(partsIn, kind)) return text;
+  const ran = kind === "run" || kind === "miss";
+  if (!text || !(ran || Object.hasOwn(partsIn, kind))) return text;
   // What is not whole never gets in, and counts as its text.
-  try { return text + PART * partsIn[kind](JSON.parse(body)); } catch { return text; }
+  try { const value = JSON.parse(body); return text + PART * (partsIn[kind]?.(value) ?? 0) - (ran && typeof value.taken === "string" ? Buffer.byteLength(JSON.stringify({ taken: value.taken })) - 1 : 0); } catch { return text; }
 }

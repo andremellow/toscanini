@@ -85,9 +85,9 @@ Claude Code loads the agents of a project when a conversation starts or is resum
 
 ## The history, and what got through
 
-Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too. [Studio on the web](web.md) says what goes there.
+Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too, for all projects or for one. An answer is told as yours only when Toscanini saw you give it. If not, History says that the main agent gave it. [Studio on the web](web.md) says what goes there.
 
-A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
+A machine in the cloud has no login. Give it a key instead, made on the web, in Account, and the tasks of that repository go to your history by themselves, without titles or texts: [A key for the cloud](web.md#a-key-for-the-cloud). A task that ran without one comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`. Its texts are then on the computer where it was added, also when the key sent the task before. Adding the same folder again changes only what is new in it.
 
 When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
 
@@ -144,7 +144,7 @@ Toscanini adds nothing by itself in these cases:
 
 In a repository with several projects, `toscanini init` connects the one of the folder where you run it, when that folder, or one above it, has its own `.toscanini/flow.json`. Otherwise it works at the top of the repository.
 
-In the cloud, on a machine where nobody ran `toscanini login`, a task runs with the repository's flow and Toscanini asks for no login. The Studio of that machine goes away with it. The flow shows in yours when your computer has that version of the repository, after the merge and a `git pull`.
+In the cloud, on a machine where nobody ran `toscanini login`, a task runs with the repository's flow and Toscanini asks for no login. The Studio of that machine goes away with it, so with [a key for the cloud](web.md#a-key-for-the-cloud) a task does not add the project there. The key sends the history and not the flow. The flow shows in yours when your computer has that version of the repository, after the merge and a `git pull`.
 
 "Use in other projects", in Flows, opens a flow of one project for all. After that, what you change in it reaches each project with "Update this project".
 

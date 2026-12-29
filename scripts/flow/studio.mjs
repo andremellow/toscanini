@@ -9,6 +9,7 @@ import { markOfCommand, saysOf } from "../studio/flow.mjs";
 import { flowMark, openStore } from "../studio/store.mjs";
 import { alike, arrive } from "./arrive.mjs";
 import { inside, json, mainFolder, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
+import { keyFor } from "./key.mjs";
 import { learned, parseAnswers } from "./tests.mjs";
 import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
 import { folder, technologiesOf } from "./join.mjs";
@@ -154,7 +155,8 @@ export async function freshen(root) {
     return await withStudio(async (store) => {
       if (studioProject(store, root)) try { collect(store); } catch { /* what ran before is not worth stopping for */ }
       // What was changed on the web counts too. Without a connection, the task uses what is here, and nothing new comes in: it may be there already.
-      const came = await heard(store) ? arrive(store, root) : {};
+      // A machine with a key for the history is in the cloud. Its Studio goes away with it, so there a project comes in only when a person asks.
+      const came = await heard(store) && (studioProject(store, root) || !keyFor(root)) ? arrive(store, root) : {};
       if (came.news) await heard(store, true);
       if (came.elsewhere) return `Note: Studio has a project called "${came.elsewhere}", from another computer, so this folder was not added by itself. This task uses the flow in the repository. Tell the person to run 'toscanini init' here, to connect both or to say that they are two projects.\n\n`;
       // The files are as they came. What this computer would write in them waits for the next task.

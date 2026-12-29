@@ -15,6 +15,9 @@ import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { bare, refOf, withWords } from "../scripts/studio/runs.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
+// The tests may run on a machine that has a key of its own.
+delete process.env.TOSCANINI_HISTORY_KEY;
+
 const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url));
 const temporary = (name) => realpathSync(mkdtempSync(join(tmpdir(), `toscanini-${name}-`)));
 const closing = [];

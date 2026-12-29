@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { applyChanges } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
-import { bare, cleanMiss, cleanRun, markFor, nameIn, RECORDS, shared, withWords } from "./runs.mjs";
+import { bare, cleanMiss, cleanRun, markFor, nameIn, RECORDS, shared, unheard, withWords } from "./runs.mjs";
 
 /** What was changed here was also changed somewhere else, and only the person can choose. */
 export class Conflict extends Error {}
@@ -75,7 +75,7 @@ const record = (kind, check) => ({
     // The mark of a no on the web stays, also after a new yes, for the computers that did not hear it yet.
     const heard = body.taken ? { taken: body.taken } : {};
     // Without the yes the numbers stay as they came, or two computers with other lessons would answer each other for ever.
-    if (!yes) return JSON.stringify(bare(kind, { ...(RECORDS[kind].ahead(words.body, body) ? words.body : body), ...heard }));
+    if (!yes?.(body.project)) return JSON.stringify(bare(kind, { ...(RECORDS[kind].ahead(words.body, body) ? words.body : body), ...heard }));
     const { bare: _, taken, ...whole } = withWords(kind, body.texts ? bare(kind, body) : body, words.body);
     return JSON.stringify({ ...whole, texts: markFor(account), from: me, ...heard });
   },
@@ -109,10 +109,25 @@ export function faultIn(kind, text) {
     gives way to what the account has. `passing` is for the server on the web, which starts empty every time, so these flows are
     not something the person has until they make something. */
 export function createSync({ records, freeId, adopt = () => {}, connect, untouched, starters, runs = () => false, passing = false, place = "this computer" }) {
-  // Whether the texts of what ran here may go. The yes counts for one account and one login, and is looked up each time something is read
-  // or written together. The numbers go without it.
-  let yes = false;
-  const yesOf = (link) => `${link.account} ${link.login ?? ""}`, look = (link) => { yes = !passing && !!link && records.note("texts") === yesOf(link) && records.note("account") === link.account; };
+  // Whether the texts of what ran here in a project may go. The yes counts for one account and one login, and is looked up each time
+  // something is read or written together. The numbers go without it.
+  const nobody = () => false, yesOf = (link) => `${link.account} ${link.login ?? ""}`;
+  const chosen = (link, projects) => (projects.length ? `${yesOf(link)} ${JSON.stringify(projects)}` : "");
+  /** What the person said for this account and login: "all", or the projects they chose, after the account and the login in the same note.
+      One note, so whatever ends a yes ends them all, and an earlier version, which compares the whole note, reads the choice of some as a no. */
+  function said(link) {
+    const note = records.note("texts") ?? "", all = yesOf(link);
+    if (note === all) return "all";
+    if (!note.startsWith(`${all} [`)) return [];
+    try { return JSON.parse(note.slice(all.length + 1)).filter((id) => isId(id) && records.get("project", id)); } catch { return []; }
+  }
+  let yes = nobody, looked;
+  /** The yes for a project ends with the project, here or elsewhere, so it does not count when the project comes back. `gone` is one that goes now. */
+  function look(link, gone) {
+    const ours = !passing && !!link && records.note("account") === link.account, found = ours ? said(link) : [], mine = found === "all" ? found : found.filter((id) => id !== gone);
+    looked = link; yes = (project) => mine === "all" || mine.includes(project);
+    if (ours && mine !== "all" && records.note("texts")?.startsWith(`${yesOf(link)} [`)) records.setNote("texts", chosen(link, mine));
+  }
   const current = (kind, id) => { const found = records.get(kind, id); return found && KINDS[kind].read(found, records, yes); };
   /** What this place now knows of the shared copy: the number, a mark of the text, and who of the team it names. */
   function known(kind, id, seq, body) {
@@ -148,6 +163,8 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
       if (aside.has(key) || markOf(change.body) === before?.mark) continue;
       // An earlier version took it whole from another computer. That one takes its texts out of the account, and the server gives none out.
       if (!passing && isRecord(kind) && before && before.mark === markOf(JSON.stringify(record.body)) && !records.words(kind, record.body.project, nameIn(kind, record.body))?.own) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
+      // The account had who was seen in this one already, and an earlier version on this computer took it out. It would do so each time.
+      if (!passing && before && before.mark === records.note(`seen:${key}`) && before.mark === markOf(unheard(change.body))) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
       // The account may have flows, and then these are not needed.
       if (isUntouched(change) && (passing || !met)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
@@ -198,7 +215,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     // What went on here goes up in place of this one, and has to tell the others too.
     if (here && RECORDS[kind].same(here.body, body) && !heard.includes(body.taken)) records.put(kind, id, { ...here.body, taken: body.taken }, here.parent);
     if (heard.includes(body.taken)) return;
-    records.setNote("taken", JSON.stringify([...heard, body.taken].slice(-50))); records.setNote("texts", ""); yes = false;
+    records.setNote("taken", JSON.stringify([...heard, body.taken].slice(-50))); records.setNote("texts", ""); yes = nobody;
   }
   /** Returns true when something here changed. `sent` is what went up before and never got an answer. */
   function settle({ kind, id, seq, body, at }, sent) {
@@ -208,6 +225,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     if (body !== null && faultIn(kind, body)) { records.setMark(kind, id, seq, ""); return false; }
     // The person took the texts out of the account, for every computer.
     if (!passing && isRecord(kind) && body !== null) hear(kind, id, JSON.parse(body));
+    if (!passing && kind === "project" && body === null) look(looked, id);
     known(kind, id, seq, body);
     if (mine === body) return false;
     const edited = markOf(mine) !== (before?.mark ?? ""), first = kind === "flow" && !before;
@@ -298,7 +316,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
         met ||= since > 0;
         const found = changedHere(aside, met);
         // Before any text goes, this computer hears whether the person took them out on the web.
-        if (yes && !asked && found.some(({ kind, body }) => isRecord(kind) && body && JSON.parse(body).texts)) { asked = true; return []; }
+        if (!asked && found.some(({ kind, body }) => { const { texts, project } = isRecord(kind) && body ? JSON.parse(body) : {}; return texts && yes(project); })) { asked = true; return []; }
         if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, [...new Set([...(before[`${kind}:${id}`] ?? []), markOf(body)])].slice(-50)])) }));
         return found;
       });
@@ -320,7 +338,11 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
         if (copy) records.setNote("copy", copy);
         const sent = new Map(changes.map((change) => [`${change.kind}:${change.id}`, change.body]));
         // What was edited while the answer was on its way is different from what was sent, so it goes up in the next round.
-        for (const { kind, id, seq } of done) known(kind, id, seq, sent.get(`${kind}:${id}`));
+        for (const { kind, id, seq } of done) {
+          const body = sent.get(`${kind}:${id}`), without = !passing && kind === "run" && body ? unheard(body) : body;
+          known(kind, id, seq, body);
+          if (without !== body) records.setNote(`seen:${kind}:${id}`, markOf(without));
+        }
         const news = things.filter(({ kind }) => isKind(kind)).sort((a, b) => a.seq - b.seq).filter((thing) => settle(thing, before));
         if (news.length) { arrivals += 1; touch(); }
         records.setNote("since", String(Math.max(since, ...things.map(({ seq }) => seq))));
@@ -356,14 +378,31 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     /** Grows when something came from elsewhere. */
     arrivals: () => arrivals,
     /** The choice of the person for what ran on this computer. Off is also a choice, so nobody asks again. On the web it takes out what is
-        there, and tells the computers to stop. */
-    texts(on) {
-      const link = connect();
-      if (!link || (passing && on)) throw new Error(passing ? "This is turned on where the tasks run" : "This computer is not connected to an account");
-      const taken = `t-${randomBytes(8).toString("hex")}`;
+        there, and tells the computers to stop. With a `project` it is only for that one. Without it, for all, also the ones chosen before. */
+    texts(on, project) {
+      const link = connect(), one = project !== undefined;
+      if (!link || (passing && (on || one))) throw new Error(passing ? "This is turned on where the tasks run" : "This computer is not connected to an account");
+      const taken = `t-${Date.now().toString(36)}-${randomBytes(8).toString("hex")}`;
       records.together(() => {
-        if (!passing) { records.setNote("texts", on ? yesOf(link) : ""); records.setNote("told", link.account); }
-        else for (const kind of Object.keys(RECORDS)) for (const { id, parent, body } of records.list(kind)) if (body.texts) records.put(kind, id, { ...bare(kind, body), taken }, parent);
+        if (one) {
+          // Only no project at all means all of them, so one that is not here is never taken for that.
+          if (typeof project !== "string" || !records.get("project", project)) throw new Error("Studio has no such project");
+          const before = said(link);
+          if (before === "all" && !on) throw new Error("The texts of all projects go. Turn that off first, and then turn on the ones you want");
+          if (before === "all") return;
+          records.setNote("texts", chosen(link, [...before.filter((id) => id !== project), ...(on ? [project] : [])])); records.setNote("told", link.account);
+        } else if (!passing) { records.setNote("texts", on ? yesOf(link) : ""); records.setNote("told", link.account); }
+        else {
+          // What has no texts is marked too: the ones with texts may leave the account before some computer hears of this. The texts go out
+          // first, and the rest as far as it fits in one write.
+          const all = Object.keys(RECORDS).flatMap((kind) => records.list(kind).map((record) => ({ ...record, kind }))).sort((a, b) => !!b.body.texts - !!a.body.texts);
+          let sum = 0;
+          for (const [at, { kind, id, parent, body }] of all.entries()) {
+            const marked = { ...bare(kind, body), taken };
+            sum += JSON.stringify(marked).length;
+            if (body.texts || (at < WHOLE_MANY - 1 && sum < WHOLE - BIGGEST)) records.put(kind, id, marked, parent);
+          }
+        }
         touch();
       });
     },
@@ -371,7 +410,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     /** Whether what is here was with another account, and the yes of the person to put it in this one too. */
     other: () => isOther(connect()),
     accept: () => { const link = connect(); if (link) records.together(() => forget(link.account)); },
-    /** `retry` is true when trying again may be enough. */
-    status() { const { exchange, account, login, pass, ...about } = connect() ?? {}; return { on: !!exchange, ...about, ...(exchange && !passing ? { texts: records.note("texts") === yesOf({ account, login }), told: records.note("told") === account } : {}), changed: changed(), problem, retry }; },
+    /** `retry` is true when trying again may be enough. `texts` is the yes for all projects, and `textsOf` has the ones with their own. */
+    status() { const { exchange, account, login, pass, ...about } = connect() ?? {}, mine = exchange && !passing ? said({ account, login }) : []; return { on: !!exchange, ...about, ...(exchange && !passing ? { texts: mine === "all", textsOf: mine === "all" ? [] : mine, told: records.note("told") === account } : {}), changed: changed(), problem, retry }; },
   };
 }
