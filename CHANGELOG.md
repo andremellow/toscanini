@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- What the agents reject, and a check that fails, becomes suggested lessons. When such a task ends, your coding agent looks at it with `toscanini task learn` and suggests up to three lessons, or says that nothing repeats. Nothing changes until you decide in Studio, in History: only this project, every project where that teammate works, edit it, or discard it. An agent that is not in your team yet joins it when you accept. Suggestions stay on the computer where they were made. `docs/flows.md` says more.
+- `toscanini history missed <task> --proposed "<agent>=<lesson>"` suggests that lesson too, and the problem shows it as in use after you accept it. The words are also part of the texts of that problem, and go to your account only when you turned those on.
+
+## 0.10.9
+
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
 - Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.
-- What the agents reject, and a check that fails, becomes suggested lessons. When such a task ends, your coding agent looks at it with `toscanini task learn` and suggests up to three lessons, or says that nothing repeats. Nothing changes until you decide in Studio, in History: only this project, every project where that teammate works, edit it, or discard it. An agent that is not in your team yet joins it when you accept. Suggestions stay on the computer where they were made. `docs/flows.md` says more.
-- `toscanini history missed <task> --proposed "<agent>=<lesson>"` suggests that lesson too, and the problem shows it as in use after you accept it. The words are also part of the texts of that problem, and go to your account only when you turned those on.
 - Studio fills the screen it is on. The flow grows until it fits the window, in width and in height, and on a big monitor the whole page is drawn larger. The buttons in the corner of the flow zoom in and out, and so does pinching on a trackpad, or scrolling with ⌘ or Ctrl held. Drag an empty part of the flow to move around, and press Fit to see all of it again.
 - A verdict that a subagent hands back with Claude Code's `SubagentHandback` tool, used in auto mode, is recorded as seen. Before, the task stayed in the same step. A report handed back without a verdict is asked for one. Projects get the new hook with `toscanini update`, or by themselves with the first task after the upgrade.
 - `toscanini task start` warns when Toscanini did not see the conversation start, for example when it is older than `toscanini init`: the agents of the project may not be loaded there. It says how to go on, and stops nothing.
@@ -25,6 +28,7 @@
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
 - The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8
 
