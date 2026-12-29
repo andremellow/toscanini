@@ -577,6 +577,7 @@ function advance(root, task) {
       if (!facts_.files && needsFiles(root, task, step)) { task.needs = "files"; return; }
       const joined = joining(step, facts_);
       task.joined = joined.map((agent) => agent.id);
+      forgetChecks(task, joined);
       task.folders = shares(step, facts_);
       task.shares = Object.keys(task.folders).length > 1 ? task.folders : null;
       task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => ({ agent: agent.id, why: whyOut(task.flow, step, agent, facts_) }));
@@ -647,7 +648,7 @@ function goBack(task, to, findings) {
   task.findings = [...task.findings.filter((finding) => finding.step !== from.id), ...findings.map((finding) => ({ ...finding, to: task.flow.steps[to].id }))];
   for (const step of task.flow.steps.slice(to)) delete task.approved?.[step.id];
   for (const step of task.flow.steps.slice(to)) for (const agent of step.agents) delete task.results[agent.id];
-  forgetChecks(task, to);
+  forgetChecks(task, task.flow.steps.slice(to, task.at + 1).flatMap((step) => step.agents));
   task.at = to;
   task.joined = null;
 }
