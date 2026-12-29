@@ -2,10 +2,10 @@ import { useState } from "react";
 import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
-import { agentsOf, bare, beside, condition, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { agentsOf, bare, beside, condition, flowHref, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, usedBy, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
-import { Confirm, Dialog, Face, Icon, messageOf, Problem, showPicked, usePhone } from "./ui";
+import { Confirm, Dialog, Face, Icon, messageOf, NOT_SENT, Problem, showPicked, usePhone } from "./ui";
 
 const count = (many: number, word: string) => `${many} ${word}${many === 1 ? "" : "s"}`;
 
@@ -114,28 +114,32 @@ export function FlowSettings({ flow, users, last, onEdit, onDelete, onClose }: {
 }
 
 type Shown = { kind: "mine" | "community"; id: string };
-export function Flows({ state, reload, go }: { state: State; reload: () => Promise<void>; go: (hash: string) => void }) {
+export function Flows({ state, settle, reload, go }: { state: State; settle: () => Promise<boolean>; reload: () => Promise<void>; go: (hash: string) => void }) {
   const mine = sharedFlows(state.flows), owned = state.flows.filter((flow) => flow.project);
   const [shown, setShown] = useState<Shown>({ kind: "mine", id: mine[0]?.id ?? "" });
   const [making, setMaking] = useState<NewFlowStart | null>(null);
   const [drawn, setDrawn] = useState<Flow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
   const saved = shown.kind === "mine" ? state.flows.find((flow) => flow.id === shown.id) : undefined, community = shown.kind === "community" ? state.community.find((item) => item.id === shown.id) : undefined;
-  const flow = saved ?? community?.flow, where = (item: SavedFlow) => (item.project ? `#/project/${item.project}` : `#/flow/${item.id}`);
-  const usedBy = (item: SavedFlow) => { const users = state.projects.filter((project) => project.flow === item.id).map((project) => project.name); return item.project ? `Only for ${users.join("") || "one project"}` : users.length ? `Used by ${listed(users)}` : "No project uses it yet"; };
+  const flow = saved ?? community?.flow;
+  const share = async (id: string) => { setBusy(true); setProblem(""); try { if (!await settle()) throw new Error(NOT_SENT); await api.shareFlow(id); await reload(); } catch (error) { setProblem(messageOf(error)); } setBusy(false); };
   const card = (kind: Shown["kind"], id: string, item: Flow, note: string) => (
-    <div key={id} className="with-look"><button type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => { setShown({ kind, id }); showPicked(); }}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button><button type="button" className="round look" aria-label={`See the drawing of ${item.name}`} title="See the drawing" onClick={() => setDrawn(item)}><Icon name="flow" size={16} /></button></div>);
+    <div key={id} className="with-look"><button type="button" className="card flow-card" aria-pressed={shown.kind === kind && shown.id === id} onClick={() => { setShown({ kind, id }); setProblem(""); showPicked(); }}><Face face={item.icon} color={item.color} size={36} /><span><strong>{item.name}</strong><span className="quiet">{note}</span><Faces flow={item} /></span></button><button type="button" className="round look" aria-label={`See the drawing of ${item.name}`} title="See the drawing" onClick={() => setDrawn(item)}><Icon name="flow" size={16} /></button></div>);
   return (
     <main className="page two">
       <section>
         <div className="title"><h1>Flows</h1><button type="button" className="solid" onClick={() => setMaking({ start: "blank" })}>New flow</button></div>
-        <h3 className="list-name">Yours</h3><div className="cards">{mine.map((item) => card("mine", item.id, item, usedBy(item)))}</div>
-        {owned.length > 0 && <><h3 className="list-name">Only for one project</h3><div className="cards">{owned.map((item) => card("mine", item.id, item, usedBy(item)))}</div></>}
+        <h3 className="list-name">Yours</h3><div className="cards">{mine.map((item) => card("mine", item.id, item, usedBy(item, state.projects)))}</div>
+        {owned.length > 0 && <><h3 className="list-name">Only for one project</h3><div className="cards">{owned.map((item) => card("mine", item.id, item, usedBy(item, state.projects)))}</div></>}
         <h3 className="list-name">Community</h3><p className="quiet">Nobody has shared a flow yet. These are examples of what will be here.</p><div className="cards">{state.community.map((item) => card("community", item.id, item.flow, item.example ? "Example" : `By ${item.by}`))}</div>
       </section>
       <section className="reader" aria-live="polite">
         {flow ? <>
           <div className="reader-head"><Face face={flow.icon} color={flow.color} size={44} /><h2>{flow.name}</h2></div>
-          <div className="row">{saved ? <><button type="button" className="solid" onClick={() => go(where(saved))}>Open</button>{!saved.project && <button type="button" className="outline" onClick={() => setMaking({ start: "copy", id: saved.id })}>Copy</button>}</> : <button type="button" className="solid" onClick={() => setMaking({ start: "community", id: community!.id })}>Use this flow</button>}</div>
+          <div className="row">{saved ? <><button type="button" className="solid" onClick={() => go(flowHref(saved, state.projects))}>Open</button>{saved.project ? <button type="button" className="outline" disabled={busy} onClick={() => share(saved.id)}>Use in other projects</button> : <button type="button" className="outline" onClick={() => setMaking({ start: "copy", id: saved.id })}>Copy</button>}</> : <button type="button" className="solid" onClick={() => setMaking({ start: "community", id: community!.id })}>Use this flow</button>}</div>
+          {saved?.project && <p className="quiet">Then every project can use it. What you change in it later reaches each one with "Update this project".</p>}
+          <Problem>{problem}</Problem>
           <FlowPeek flow={flow} members={state.members} />
         </> : <p className="quiet">Pick a flow to see what it does.</p>}
       </section>

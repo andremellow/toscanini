@@ -71,7 +71,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .with-look { position: relative; } .with-look .card { padding-right: 52px; } .with-look .look { position: absolute; top: 8px; right: 8px; }
 .dialog.full { width: min(1240px, calc(100 * var(--vw) - 32px)); } .drawing { max-height: calc(90 * var(--vh) - 90px); overflow: auto; overscroll-behavior: contain; } .drawing .canvas { padding-inline: 0; overflow: visible; } .drawing :is(.plus, .under, .between span, .box .fill, .box-head .link, .mode svg) { display: none; } .drawing .canvas .fill { font-size: 0; } .drawing .box .mode, .drawing .box .your-ok { pointer-events: none; }
 .flow-card { grid-template-columns: auto minmax(0, 1fr); gap: 10px; } .flow-card > span { display: grid; gap: 4px; }
-.reader-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; } .reader .peek { margin-top: 14px; }
+.reader-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; } .reader .peek, .reader .row + .quiet { margin-top: 14px; }
 .peek { display: grid; gap: 10px; font-size: 13px; } .peek ol { display: grid; gap: 14px; margin: 4px 0; padding: 0; list-style: none; } .peek h3 { margin-bottom: 6px; } .peek h3 .quiet { font-weight: 400; }
 .peek-agent { display: flex; gap: 10px; margin-top: 8px; } .peek-agent p { color: #55555a; } .peek-agent strong { color: var(--ink); font-weight: 600; } .when { margin-left: 6px; padding: 1px 7px; border-radius: 9px; background: #e4ebff; color: #1d44a8; font-size: 11px; }
 .starts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .which-one { min-height: 34px; margin: 10px 0; font-size: 13px; }
@@ -171,7 +171,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .dialog > .foot { position: sticky; bottom: -20px; margin-bottom: -20px; padding: 12px 0 20px; background: #fff; }
 .dialog > .chosen { position: sticky; bottom: 46px; margin-bottom: 0; padding: 6px 0; background: #fff; } .dialog > .chosen ~ .foot { margin-top: 0; }
 .dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.dialog > .quiet { margin: 14px 0 6px; } .dialog > .choices { margin-bottom: 10px; } .dialog > .faces { margin-bottom: 12px; } .dialog > p + p { margin-top: 10px; }
+.dialog > .quiet { margin: 14px 0 6px; } .dialog > .choices { margin-bottom: 10px; } .dialog > .faces { margin-bottom: 12px; } .dialog > p + p { margin-top: 10px; } .dialog > ul { margin-top: 6px; padding-left: 20px; }
 .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; } .ways button { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; text-align: left; } .ways strong { display: block; font-weight: 600; } .ways small { color: var(--quiet); font-size: 12px; }
 .ways button[aria-pressed="true"], .card[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .picker { display: grid; gap: 10px; } .chosen { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; } .chosen strong { font-weight: 600; }

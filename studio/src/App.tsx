@@ -6,7 +6,7 @@ import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, opened, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, usedBy, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
 import { History, TextsNotice } from "./History";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
@@ -157,11 +157,13 @@ export function App() {
   const saveFlow = useCallback((id: string, flow: Flow) => { put((now) => ({ ...now, flows: now.flows.map((other) => (other.id === id ? { ...other, ...dress(flow, now.members) } : other)) })); save(`flow:${id}`); }, [put, save]);
   const saveProject = useCallback((project: Project) => { put((now) => ({ ...now, projects: now.projects.map((other) => (other.id === project.id ? { ...dressProject(project, now.members), rev: other.rev } : other)) })); save(`project:${project.id}`); }, [put, save]);
   const putLesson = (lesson: Lesson) => { touched.current.touch(`lesson:${lesson.id}`); put((now) => ({ ...now, lessons: [...now.lessons.filter((other) => other.id !== lesson.id), lesson].sort((a, b) => a.addedAt.localeCompare(b.addedAt)) })); };
+  /** Before something that also changes what may be edited here, what is still on its way goes first. False when it could not go. */
+  const settle = async () => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); return !queue.current.dirty.size; };
   const team: TeamActions = {
     edit: (id, patch) => { put((now) => withMembers(now, now.members.map((member) => (member.id === id ? { ...member, ...patch } : member)))); save(`member:${id}`); },
     add: async (given) => { const made = await api.createMember(given); touched.current.touch(`member:${made.id}`); put((now) => withMembers(now, [...now.members, made])); return made; },
     // Flows and projects change with it, so what is still on its way goes first.
-    remove: async (id) => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); if (queue.current.dirty.size) return; await api.removeMember(id); touched.current.touch(`member:${id}`); put((now) => withMembers(now, now.members.filter((member) => member.id !== id))); setVersion((now) => now + 1); await load(); },
+    remove: async (id) => { if (!await settle()) return; await api.removeMember(id); touched.current.touch(`member:${id}`); put((now) => withMembers(now, now.members.filter((member) => member.id !== id))); setVersion((now) => now + 1); await load(); },
     teach: async (member, text, project) => putLesson(await api.teach(member, text, project)),
     change: async (lesson) => putLesson(await api.saveLesson(lesson)),
     forget: async (id) => { await api.forget(id); touched.current.touch(`lesson:${id}`); put((now) => ({ ...now, lessons: now.lessons.filter((lesson) => lesson.id !== id) })); },
@@ -183,9 +185,7 @@ export function App() {
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };
 
   if (!state) return <main className="page">{problem ? <><h1>Studio could not open</h1><p className="problem">{problem}</p><button className="solid" onClick={load}>Try again</button></> : <p className="quiet">Opening…</p>}</main>;
-  const only = route.page === "flow" ? state.flows.find((other) => other.id === route.id)?.project : "";
-  const project = state.projects.find((other) => other.id === (route.page === "project" ? route.id : only)) ?? null;
-  const flow = state.flows.find((other) => other.id === (project?.flow ?? route.id)) ?? sharedFlows(state.flows)[0];
+  const { project, flow } = opened(route, state.flows, state.projects);
   const onFlow = route.page === "flow" || !!project, tab = project ? "projects" : onFlow ? "flows" : route.page === "project" ? "projects" : route.page;
   const go = (hash: string) => { location.hash = hash; };
   return (
@@ -205,7 +205,7 @@ export function App() {
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+        : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} settle={settle} reload={load} onProject={saveProject} />}
     </>
   );
 }
@@ -289,13 +289,14 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
         <div className="tools">
           <label className="which"><Face face={doc.icon} color={doc.color} size={30} />
             <select aria-label="Which flow" value={home ? `project/${home.id}` : `flow/${flow.id}`} onChange={(event) => go(`#/${event.target.value}`)}>
+              {flow.project && !home && <option value={`flow/${flow.id}`}>{flow.name}</option>}
               <optgroup label="Flows">{shared.map((other) => <option key={other.id} value={`flow/${other.id}`}>{other.name}</option>)}</optgroup>
               {state.projects.length > 0 && <optgroup label="Projects">{state.projects.map((other) => <option key={other.id} value={`project/${other.id}`}>{other.name}</option>)}</optgroup>}
             </select></label>
           {!project && <button type="button" className="outline" onClick={() => setDialog("settings")}>Name and icon</button>}
           {home && areas.map((id) => <Tech key={id} id={id} />)}
           {project ? <span>Follows <a href={`#/flow/${flow.id}`}>{flow.name}</a>{count > 0 && <>, with {count} {count === 1 ? "change" : "changes"} only here <button type="button" className="link" onClick={() => store({ ...project, changes: NO_CHANGES })}>Undo them all</button></>}</span>
-            : <span className="quiet">{home ? `Only for ${home.name}` : followers.length ? `Used by ${listed(followers.map((other) => other.name))}` : "No project uses it yet"}</span>}
+            : <span className="quiet">{usedBy(flow, state.projects)}</span>}
           <span className="space" />
           <button type="button" className="outline" disabled={!past.length} onClick={undo}><Icon name="undo" size={12} />Undo</button>
           <button type="button" className="outline" aria-pressed={!!sample} onClick={() => simulate(!sample)}>Simulate a task</button>

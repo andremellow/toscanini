@@ -544,7 +544,13 @@ test("init --replace writes what it showed, also when files or a skill change be
 
 test("a flow changed in Studio reaches the next task, and one changed in the repository stays", () => {
   const here = started();
-  const change = (text) => here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, changes: { ...project.changes, agents: { dev: { instructions: text } } } }, project.rev); });
+  // As the page does: a shared flow is changed only for the project, and one that is only for the project is changed itself.
+  const change = (text) => here.studio((store) => {
+    const project = store.projectAt(here.root), flow = store.flows().items.find(({ id }) => id === project.flow);
+    if (!flow.project) return store.saveProject(project.id, { ...project, changes: { ...project.changes, agents: { dev: { instructions: text } } } }, project.rev);
+    flow.steps[1].agents[0].instructions = text;
+    return store.saveFlow(flow.id, flow, flow.rev);
+  });
   change("New words.");
   const said = here.ok("task", "start", "First", "--type", "feature", "--session", "s1");
   assert.match(said, /updated from Toscanini Studio/);

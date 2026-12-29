@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
 import { labelsOf } from "./labels";
-import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, flowHref, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, opened, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, takenAway, techsOf, typesOf, upToDate, usedBy, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -411,5 +411,34 @@ describe("before and after", () => {
   it("joins two steps with what both had", () => {
     const twice = patchStep(flow, "qa", { name: "Build", before: { text: "b" }, after: { tests: true, check: "x" } }), one = find(joinSteps(twice, "Build"), "build");
     expect([one.before, one.after]).toEqual([{ text: "b" }, { tests: true, check: "x" }]);
+  });
+});
+
+describe("a flow only for one project", () => {
+  const saved = (id: string, owner = ""): SavedFlow => ({ ...bare(flow), id, rev: 1, name: id, project: owner });
+  const flows = [saved("all"), saved("used", "p"), saved("arrived", "p")], projects = [{ ...project(flow, flow), flow: "used" }];
+  it("opens in its project when that uses it, and as itself when not", () => {
+    expect(flows.map((item) => flowHref(item, projects))).toEqual(["#/flow/all", "#/project/p", "#/flow/arrived"]);
+    const at = (page: string, id: string) => { const { project, flow } = opened({ page, id }, flows, projects); return [project?.id ?? "", flow.id]; };
+    expect([at("flow", "arrived"), at("flow", "used"), at("project", "p"), at("flow", "all"), at("flow", "gone")]).toEqual([["", "arrived"], ["p", "used"], ["p", "used"], ["", "all"], ["", "all"]]);
+  });
+  it("says whose it is, and when nobody uses it", () => {
+    expect(flows.map((item) => usedBy(item, projects))).toEqual(["No project uses it yet", "Only for p", "Only for p, not in use"]);
+    expect(usedBy(flows[0], [{ ...projects[0], flow: "all" }])).toBe("Used by p");
+  });
+  it("has a link in Projects only when the page has it as it is now", () => {
+    const now = (flow: string, flowRev: number) => upToDate({ flow, flowRev }, [{ ...saved("arrived", "p"), rev: 2 }]);
+    expect([now("arrived", 2), now("arrived", 1), now("arrived", 3), now("new", 1)]).toEqual([true, true, false, false]);
+  });
+  it("goes with its project, and the person is told what else does", () => {
+    const own = projects[0], follows = { ...own, flow: "all", changes: { agents: { x: { name: "X" } }, added: [] } };
+    expect(takenAway(own, flows)).toBe("The 2 flows made only for it go with it.");
+    expect(takenAway(own, flows.slice(0, 2))).toBe("The flow made only for it goes with it.");
+    expect(takenAway(follows, flows.slice(0, 2))).toBe("The flow made only for it goes with it, and what you changed only there.");
+    expect(takenAway(follows, flows.slice(0, 1))).toBe("What you changed in the flow only for it goes with it.");
+  });
+  it("counts its skills once, in its project or on its own", () => {
+    const places = new Set(skillsInUse([], flows, projects).flatMap(({ by }) => by.map(({ href }) => href)));
+    expect([...places].toSorted()).toEqual(["#/flow/all", "#/flow/arrived", "#/project/p"]);
   });
 });

@@ -10,7 +10,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, rmdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { cleanFlow, cleanTests, isId } from "../studio/flow.mjs";
-import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, real, toscaniniHome, version, write } from "./common.mjs";
+import { digest, git, inside, json, locked, mainFolder, PREFIX, readJson, real, toscaniniHome, version, write } from "./common.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
@@ -165,6 +165,11 @@ export function leftovers(root) {
   return Boolean(lock) && formerAgents(root, lock, readFlow(root).flow, lock.tools).over.some((path) => { const now = read(root, path); return !now || digest(now) === lock.files[path]; });
 }
 
+/** Whether flow.json says what this computer last wrote there, or took from there to Studio, whoever wrote it. An older version wrote the
+    flow with fewer fields, and remembered it that way. */
+function taken(root, last = lastApplied(root)) {
+  try { return [flowDigest(readFlow(root)), flowDigest(readJson(inside(root, FLOW)))].includes(last?.project); } catch { return false; }
+}
 /** A flow.json edited by hand that still says the same flow is not a file to keep apart. */
 function says(root, config) {
   try { return flowDigest(readFlow(root)) === flowDigest(config); } catch { return false; }
@@ -194,7 +199,7 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
       if (path in files && !lock.files[path] && !linkedFolder(root, path) && placeOf(root, dirname(path)) !== join(real(root), dirname(path))) hashes[path] = null;
       continue;
     }
-    if (now && lock.files[path] !== digest(now) && !force && !(path === FLOW && says(root, config))) { conflicts.push(path); hashes[path] = lock.files[path] ?? null; continue; }
+    if (now && lock.files[path] !== digest(now) && !force && !(path === FLOW && (says(root, config) || taken(root)))) { conflicts.push(path); hashes[path] = lock.files[path] ?? null; continue; }
     changes.push({ path, action: now ? "update" : "create", content: next });
   }
   for (const [path, hash] of Object.entries(lock.files)) {
@@ -264,12 +269,12 @@ export function ignored(root, paths) {
 // ---- did the flow change in Studio, or in the repository?
 
 // What each side had when this computer last wrote the project. They differ after the person kept the repository's flow.
-const memory = () => join(toscaniniHome(), "applied.json");
+const memory = (home = toscaniniHome()) => join(home, "applied.json");
 /** What to remember of both sides: which flow each had, and what the repository said of its folders then. */
 export const applied = (config, studio) => ({ project: flowDigest(config), studio: studio ? flowDigest(studio) : null, was: { areas: config.areas, tests: config.tests } });
-export const lastApplied = (root) => { const applied = readJson(memory(), {}); return applied[root] ?? applied[mainCheckout(root)] ?? null; };
-export function remember(root, value) {
-  locked(join(toscaniniHome(), "locks"), () => write(memory(), json({ ...readJson(memory(), {}), [root]: value })));
+export const lastApplied = (root, home) => { const applied = readJson(memory(home), {}); return applied[root] ?? applied[mainFolder(root)] ?? null; };
+export function remember(root, value, home = toscaniniHome()) {
+  locked(join(home, "locks"), () => write(memory(home), json({ ...readJson(memory(home), {}), [root]: value })));
 }
 
 /**
@@ -280,15 +285,14 @@ export function remember(root, value) {
  *   both     changed on both sides, so a person chooses
  *   none     this computer's Studio does not have the project
  */
-export function compare(root, fromStudio) {
+export function compare(root, fromStudio, home) {
   if (!fromStudio) return "none";
   const here = flowDigest(readFlow(root)), there = flowDigest(fromStudio);
   if (here === there) return "same";
-  const last = lastApplied(root);
+  const last = lastApplied(root, home);
   if (!last?.studio) return "both";
   if (last.studio === there) return "project";
-  // An older version wrote the flow with fewer fields, and remembered it that way.
-  return [here, flowDigest(readJson(inside(root, FLOW)))].includes(last.project) ? "studio" : "both";
+  return taken(root, last) ? "studio" : "both";
 }
 
 /** Takes Toscanini out of a project: its files, and only its part of the others. */
