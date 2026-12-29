@@ -2,7 +2,8 @@
 
 ## 0.10.9
 
-- History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
+- History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
+- Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.
 - Studio fills the screen it is on. The flow grows until it fits the window, in width and in height, and on a big monitor the whole page is drawn larger. The buttons in the corner of the flow zoom in and out, and so does pinching on a trackpad, or scrolling with ⌘ or Ctrl held. Drag an empty part of the flow to move around, and press Fit to see all of it again.
@@ -21,6 +22,7 @@
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
+- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
 
 ## 0.10.8
 

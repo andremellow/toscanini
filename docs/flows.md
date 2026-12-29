@@ -35,7 +35,7 @@ Claude Code loads the agents of a project when a conversation starts or is resum
 
 ## The history, and what got through
 
-Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, and with `toscanini login` it is the same on every computer and on the web. [Studio on the web](web.md) says what goes there.
+Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too. [Studio on the web](web.md) says what goes there.
 
 A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
 
@@ -55,6 +55,7 @@ Still up to the coding agent, or the person:
 
 - files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
 - how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
+- running the tests. An agent does it, when its instructions or its skill say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts;
 - the type of work, which the main agent chooses and tells the person;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
 - Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;
@@ -76,4 +77,4 @@ These commands only read, and search and list need no connection. A project that
 
 ## The earlier version
 
-Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.
+Projects with fixed agents keep working, with the same commands. `toscanini init --classic` installs them, and [this page](earlier-version.md) explains them. `toscanini init --replace` changes such a project to a flow; it does not have the execution contract or the completion gate of the earlier version.
