@@ -1,9 +1,9 @@
 import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
-/** `texts`: the person said that titles and texts of the history go to the account too. `told`: they already chose.
+/** `texts`: the person said that titles and texts of the history go to the account too, of all projects. `textsOf`: only of these. `told`: they already chose.
     What keeps this place equal to the account. `changed` is another number when something arrived from elsewhere. `retry`: trying again may solve the problem. */
-export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean; texts?: boolean; told?: boolean };
+export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean; texts?: boolean; textsOf?: string[]; told?: boolean };
 /** A project changed here and somewhere else at the same time. The shared one is in use, and the one from here waits for a choice. */
 export type Kept = { id: string; project: string; name: string; at: string };
 /** What lets this page hear Firestore. The key is public; the token is short and only for this account. */
@@ -16,13 +16,14 @@ export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
 export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null }>;
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
-/** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now. */
+/** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now.
+    `heard` of an answer: whether Toscanini saw the person give it. An older record does not say. */
 export type Visit = {
   step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
-  out: { id: string; why: string }[]; answers: { words: string; go: string }[];
+  out: { id: string; why: string }[]; answers: { words: string; go: string; heard?: boolean }[];
 };
-/** `bare`: the title and the texts stayed on the computer where it ran. */
+/** `bare`: the title and the texts stayed on the computer that sent it. */
 export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; bare?: boolean };
 /** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
     how many checks sent it back, which no agent rejected. */
@@ -69,7 +70,8 @@ export const api = {
   history: () => call<{ tasks: PastTask[]; misses: Miss[]; shared: number; suggestions: Suggestion[] }>("GET", "/api/history"),
   eval: (project: string) => call<{ tasks: number; agents: AgentOver[] }>("GET", `/api/eval?project=${encodeURIComponent(project)}`),
   pastTask: ({ id, project }: { id: string; project: string }) => call<PastTaskDetail>("GET", `/api/history/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`),
-  texts: (on: boolean) => call("PUT", "/api/texts", { on }),
+  /** Without a project it is for all of them. */
+  texts: (on: boolean, project?: string) => call("PUT", "/api/texts", { on, project }),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
   createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),

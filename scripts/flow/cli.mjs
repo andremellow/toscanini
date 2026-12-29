@@ -371,26 +371,32 @@ toscanini history missed <task> --title "<the problem>" --why "<why it got throu
     --proposed "<id>=<lesson>"                        the same, for one agent: the person can accept it in Studio, in History
                         Its words are part of the texts of the problem, which can go to the account, so no names of people and no data in it
 
-toscanini history texts on|off                   whether titles and what you and the agents wrote go to your account too
+toscanini history texts on|off [--project NAME]  whether titles and what you and the agents wrote go to your account too,
+                                                 of all projects, or only of one
 
 Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles and texts stay on this computer until a person turns them on.`;
+/** The project with this name or id, or without one the project of this folder. It never guesses. */
+function projectCalled(store, name) {
+  const root = projectRoot("."), projects = store.projects().items, wanted = name?.toLowerCase();
+  const found = wanted === undefined ? [root && studioProject(store, root)].filter(Boolean) : projects.filter((item) => item.id === wanted || item.name.toLowerCase() === wanted);
+  if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${name}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted === undefined ? "This folder is not a project in Studio" : `Studio has no project called "${name}"`}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
+  return found[0];
+}
 export async function historyCommand(args) {
   const text = { type: "string" }, list = { type: "string", multiple: true, default: [] };
   const { values, positionals: [action = "list", ...rest] } = parseArgs({ args, allowPositionals: true, strict: true, options: { project: text, title: text, why: text, level: text, by: text, link: text, agent: list, learned: list, proposed: list, help: { type: "boolean", short: "h", default: false } } });
   if (values.help) return console.log(HISTORY_HELP);
   if (!["list", "add", "missed", "texts"].includes(action)) throw new Error(`Unknown: ${action}\n\n${HISTORY_HELP}`);
   if (action === "texts") {
-    if (!["on", "off"].includes(rest[0])) throw new Error("Say on or off");
-    return void await withStudio((store) => chooseTexts(store, rest[0] === "on"));
+    if (rest.length !== 1 || !["on", "off"].includes(rest[0])) throw new Error("Say on or off, and for only one project also --project NAME");
+    // Without --project it is for all, wherever this runs. A name that is empty or wrong is an error, and never all.
+    return void await withStudio((store) => chooseTexts(store, rest[0] === "on", undefined, values.project === undefined ? {} : { project: projectCalled(store, values.project) }));
   }
   await withStudio(async (store) => {
     collect(store);
     // What ran on another computer counts too, and so does a project from there. Without a connection, what is here has to do.
     await syncNow(store);
-    const root = projectRoot("."), projects = store.projects().items, wanted = values.project?.toLowerCase();
-    const found = wanted ? projects.filter((item) => item.id === wanted || item.name.toLowerCase() === wanted) : [root && studioProject(store, root)].filter(Boolean);
-    if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${values.project}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted ? `Studio has no project called "${values.project}"` : "This folder is not a project in Studio"}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
-    const [project] = found;
+    const project = projectCalled(store, values.project || undefined);
     const { tasks: all, misses } = allTasks(store), mine = all.filter((task) => task.project === project.id);
     if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.bare ? `${task.type || "Task"}, ran on another computer` : task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level}${miss.bare ? "" : ` ${miss.title}`}`).join("")}`).join("\n") || "No tasks yet.");
     if (action === "add") {

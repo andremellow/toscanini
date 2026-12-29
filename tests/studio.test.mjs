@@ -593,7 +593,7 @@ test("history tells the way a task took, also in another working copy, and keeps
   const past = (await call("GET", `/api/history/${task.id}?project=${made}`)).body;
   assert.deepEqual(past.visits.map(({ step, state, to, worked, waited }) => [step, state, to, worked / 60_000, waited / 60_000]), [["plan", "passed", undefined, 1, 2], ["build", "passed", undefined, 8, 0], ["review", "back", "build", 4, 0], ["build", "passed", undefined, 5, 0], ["review", "passed", undefined, 10, 0]]);
   assert.deepEqual(past.visits[1].agents.map(({ id, took }) => [id, took / 60_000]), [["dev", 5], ["ios", 3]], "agents in turn do not count the time of each other");
-  assert.deepEqual([past.visits[2].agents[0].text, past.visits[0].answers], ["P1: broken", [{ words: "Go ahead", go: "on" }]]);
+  assert.deepEqual([past.visits[2].agents[0].text, past.visits[0].answers], ["P1: broken", [{ words: "Go ahead", go: "on", heard: false }]]);
   assert.equal(past.flow.steps.length, 3);
 
   // The flow of the project may change later. The task keeps its own.

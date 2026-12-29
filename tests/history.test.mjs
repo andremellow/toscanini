@@ -34,10 +34,12 @@ function computer(hub, { texts = true } = {}) {
   const project = store.useProject({ path: root, name: "Shop" }), sync = store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => hub.exchange("me", since, changes) }) });
   if (texts) sync.texts(true);
   const file = (id) => join(root, ".toscanini/runtime/tasks", id, "task.json");
-  const say = (task, id, verdict, text = "Fine") => record(root, task, id, { verdict, text, witnessed: true });
+  const say = (task, id, verdict, text = "Fine", at = root) => record(at, task, id, { verdict, text, witnessed: true });
   /** Rejected once, then approved. */
-  const run = (title, text) => { let task = start(root, { title, type: "feature" }); say(task, "dev", "approve"); task = move(root, task); say(task, "reviewer", "reject", text); task = move(root, task); say(task, "dev", "approve"); task = move(root, task); say(task, "reviewer", "approve"); return move(root, task); };
-  return { home, root, store, sync, project, file, say, run };
+  const run = (title, text, at = root) => { let task = start(at, { title, type: "feature" }); say(task, "dev", "approve", "Fine", at); task = move(at, task); say(task, "reviewer", "reject", text, at); task = move(at, task); say(task, "dev", "approve", "Fine", at); task = move(at, task); say(task, "reviewer", "approve", "Fine", at); return move(at, task); };
+  /** Another project on the same computer, with `ran` for its tasks. */
+  const more = (name) => { const path = temporary("more"); cpSync(join(root, ".toscanini", "flow.json"), join(path, ".toscanini", "flow.json")); const { id } = store.useProject({ path, name }); return { id, path, ran: (title, text) => run(title, text, path) }; };
+  return { home, root, store, sync, project, file, say, run, more };
 }
 const place = (hub, { texts = true, ...options } = {}) => {
   const home = temporary("other"), store = openStore(home, undefined, options), sync = store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => hub.exchange("me", since, changes, { whole: options.passing }) }) });
@@ -616,6 +618,267 @@ test("the yes is for one account and one login, also when an earlier version cha
   assert.doesNotMatch(await stored(drive, "company"), PRIVATE); assert.match(titles(mac).join(), /Signed out of Maria/);
 });
 
+/** A computer with Shop and Bank. Each has a task and a problem that got through, with its own name in every text. */
+function twoProjects(hub, options) {
+  const mac = computer(hub, options), bank = mac.more("Bank");
+  const tell = (project, task, name) => mac.store.keepMiss(miss(task, { project, title: `${name} problem`, why: `${name} why`, link: `https://x.y/${name}` }));
+  const shopTask = mac.run("Shop title", "Shop reason"), bankTask = bank.ran("Bank title", "Bank reason"); collect(mac.store);
+  tell(mac.project.id, shopTask, "Shop"); tell(bank.id, bankTask, "Bank");
+  return { ...mac, bank, shop: mac.project.id };
+}
+/** The note where the yes is, as any version of Toscanini on this computer reads it. */
+async function noteOf(home, value) {
+  const { default: Database } = await import("libsql"), db = new Database(join(home, "toscanini.db"));
+  try { if (value !== undefined) db.prepare("UPDATE notes SET value = ? WHERE name = 'texts'").run(value); return db.prepare("SELECT value FROM notes WHERE name = 'texts'").get()?.value ?? ""; } finally { db.close(); }
+}
+const number = async (hub) => (await hub.exchange("me", 0, [])).seq;
+
+test("the yes can be for one project: its texts go, and the others send only numbers", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true }), other = place(hub, { texts: false }), { shop, bank } = mac;
+  await settled(mac, web); assert.doesNotMatch(await stored(drive), /(Shop|Bank) (title|reason|problem|why)/);
+  mac.sync.texts(true, shop); await settled(mac, web, other);
+  for (const text of ["title", "reason", "problem", "why"]) { assert.match(await stored(drive), new RegExp(`Shop ${text}`)); assert.doesNotMatch(await stored(drive), new RegExp(`Bank ${text}`)); }
+  assert.deepEqual([mac.sync.status().texts, mac.sync.status().textsOf, mac.sync.status().told, "textsOf" in web.sync.status()], [false, [shop], true, false]);
+  bank.ran("Bank later", "Bank reason"); mac.run("Shop later", "No"); collect(mac.store); await settled(mac, web);
+  assert.match(await stored(drive), /Shop later/); assert.doesNotMatch(await stored(drive), /Bank later/);
+  // The same yes again changes nothing.
+  const before = await number(hub); mac.sync.texts(true, shop); await settled(mac, web, other); assert.equal(await number(hub), before);
+
+  mac.sync.texts(true, bank.id); await settled(mac, web, other); assert.match(await stored(drive), /Bank later/);
+  mac.sync.texts(false, shop); await settled(mac, web, other);
+  assert.doesNotMatch(await stored(drive), /Shop (title|reason|problem|why|later)/); assert.match(await stored(drive), /Bank reason/);
+  for (const at of [web, other]) { assert.deepEqual(titles(at).sort(), ["Bank later", "Bank title", "Task", "Task"]); assert.deepEqual(problems(at).map(([title]) => title).sort(), ["Bank problem", "Problem"]); }
+  assert.deepEqual(titles(mac).sort(), ["Bank later", "Bank title", "Shop later", "Shop title"]);
+  assert.deepEqual(mac.sync.status().textsOf, [bank.id]);
+});
+
+test("a yes for all and a yes for one do not mix, and a project that is not one never means all", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true }), { sync, shop, bank } = mac, said = () => { const { texts, textsOf } = sync.status(); return [texts, textsOf]; };
+  for (const project of ["", null, 7, 0, false, {}, [shop], "nobody"]) for (const on of [true, false]) assert.throws(() => sync.texts(on, project), /has no such project/, String(project));
+  assert.deepEqual([said(), sync.status().told, await noteOf(mac.home)], [[false, []], false, ""]);
+  sync.texts(true); const all = await noteOf(mac.home);
+  sync.texts(true, shop); assert.equal(await noteOf(mac.home), all);
+  assert.throws(() => sync.texts(false, shop), /texts of all projects go/); assert.deepEqual([await noteOf(mac.home), said()], [all, [true, []]]);
+  // Off for all also ends the ones for one project.
+  sync.texts(false); sync.texts(true, shop); assert.notEqual(await noteOf(mac.home), all); sync.texts(true); assert.equal(await noteOf(mac.home), all); sync.texts(false);
+  assert.deepEqual([await noteOf(mac.home), said()], ["", [false, []]]);
+  await settled(mac, web); assert.doesNotMatch(await stored(drive), /(Shop|Bank) title/);
+  // Two windows, each with its own connection to the same Studio.
+  const second = openStore(mac.home); closing.push(() => second.close());
+  sync.texts(true, shop); second.sync({ connect: () => ({ account: "me" }) }).texts(true, bank.id); assert.deepEqual(said(), [false, [shop, bank.id]]);
+  sync.texts(false, shop); sync.texts(false, bank.id); assert.equal(await noteOf(mac.home), "");
+  for (const on of [true, false]) assert.throws(() => web.sync.texts(on, shop), /where the tasks run/);
+  // Something else in the note is a no.
+  sync.texts(true, shop); const one = await noteOf(mac.home);
+  for (const broken of [`${one}x`, one.slice(0, -1), one.replace(/\[.*/, "{}"), one.replace(/\[.*/, "null"), one.replace(/\[.*/, "[7]")]) { await noteOf(mac.home, broken); assert.deepEqual(said(), [false, []], broken); }
+});
+
+test("a no on the web ends the yes for one project too, also when this computer was away", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true }), { shop } = mac;
+  mac.sync.texts(true, shop); await settled(mac, web); assert.match(await stored(drive), /Shop title/);
+  web.sync.texts(false); await web.sync.now(); assert.doesNotMatch(await stored(drive), /Shop title/);
+  mac.run("Shop away", "No"); collect(mac.store);
+  const went = [], sync = mac.store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => { went.push(JSON.stringify(changes)); return hub.exchange("me", since, changes); } }) });
+  await sync.now(); assert.doesNotMatch(went.join(), /Shop (away|title|reason|problem)/); assert.deepEqual([sync.status().textsOf, await noteOf(mac.home)], [[], ""]);
+  mac.run("Shop later", "No"); collect(mac.store); await settled(mac, web); assert.doesNotMatch(await stored(drive), /Shop (later|away|title)/);
+  mac.sync.texts(true, shop); await settled(mac, web); assert.match(await stored(drive), /Shop later/); assert.doesNotMatch(await stored(drive), /Bank title/); assert.deepEqual(mac.sync.status().textsOf, [shop]);
+  // An earlier version compares the whole note, and ends any yes by making it empty.
+  await noteOf(mac.home, ""); await settled(mac, web); assert.doesNotMatch(await stored(drive), /Shop title/); assert.deepEqual(mac.sync.status().textsOf, []);
+});
+
+/** Tasks of a project that end one after the other, `from` minutes from now. */
+const tasksOf = (store, project, title, count, from = 1) => { const [run] = store.runs(); for (let turn = 0; turn < count; turn += 1) { const at = new Date(Date.now() + (from + turn) * 60_000); store.keepRun({ ...run, project, task: `${at.toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-")}-${title.toLowerCase()}`, title, started: at.toISOString(), finished: at.toISOString() }); } };
+test("a no on the web reaches a computer that was away, also when other tasks took the place of the ones with texts", async () => {
+  // With a yes for one project only the oldest task has texts, and one new task pushes it out. With 125 new ones all the marked ones are out.
+  for (const [one, elsewhere] of [[true, 1], [true, 125], [false, 125]]) {
+    const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), other = place(hub, { texts: false }), shop = mac.project.id, bank = mac.more("Bank");
+    mac.run("Shop title", "No"); collect(mac.store); tasksOf(mac.store, bank.id, "Numbers", 119); assert.equal(mac.store.runs().length, 120);
+    mac.sync.texts(true, one ? shop : undefined); await settled(mac, web, other); assert.match(await stored(drive), /Shop title/);
+    web.sync.texts(false); await web.sync.now(); await other.sync.now();
+    tasksOf(other.store, bank.id, "Elsewhere", elsewhere, 200); await settled(other, web); assert.doesNotMatch(await stored(drive), /Shop title/);
+    tasksOf(mac.store, shop, "Later", 1, 400); await settled(mac, web);
+    assert.doesNotMatch(await stored(drive), /Shop title|Later/, `${one} ${elsewhere}`); assert.deepEqual([mac.sync.status().texts, mac.sync.status().textsOf], [false, []]);
+    // It counts once: a new yes holds, whatever takes a place after that.
+    mac.sync.texts(true, shop); await settled(mac, web, other); tasksOf(other.store, bank.id, "Elsewhere", 3, 500); await settled(other, mac, web); assert.deepEqual(mac.sync.status().textsOf, [shop]); assert.match(await stored(drive), /Later/);
+  }
+});
+
+test("a no on the web marks what has no texts too, and always fits in one write", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true });
+  mac.sync.texts(true, mac.shop); await settled(mac, web); web.sync.texts(false); await web.sync.now();
+  const marks = async () => (await hub.exchange("me", 0, [])).things.filter(({ kind, body }) => ["run", "miss"].includes(kind) && body).map(({ body }) => JSON.parse(body)), all = await marks();
+  assert.deepEqual([all.length, new Set(all.map(({ taken }) => taken)).size, all.every(({ taken, bare }) => taken && bare)], [4, 1, true]);
+  // Two computers brought more than one place keeps: the texts go out first, also the ones that come last there.
+  await settled(mac, web); mac.sync.texts(true, mac.shop); await settled(mac, web); assert.match(await stored(drive), /Shop title/); const [run, problem] = ["run", "miss"].map((kind) => all.find(({ project, ...body }) => project === mac.bank.id && ("visits" in body) === (kind === "run"))), { taken: _, ...numbers } = problem, { seq } = await hub.exchange("me", 0, []);
+  assert.ok(run); for (let at = 0; at < 500; at += 100) await hub.exchange("me", seq, Array.from({ length: 100 }, (_, turn) => ({ kind: "miss", id: `miss-0${at + turn}`, base: 0, body: JSON.stringify({ ...numbers, key: `p-${at + turn}` }) })));
+  const last = JSON.parse((await hub.exchange("me", 0, [])).things.find(({ kind, body }) => kind === "miss" && body?.includes("Shop problem")).body), { seq: then } = await hub.exchange("me", 0, []);
+  await hub.exchange("me", then, Array.from({ length: 5 }, (_, turn) => ({ kind: "miss", id: `miss-z${turn}`, base: 0, body: JSON.stringify({ ...last, key: `p-z${turn}` }) })));
+  await web.sync.now(); web.sync.texts(false); await web.sync.now(); assert.doesNotMatch(await stored(drive), /Shop (title|problem)/); assert.ok((await marks()).filter(({ taken }) => taken).length > 400);
+  // What is big does not all fit either, however few there are.
+  const wide = memoryDrive(), big = createHub(wide), one = twoProjects(big, { texts: false }), window = place(big, { passing: true }), long = bare("run", one.store.runs()[0]);
+  one.sync.texts(true, one.shop); await settled(one, window); const start = (await big.exchange("me", 0, [])).seq, visits = Array.from({ length: 250 }, () => long.visits[0]);
+  for (let at = 0; at < 160; at += 20) await big.exchange("me", start, Array.from({ length: 20 }, (_, turn) => ({ kind: "run", id: `run-0${at + turn}`, base: 0, body: JSON.stringify({ ...long, task: `task-${at + turn}`, visits }) })));
+  await window.sync.now(); assert.ok(window.sync.size() > 5_000_000); window.sync.texts(false); await window.sync.now(); assert.doesNotMatch(await stored(wide), /Shop (title|problem)/);
+  // A full account has no room left for anything, and still lets the texts go out.
+  const near = memoryDrive(), house = createHub(near), full = twoProjects(house, { texts: false }), page = place(house, { passing: true });
+  full.sync.texts(true, full.shop); await settled(full, page); assert.match(await stored(near), /Shop title/);
+  const [counter] = await near.read(["accounts/me"]), small = createHub(near, { mostBytes: counter.bytes - 1_000_000 }); await near.write([["accounts/me", { ...counter }]]);
+  const sync = page.store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => small.exchange("me", since, changes, { whole: true }) }) }); sync.texts(false); await sync.now(); assert.doesNotMatch(await stored(near), /Shop (title|problem)/);
+  assert.equal(sizeOf("flow", JSON.stringify({ flow: { steps: [] }, agents: [], taken: "x".repeat(99) })) > 99, true, "only the mark of a task or a problem counts nothing");
+});
+
+// Counted from the one with the mark: how many are older, how many newer, and when the next task ended.
+for (const [older, newer, from] of [[0, 130, 300], [10, 119, 300], [5, 120, 300], [0, 130, -300]]) test(`a no on the web stays when two computers brought more tasks than one place keeps: ${older} older, ${newer} newer, the next at ${from}`, async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), web = place(hub, { passing: true }), other = place(hub, { texts: false }), away = place(hub); mac.run("Shop title", "No"); collect(mac.store); await settled(mac, other, away, web);
+  web.sync.texts(false); await web.sync.now(); const run = mac.store.runs()[0]; await other.sync.now();
+  // As if they had arrived there since then: more than the limit, and what is over it goes.
+  const { seq } = await hub.exchange("me", 0, []), at = (turn) => new Date(Date.now() + (turn < older ? turn - 100 : turn + 1) * 60_000).toISOString();
+  await hub.exchange("me", seq, Array.from({ length: older + newer }, (_, turn) => ({ kind: "run", id: `run-x${turn}`, base: 0, body: JSON.stringify({ ...bare("run", { ...run, task: `task-${turn}` }), started: at(turn), finished: at(turn) }) })));
+  await other.sync.now(); tasksOf(other.store, mac.project.id, "Elsewhere", 1, from); await settled(other); assert.equal(other.store.runs().length, 120);
+  await away.sync.now(); assert.equal(away.sync.status().texts, false);
+});
+
+// One computer runs what one place keeps, or two do, or a new one hears both at once and in the other order.
+for (const who of ["one computer", "two computers", "a new computer"]) test(`the last no on the web is the one that stays, also over the mark of one before it: ${who}`, async (context) => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), other = place(hub, { texts: false }), third = who === "two computers" ? [place(hub, { texts: false })] : [], shop = mac.project.id, bank = mac.more("Bank");
+  mac.run("Shop title", "No"); collect(mac.store); tasksOf(mac.store, bank.id, "Numbers", 119);
+  // Everybody hears the first no, and then there is a new yes.
+  mac.sync.texts(true, shop); await settled(mac, web, other, ...third); web.sync.texts(false); await web.sync.now(); await settled(mac, other, ...third, web); assert.deepEqual(mac.sync.status().textsOf, []);
+  mac.sync.texts(true, shop); await settled(mac, web, other, ...third); assert.match(await stored(drive), /Shop title/);
+  // The second no comes while they are away, and they run as many tasks as one place keeps.
+  context.mock.method(Date, "now", ((now) => () => now() + 1000)(Date.now)); web.sync.texts(false); await web.sync.now();
+  tasksOf(other.store, bank.id, "Elsewhere", 120, 200); for (const { store, sync } of third) { tasksOf(store, bank.id, "Third", 120, 400); await sync.now(); } await other.sync.now();
+  const last = who === "a new computer" ? place(hub, { texts: false }) : other; await settled(last); tasksOf(last.store, bank.id, "Elsewhere", 1, 600); await settled(last, web); assert.equal(last.store.runs().length, 120);
+  tasksOf(mac.store, shop, "Later", 1, 800); await settled(mac, web); assert.doesNotMatch(await stored(drive), /Shop title|Later/); assert.deepEqual(mac.sync.status().textsOf, []);
+});
+
+// A mark of 0.11.0 or before has no time. Among those the order heard counts, and one with a time is later than all of them.
+for (const [what, leaves, stays, last] of [["two without a time", "t-ffffffffffffffff", "t-0000000000000000", "t-0000000000000000"], ["one with a time", "t-mjr3k2p8-0000000000000000", "t-ffffffffffffffff", "t-mjr3k2p8-0000000000000000"]]) test(`the last no on the web stays also among marks of an earlier version: ${what}`, async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), other = place(hub, { texts: false }); mac.run("Shop title", "No"); collect(mac.store); const [run] = mac.store.runs();
+  // One more than the limit. The oldest leaves, and its mark was heard first.
+  await hub.exchange("me", 0, Array.from({ length: 121 }, (_, turn) => { const at = new Date(Date.now() + turn * 60_000).toISOString(), taken = [leaves, stays][turn]; return { kind: "run", id: `run-x${turn}`, base: 0, body: JSON.stringify({ ...bare("run", { ...run, task: `task-${turn}` }), started: at, finished: at, ...(taken ? { taken } : {}) }) }; }));
+  await other.sync.now(); assert.equal(other.store.runs().length, 121); tasksOf(other.store, mac.project.id, "Elsewhere", 1, 300); await settled(other);
+  const marked = (await hub.exchange("me", 0, [])).things.filter(({ kind, body }) => kind === "run" && body).map(({ body }) => JSON.parse(body)).filter(({ taken }) => taken); assert.deepEqual(marked.map(({ started, taken }) => [Date.parse(started) > Date.now() + 200 * 60_000, taken]), [[true, last]]);
+});
+
+test("a task that goes on keeps the mark of the no", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), web = place(hub, { passing: true }); mac.run("Shop title", "No"); collect(mac.store); await settled(mac, web); web.sync.texts(false); await settled(web, mac);
+  const mark = async () => JSON.parse((await hub.exchange("me", 0, [])).things.find(({ kind }) => kind === "run").body), before = await mark(), [run] = mac.store.runs(); assert.ok(before.taken);
+  mac.store.keepRun({ ...run, visits: [...run.visits, run.visits.at(-1)] }); await settled(mac, web); const now = await mark(); assert.deepEqual([now.taken, now.visits.length], [before.taken, run.visits.length + 1]);
+});
+
+test("the yes for one project ends when the project is gone, and does not count again when it comes back", async () => {
+  const edit = ({ store }, id) => { const { rev, ...project } = store.readProject(id); store.saveProject(id, { ...project, name: "Shop edited" }, rev); };
+  // Taken out on the web and then removed there, while it was edited here, with and without another project to tell it.
+  for (const alone of [false, true]) {
+    const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true }), { shop, bank } = mac;
+    if (alone) mac.store.removeProject(bank.id);
+    mac.sync.texts(true, shop); await settled(mac, web); edit(mac, shop); web.sync.texts(false); await web.sync.now(); web.store.removeProject(shop); await web.sync.now();
+    await settled(mac, web); assert.deepEqual(titles(web).filter((title) => title !== "Task"), []); assert.doesNotMatch(await stored(drive), /Shop (title|reason|problem|why)/); assert.deepEqual([mac.sync.status().textsOf, await noteOf(mac.home), mac.store.readProject(shop).name], [[], "", "Shop edited"]);
+  }
+  // Removed here, and edited on another computer that brings it back.
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), other = place(hub, { texts: false }), { shop, bank } = mac;
+  mac.sync.texts(true, shop); mac.sync.texts(true, bank.id); await settled(mac, other); edit(other, shop); mac.store.removeProject(shop);
+  assert.deepEqual(mac.sync.status().textsOf, [bank.id]); await mac.sync.now(); assert.doesNotMatch(await noteOf(mac.home), new RegExp(shop));
+  await settled(other, mac); assert.equal(mac.store.readProject(shop).name, "Shop edited"); assert.deepEqual(mac.sync.status().textsOf, [bank.id]); assert.doesNotMatch(await stored(drive), /Shop (title|reason|problem|why)/); assert.match(await stored(drive), /Bank title/);
+  // Removed on another computer: only the yes of that one ends.
+  mac.sync.texts(true, shop); await settled(mac, other); assert.match(await stored(drive), /Shop title/); other.store.removeProject(shop); await settled(other, mac);
+  assert.deepEqual(mac.sync.status().textsOf, [bank.id]); assert.doesNotMatch(await noteOf(mac.home), new RegExp(shop)); assert.match(await stored(drive), /Bank title/);
+});
+
+test("the yes for one project is for one account, one login and what ran on this computer", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), { shop } = mac, at = (account, login) => mac.store.sync({ connect: () => ({ account, login, exchange: (since, changes) => hub.exchange(account, since, changes) }) });
+  const first = at("me", "one"); first.texts(true, shop); await first.now(); assert.match(await stored(drive), /Shop title/);
+  const again = at("me", "two"); assert.deepEqual(again.status().textsOf, []); mac.run("Shop out", "No"); collect(mac.store); await again.now(); assert.doesNotMatch(await stored(drive), /Shop (title|out)/);
+  // A new yes starts from nothing: the one of the other login does not come along.
+  again.texts(true, mac.bank.id); assert.deepEqual(again.status().textsOf, [mac.bank.id]); again.texts(false); first.texts(true, shop);
+  const other = at("company", "one"); assert.deepEqual(other.status().textsOf, []); other.accept(); await other.now(); assert.match(await stored(drive, "company"), /"kind":"run"/); assert.doesNotMatch(await stored(drive, "company"), /Shop (title|out)/);
+
+  const near = memoryDrive(), house = createHub(near), giver = computer(house, { texts: false }), taker = place(house, { texts: false });
+  giver.run("Of the giver", "No"); collect(giver.store); await settled(giver, taker);
+  taker.sync.texts(true, giver.project.id); await settled(taker, giver); assert.doesNotMatch(await stored(near), /Of the giver/);
+});
+
+test("in the terminal and in Studio the yes for one project names it, and a wrong name turns nothing on", async (context) => {
+  const mac = computer(createHub(memoryDrive()), { texts: false }), bank = mac.more("Bank"), shop = mac.project.id, cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), room = temporary("user");
+  writeFileSync(join(mac.home, "account.json"), JSON.stringify({ url: "http://127.0.0.1:9", secret: "s", account: "me", email: "me@example.com" }));
+  const run = (...args) => { const { stdout, stderr } = spawnSync(process.execPath, [cli, "history", "texts", ...args], { cwd: mac.root, encoding: "utf8", env: { ...process.env, HOME: room, TOSCANINI_HOME: mac.home } }); return stdout + stderr; };
+  const said = () => { const { texts, textsOf, told } = syncOf(mac.store, mac.home).status(); return [texts, textsOf, told]; }, nothing = [false, [], false];
+  assert.match(run("on", "--project", "Shop"), /Only a person can turn this on/); assert.deepEqual(said(), nothing);
+  mac.more("Twice"); mac.more("Twice");
+  for (const on of ["on", "off"]) for (const [name, wanted] of [["Nobody", /no project called "Nobody"/], ["", /no project called ""/], ["Twice", /more than one project called "Twice"/]]) assert.match(run(on, "--project", name), wanted);
+  assert.match(run("on", "Shop"), /--project/); assert.deepEqual(said(), nothing);
+
+  const lines = [], asked = []; context.mock.method(console, "log", (text) => lines.push(text));
+  const choose = (on, project) => { lines.length = 0; asked.length = 0; return chooseTexts(mac.store, on, mac.home, { project, ask: async (question) => { asked.push(question); return true; } }); };
+  await choose(true, mac.project); assert.match(asked[0], /name cannot be recognized[^]*titles and texts of Shop too/); assert.deepEqual(said(), [false, [shop], true]);
+  assert.match(lines[0], /texts of Shop go to your account from now on.*toscanini history texts off --project "Shop"/);
+  const [twin] = mac.store.projects().items.filter(({ name }) => name === "Twice"); await choose(true, twin); assert.match(lines[0], new RegExp(`off --project ${twin.id}$`, "m")); await choose(false, twin);
+  assert.match(run("off", "--project", "shop"), /runs here in Shop stay on this computer/); assert.deepEqual(said(), [false, [], true]);
+  await choose(true); assert.match(asked[0], /Send titles and texts too/); await choose(true, mac.project); assert.deepEqual([asked, said()[0]], [[], true]); assert.match(lines[0], /all projects already go/);
+  assert.match(run("off", "--project", "Shop"), /texts of all projects go/); assert.equal(said()[0], true); assert.match(run("off"), /stay on this computer/);
+
+  const server = createStudio({ home: mac.home, userHome: room }); closing.push(() => server.close());
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const url = `http://127.0.0.1:${server.address().port}`, put = async (body) => (await fetch(`${url}/api/texts`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).status;
+  for (const project of ["", null, 7, "nobody"]) assert.equal(await put({ on: true, project }), 400, String(project));
+  assert.deepEqual(said().slice(0, 2), [false, []]);
+  assert.equal(await put({ on: "yes", project: shop }), 200); assert.deepEqual(said()[1], [], "only a plain yes counts");
+  assert.deepEqual(await Promise.all([put({ on: true, project: shop }), put({ on: true, project: bank.id })]), [200, 200]);
+  assert.deepEqual((await (await fetch(`${url}/api/state`)).json()).sync.textsOf.sort(), [shop, bank.id].sort());
+});
+
+test("whether Toscanini saw the answer of the person goes as a number does, and the words do not", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), other = place(hub, { texts: false }), task = mac.run("Login", "No"), folder = temporary("cloud");
+  mkdirSync(join(folder, "x"));
+  const whole = { ...task, id: "20260101-101010-cloud", title: "Cloud title", answers: task.history.slice(0, 3).map(({ step, at }, turn) => ({ step, words: "Cloud answer", go: "on", at, ...[{ heard: false }, { heard: true }, { heard: "yes" }][turn] })) };
+  const write = (body) => { mkdirSync(join(folder, whole.id), { recursive: true }); writeFileSync(join(folder, whole.id, "task.json"), JSON.stringify(body)); return recordsIn(folder, mac.project.id).runs[0]; }, answersIn = (at) => at.store.runs().find(({ task }) => task.startsWith("20260101")).visits.flatMap(({ answers }) => answers);
+  // Added by a version that did not keep it, and then again.
+  const old = write({ ...whole, answers: whole.answers.map(({ heard, ...answer }) => answer) }); assert.equal(old.visits.some(({ answers }) => answers.some((answer) => "heard" in answer)), false);
+  mac.store.keepRun(old); await settled(mac, web, other);
+  const run = write(whole); assert.deepEqual(run.visits.flatMap(({ answers }) => answers.map(({ heard }) => heard)), [false, true, undefined]);
+  assert.equal(mac.store.keepRun(run), true); await settled(mac, web, other);
+  for (const at of [web, other]) assert.deepEqual(answersIn(at), [{ words: "", go: "on", heard: false }, { words: "", go: "on", heard: true }, { words: "", go: "on" }]);
+  assert.deepEqual(answersIn(mac).map(({ words, heard }) => [words, heard]), [["Cloud answer", false], ["Cloud answer", true], ["Cloud answer", undefined]]);
+  assert.doesNotMatch(await stored(drive), /Cloud/);
+  const before = await number(hub); assert.equal(mac.store.keepRun(run), false); await settled(mac, web, other); assert.equal(await number(hub), before);
+  assert.throws(() => cleanRun({ ...run, visits: run.visits.map((visit) => ({ ...visit, answers: [{ words: "", go: "on", heard: "yes" }] })) }), /an answer is not right/);
+});
+
+const unseen = (text) => { const body = JSON.parse(text); for (const visit of body.visits) visit.answers = visit.answers.map(({ heard, ...answer }) => answer); return JSON.stringify(body); };
+test("a task that comes back without who was seen, from an earlier version, does not go up and down for ever", async () => {
+  for (const answers of [[false, false], [true, false], [true, true]]) {
+    const hub = createHub(memoryDrive()), mac = computer(hub, { texts: answers[0] }), other = place(hub, { texts: answers[1] }), task = mac.run("Login", "No"); collect(mac.store);
+    const [run] = mac.store.runs(), seen = { ...run, visits: run.visits.map((visit) => ({ ...visit, answers: [{ words: "Go", go: "on", heard: false }] })) };
+    await settled(mac, other); for (const { store } of [mac, other]) store.keepRun(seen); await settled(mac, other);
+    // What the earlier version of another computer sends, each time it hears who was seen: its server and its page know no such field.
+    let sent = 0; const earlier = async () => { const { things, seq } = await hub.exchange("me", 0, []), thing = things.find(({ kind }) => kind === "run"), body = unseen(thing.body); if (body !== thing.body) { sent += 1; await hub.exchange("me", seq, [{ kind: "run", id: thing.id, base: thing.seq, body }]); } };
+    for (let turn = 0; turn < 3; turn += 1) { await earlier(); await settled(mac, other); }
+    const after = await number(hub); for (let turn = 0; turn < 3; turn += 1) { await earlier(); await settled(mac, other); }
+    assert.equal(await number(hub), after, answers.join()); assert.ok(sent > 0);
+    assert.equal(mac.store.runs()[0].task, task.id);
+  }
+});
+
+test("an earlier version on the same computer and this one do not answer each other for ever about who was seen", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }); mac.run("Login", "No"); collect(mac.store);
+  const [run] = mac.store.runs(), seen = (heard) => ({ ...run, visits: run.visits.map((visit) => ({ ...visit, answers: [{ words: "Go", go: "on", ...(heard === undefined ? {} : { heard }) }] })) }), shows = () => web.store.runs()[0].visits[0].answers[0].heard;
+  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+  // It reads the same records and marks, and leaves out what it does not know.
+  const earlier = async () => { for (const { id, body, seq } of (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run")) { const text = unseen(body), { mark } = db.prepare("SELECT mark FROM run_marks WHERE kind = 'run' AND id = ?").get(id); if (mark === markOf(text)) continue; const { done } = await hub.exchange("me", seq, [{ kind: "run", id, base: seq, body: text }]); db.prepare("UPDATE run_marks SET seq = ?, mark = ? WHERE kind = 'run' AND id = ?").run(done[0].seq, markOf(text), id); } };
+  // Added again with who was seen: it goes, once, also when the answer of the account is lost on the way.
+  mac.store.keepRun(seen()); await settled(mac, web); assert.equal(shows(), undefined); mac.store.keepRun(seen(true));
+  await mac.store.sync({ connect: () => ({ account: "me", exchange: async () => { throw new Error("offline"); } }) }).now().catch(() => {}); await settled(mac, web); assert.equal(shows(), true);
+  const turns = async () => { const numbers = []; for (let turn = 0; turn < 5; turn += 1) { await earlier(); await settled(mac, web); numbers.push(await number(hub)); } return numbers; };
+  const numbers = await turns(); assert.deepEqual(numbers, Array(5).fill(numbers[0])); assert.equal(mac.store.runs()[0].visits[0].answers[0].heard, true);
+  // What is really new in the task still goes, with who was seen.
+  mac.store.keepRun({ ...seen(true), visits: [...seen(true).visits, { ...seen(false).visits[0], state: "cancelled", to: undefined }], status: "cancelled" }); await settled(mac, web); assert.equal(web.store.runs()[0].visits.at(-1).answers[0].heard, false);
+  const later = await turns(); assert.deepEqual(later, Array(5).fill(later[0]));
+  // Also when the earlier version was the last one to sync before the task went on.
+  await earlier(); const { visits } = mac.store.runs()[0]; mac.store.keepRun({ ...seen(true), visits: [...visits, visits.at(-1)], status: "cancelled" }); await settled(mac, web);
+  assert.deepEqual([mac, web].map(({ store }) => store.runs()[0].visits.length), [visits.length + 1, visits.length + 1]);
+});
+
 test("two problems without their words are still two, the same address is one everywhere, and what is told again keeps the words that were here", async () => {
   for (const answers of [[false, false], [true, false], [true, true]]) {
     const hub = createHub(memoryDrive()), mac = computer(hub, { texts: answers[0] }), web = place(hub, { passing: true }), task = mac.run("Login", "No"), at = new Date().toISOString(); collect(mac.store);
@@ -755,6 +1018,14 @@ test("no text goes before the computer heard that it was taken out, and the yes 
   const fetcher = async (url, { body }) => ({ ok: true, status: 200, json: async () => hub.exchange("me", JSON.parse(body).since, JSON.parse(body).changes) });
   await chooseTexts(late.store, true, late.home, { fetcher, ask: async () => true });
   assert.equal(syncOf(late.store, late.home).status().texts, true); assert.match(await stored(drive), /Late/);
+  // All were on here, and ended on the web meanwhile: a yes for one project is still asked for.
+  await web.sync.now(); web.sync.texts(false); await web.sync.now(); let asked = 0;
+  await chooseTexts(late.store, true, late.home, { fetcher, project: late.project, ask: async () => { asked += 1; return true; } });
+  assert.deepEqual([asked, syncOf(late.store, late.home).status().texts, syncOf(late.store, late.home).status().textsOf], [1, false, [late.project.id]]);
+  // Taken out on the web between that yes and the sync after it: the terminal does not say that they go.
+  const cut = async (...given) => { if (syncOf(late.store, late.home).status().textsOf.length) { await web.sync.now(); web.sync.texts(false); await web.sync.now(); } return fetcher(...given); };
+  syncOf(late.store, late.home).texts(false); await syncOf(late.store, late.home, { fetcher }).now();
+  await assert.rejects(chooseTexts(late.store, true, late.home, { fetcher: cut, project: late.project, ask: async () => true }), /taken out of your account on the web/); assert.deepEqual(syncOf(late.store, late.home).status().textsOf, []);
 });
 
 test("after signing out the next login sends nothing until it is answered, and what came from another computer stays in its account", async () => {

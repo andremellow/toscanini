@@ -78,7 +78,7 @@ function visitsOf(task, now = Date.now()) {
     const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
     for (const agent of agents) Object.assign(agent, reason(agent.id));
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];

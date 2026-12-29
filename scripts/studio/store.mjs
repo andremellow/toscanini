@@ -48,6 +48,9 @@ const readyMade = (name) => JSON.parse(readFileSync(new URL(`../../studio/data/$
 /** The flows every Studio starts with, by id. The first one is for who is starting. */
 export const readyFlows = () => ({ "small-team": readyMade("small-team-flow"), "toscanini-flow": readyMade("default-flow") });
 
+/** When a no on the web was given: a place can hear two of them in another order. A mark of 0.11.0 or before has no time, and is older. */
+const timeOf = (mark) => parseInt(/^t-([0-9a-z]+)-[0-9a-f]+$/.exec(mark)?.[1] ?? "0", 36);
+
 export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), given = readyFlows(), { passing = false } = {}) {
   // Only one flow is the complete one, as in the versions that had no other.
   const ready = given.steps ? { "toscanini-flow": given } : given;
@@ -158,14 +161,21 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     const { most, date, same, ahead } = RECORDS[kind], news = keepWords(kind, value), before = recordsOf(kind).find(({ body }) => same(body, value));
     // The words that somebody sent from another computer are theirs, and stay until there is something newer to say.
     if (before && (ahead(before.body, value) || (before.body.texts && !ahead(value, before.body)))) return news;
-    let id = before?.id;
+    let id = before?.id, { taken } = before?.body ?? {};
     if (!id) {
       const all = records.list(kind).sort((a, b) => date(a.body) - date(b.body));
-      for (const { id: old } of all.splice(0, Math.max(0, all.length - most))) records.remove(kind, old);
-      if (all.length === most && date(all[0].body) >= date(value)) return false;
-      id = all.length === most ? all[0].id : freeId(kind, kind);
+      const over = all.splice(0, Math.max(0, all.length - most));
+      for (const { id: old } of over) records.remove(kind, old);
+      const [oldest] = all;
+      if (over.length) {
+        // A no on the web stays while its records leave, or a computer that was away would never hear it. Of more than one, the last one.
+        const heard = JSON.parse(records.note("taken") ?? "[]"), last = [oldest, ...over].flatMap(({ body }) => body.taken ?? []).sort((a, b) => timeOf(a) - timeOf(b) || heard.indexOf(a) - heard.indexOf(b)).at(-1);
+        if (last !== oldest.body.taken) { oldest.body.taken = last; records.put(kind, oldest.id, oldest.body, oldest.parent); }
+      }
+      if (all.length === most && date(oldest.body) >= date(value)) return false;
+      id = all.length === most ? oldest.id : freeId(kind, kind);
+      if (all.length === most) ({ taken } = oldest.body);
     }
-    const { taken } = before?.body ?? {};
     // Whole, as an earlier version on this computer expects it. What goes to the account is made when it goes.
     records.put(kind, id, taken ? { ...value, taken } : value, value.project);
     return news || records.get(kind, id).rev !== before?.rev;
