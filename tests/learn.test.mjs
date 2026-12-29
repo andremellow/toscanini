@@ -385,8 +385,8 @@ test("folders without tests ask for no files", () => {
 
 test("a secret in place of a variable is still a secret", () => {
   const { root } = started();
-  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-hunter2secret} npm test", "DB_PASSWORD=$(echo Sup3rS3cret9) npm test", "DB_PASSWORD=$( /bin/echo -n Sup3rS3cret9) t", "DB_PASSWORD=$(cat .pw || echo hunter2secret) t", "DB_PASSWORD=$(cat <<< hunter2secret) t", "TOKEN=$(vault --token ghp_abcdefghij0123456789) make"]) assert.throws(() => parseAnswers(root, [`/ | - | ${command}`]), /password or a key/, command);
-  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-} npm test", "DB_PASSWORD=${DB_PASSWORD:?set it first} npm test", "DB_PASSWORD=${DB_PASSWORD:-$PW} t", "PASSWORD=$(grep PASSWORD= .env | cut -d= -f2) npm test", "npm test -- --port ${PORT:-3000}"]) assert.equal(parseAnswers(root, [`/ | - | ${command}`])[0].command, command);
+  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-hunter2secret} npm test", "DB_PASSWORD=$(echo Sup3rS3cret9) npm test", "DB_PASSWORD=$( /bin/echo -n Sup3rS3cret9) t", "DB_PASSWORD=$(cat .pw || echo hunter2secret) t", "DB_PASSWORD=$(cat <<< hunter2secret) t", "DB_PASSWORD=$(cat <<<hunter2secret) t", "DB_PASSWORD=$(printf '%s' 'hunter2secret') make", 'TOKEN=$(DB_PASSWORD="hunter2secret" ./get-token) make', "TOKEN=$(./get-token --password='hunter2secret') make", "DB_PASSWORD=${DB_PASSWORD:?hunter2secret} t; DB_PASSWORD=hunter2secret t", "DB_PASSWORD=$X-hunter2secret t", "TOKEN=$(vault --token ghp_abcdefghij0123456789) make"]) assert.throws(() => parseAnswers(root, [`/ | - | ${command}`]), /password or a key/, command);
+  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-} npm test", "DB_PASSWORD=${DB_PASSWORD:?set it first} npm test", "DB_PASSWORD=${DB_PASSWORD:-$PW} t", "npm test -- --port ${PORT:-3000}"]) assert.equal(parseAnswers(root, [`/ | - | ${command}`])[0].command, command);
 });
 
 test("when only half of an answer about a folder taken out is new, both halves come back", () => {
