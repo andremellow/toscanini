@@ -1,18 +1,27 @@
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import starter from "../data/default-flow.json";
-import type { Visit } from "./api";
-import { findAgent, type Flow } from "./model";
+import type { PastTaskDetail, State, Visit } from "./api";
+import { findAgent, type Flow, type Project } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
-const { Empty, findTask, long, outcome, placeVisits, ranIn, short, stops, Texts, TextsNotice, Through, titleOf, whoRan } = await import("./History");
+// Without a browser there is no screen to measure.
+vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false }));
+const { Card, Elsewhere, Empty, findTask, FlowName, History, long, Opened, outcome, placeVisits, ranIn, Said, sameWords, short, stops, Texts, TextsNotice, Through, titleOf, whoRan } = await import("./History");
 
 const { Canvas } = await import("./Canvas");
 
 const flow = starter as unknown as Flow;
 const visit = (step: string, state: Visit["state"], agents: [string, "approve" | "reject" | ""][], more: Partial<Visit> = {}): Visit => ({ step, state, worked: 0, waited: 0, out: [], answers: [], agents: agents.map(([id, verdict]) => ({ id, verdict, accepted: false, seen: true, text: "", took: 0 })), ...more });
 const nothing = () => {};
+/** What a component gave to the page, also the parts that the text of the page does not have: what a click calls, and the keys. */
+function partsOf(component: () => ReactNode) {
+  let given: ReactNode; const found: ReactElement<Record<string, any>>[] = [];
+  renderToStaticMarkup(createElement(() => (given = component())));
+  const walk = (node: ReactNode) => { if (Array.isArray(node)) node.forEach(walk); else if (isValidElement<Record<string, any>>(node)) { found.push(node); walk(node.props.children); } };
+  walk(given); return found;
+}
 const draw = (visits: Visit[], shown: number | null, finished = true) => renderToStaticMarkup(createElement(Canvas, { ran: ranIn(flow, visits, shown, finished), flow, project: null, task: { type: null, technologies: null, files: null }, running: -1, type: null, selected: null, onSwitch: nothing, onSelect: nothing, onAdd: nothing, onMove: nothing, onMode: nothing, onStep: nothing, onMoveStep: nothing }));
 const touched = (html: string) => [...html.matchAll(/class="node[^"]*touched[^"]*".*?<strong>([^<]+)/g)].map((match) => match[1]);
 const again: Visit[] = [
@@ -61,7 +70,7 @@ describe("the way a task took", () => {
     expect([950, 1500, 999_600, 2_340_000].map(short)).toEqual(["950", "2k", "1.0M", "2.3M"]);
   });
   it("says who decided", () => {
-    const you = (go: string, to: string) => visit("plan", "back", [["architect", "approve"]], { to, answers: [{ words: "no", go }] });
+    const you = (go: string, to: string) => visit("plan", "back", [["architect", "approve"]], { to, answers: [{ words: "no", go, heard: true }] });
     expect(outcome(flow, again[2], again[3], true)).toBe("P1 Hunter sent it back to Build");
     expect(outcome(flow, you("again", "plan"), undefined, false)).toBe("You asked for Plan again");
     expect(outcome(flow, you("spec", "spec"), undefined, false)).toBe("You sent it back to Spec");
@@ -85,7 +94,7 @@ describe("the way a task took", () => {
     expect(Object.entries(ranIn(named, [visit("spec", "passed", [["constructor", "approve"]])], 0, false).agents)).toEqual([["constructor", { text: "approved", tone: "good" }]]);
   });
   it("says what waits, what was stopped and what the person accepted", () => {
-    const accepted = visit("review", "passed", [["p1-hunter", "reject"]], { answers: [{ words: "fine", go: "on" }] });
+    const accepted = visit("review", "passed", [["p1-hunter", "reject"]], { answers: [{ words: "fine", go: "on", heard: true }] });
     accepted.agents[0].accepted = true;
     expect(outcome(flow, accepted, again[0], false)).toBe("You said it could go on, and it went on to Spec");
     expect(outcome(flow, visit("plan", "waiting", [["architect", "approve"]], { question: "approval" }), undefined, false)).toBe("Plan is done and waits for your OK");
@@ -104,6 +113,53 @@ describe("the way a task took", () => {
     expect(ranIn(warned, [back], 0, false).lit?.agents).toEqual(["p1-hunter"]);
     expect(outcome(warned, visit("review", "passed", [["code-review", "reject"]]), undefined, true)).toBe("Code review rejected it without stopping it, and it was ready for the PR");
   });
+  it("says you only when Toscanini saw the answer, on the card, in the title and beside the words", () => {
+    const seen = [true, false, undefined], of = (go: string, heard?: boolean) => visit("plan", go === "on" ? "passed" : "back", [["architect", "approve"]], { ...(go === "on" ? {} : { to: go === "again" ? "plan" : "build" }), waited: 900_000, answers: [{ words: "Words of it", go, ...(heard === undefined ? {} : { heard }) }] });
+    const card = (go: string, heard?: boolean) => renderToStaticMarkup(createElement(Card, { flow, visits: [of(go, heard)], at: 0, finished: true, shown: 0, picked: 0, onOver: nothing, onPick: nothing })), said = (go: string, heard?: boolean) => renderToStaticMarkup(createElement(Said, { flow, visit: of(go, heard), title: "" }));
+    const pill = (html: string) => html.match(/class="you" title="([^"]+)">\1</)?.[1];
+    expect(["build", "on", "again"].map((go) => seen.map((heard) => pill(card(go, heard))))).toEqual([
+      ["you sent it back, 15 min", "main agent sent it back, 15 min", "sent back, 15 min"], ["you said OK, 15 min", "main agent said OK, 15 min", "accepted, 15 min"], ["you asked again, 15 min", "main agent asked again, 15 min", "asked again, 15 min"]]);
+    expect(["build", "again", "on"].map((go) => seen.map((heard) => outcome(flow, of(go, heard), undefined, true)))).toEqual([
+      ["You sent it back to Build", "The main agent sent it back to Build", "It was sent back to Build"], ["You asked for Plan again", "The main agent asked for Plan again", "Plan was asked for again"],
+      ["You said it could go on, and it was ready for the PR", "The main agent said it could go on, and it was ready for the PR", "It was accepted, and it was ready for the PR"]]);
+    expect(seen.map((heard) => said("on", heard).match(/<strong>(You|The main agent|Answer)<\/strong> Words of it/)?.[1])).toEqual(["You", "The main agent", "Answer"]);
+    expect(seen.map((heard) => said("on", heard).includes("Toscanini did not see an answer from you."))).toEqual([false, true, false]);
+    // Without its words, as on the web, and with one of two that was seen.
+    const two = of("on", false); two.answers[0].words = ""; expect(renderToStaticMarkup(createElement(Said, { flow, visit: two, title: "" }))).toContain("did not see an answer from you");
+    two.answers.push({ words: "", go: "on", heard: true }); expect(renderToStaticMarkup(createElement(Said, { flow, visit: two, title: "" }))).toContain("did not see all of these answers from you");
+    expect(pill(renderToStaticMarkup(createElement(Card, { flow, visits: [visit("plan", "waiting", [], { question: "approval", waited: 60_000 })], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing })))).toBe("waits for you, 1 min");
+  });
+  it("shows once what several agents recorded in the same words", () => {
+    const one = (id: string, verdict: "approve" | "reject", text: string) => ({ ...visit("review", "back", [[id, verdict]]).agents[0], text, took: 60_000 });
+    const groups = (...agents: ReturnType<typeof one>[]) => sameWords(agents).map((group) => group.map(({ id }) => id)), said = (...agents: ReturnType<typeof one>[]) => renderToStaticMarkup(createElement(Said, { flow, visit: { ...visit("review", "back", [], { to: "build" }), agents }, title: "" }));
+    expect(groups(one("code-review", "approve", "Fine"), one("p1-hunter", "reject", "Bad"), one("qa", "approve", "Fine"))).toEqual([["code-review", "qa"], ["p1-hunter"]]);
+    expect(groups(one("code-review", "approve", "Same"), one("qa", "reject", "Same"))).toEqual([["code-review"], ["qa"]]);
+    // A text that was cut may have been another one.
+    expect(groups(one("code-review", "reject", "…"), one("qa", "reject", "…"))).toEqual([["code-review"], ["qa"]]);
+    const html = said(one("code-review", "reject", "The limit"), one("p1-hunter", "reject", "The limit"), one("qa", "reject", "The limit"));
+    expect([html.match(/<details/g)?.length, html.match(/The limit/g)?.length, html.match(/1 min/g)?.length, html.includes("They recorded the same words.")]).toEqual([1, 1, 3, true]);
+    for (const id of ["code-review", "p1-hunter", "qa"]) expect(html).toContain(`<strong>${findAgent(flow, id)!.name}</strong>`);
+    expect(html).toContain("<details open"); expect(said(one("qa", "approve", "Fine"))).toMatch(/<details open(?!.*same words)/);
+    expect(said(one("qa", "approve", "Fine"), one("code-review", "reject", "No")).match(/<details open/g)).toHaveLength(1);
+  });
+  it("brings the words of what was clicked into sight, also on a wide screen, and never on a hover", () => {
+    const detail = { id: "a", project: "shop", title: "Task", type: "Bug fix", status: "finished", started: "2026-12-28T16:15:33.000Z", finished: "2026-12-28T17:15:33.000Z", reason: "", notes: [], flow, visits: again } as unknown as PastTaskDetail;
+    const click = (height: number, less = false, act = (path: Record<string, any>) => path.onPick(2)) => {
+      vi.useFakeTimers(); vi.stubGlobal("innerHeight", 1000); vi.stubGlobal("matchMedia", (query: string) => ({ matches: less && query.includes("reduced-motion") }));
+      try {
+        const parts = partsOf(() => Opened({ detail, state: { projects: [], flows: [] }, misses: [], live: false })), scrolled: unknown[] = [];
+        parts.find(({ props }) => props.className === "chosen-words")!.props.ref.current = { getBoundingClientRect: () => ({ height }), scrollIntoView: (how: unknown) => scrolled.push(how) };
+        act(parts.find(({ props }) => props.onPick)!.props); vi.runAllTimers(); return scrolled;
+      } finally { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); }
+    };
+    expect(click(300)).toEqual([{ behavior: "smooth", block: "nearest" }]); expect(click(300, true)).toEqual([{ behavior: "auto", block: "nearest" }]);
+    // Longer than the window: its title is what is seen first.
+    expect(click(1400)).toEqual([{ behavior: "smooth", block: "start" }]);
+    expect(click(300, false, ({ onOver }) => { onOver(2); onOver(null); })).toEqual([]);
+    // The page moves under a still mouse, and the step that stops there must not light in place of the clicked one.
+    const card = partsOf(() => Card({ flow, visits: again, at: 0, finished: true, shown: 2, picked: 2, onOver: nothing, onPick: nothing })).find(({ type }) => type === "button")!.props;
+    expect([card.onMouseEnter, typeof card.onMouseMove]).toEqual([undefined, "function"]);
+  });
   it("writes a time in few words", () => {
     expect([4_000, 59_900, 60_000, 3_600_000, 5_400_000, 200_000_000].map(long)).toEqual(["4 s", "1 min", "1 min", "1 h", "1 h 30 min", "2 days"]);
   });
@@ -111,7 +167,8 @@ describe("the way a task took", () => {
 
 describe("whether the texts go", () => {
   const sync = { on: true, email: "me@example.com", changed: 0, problem: "", retry: false, texts: false, told: false }, here = { web: false, sync }, web = { web: true, sync: { on: true, email: "me@example.com", changed: 0, problem: "", retry: false } };
-  const notice = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(TextsNotice, { state, choose: nothing })), texts = (state: typeof here | typeof web, shared = 0) => renderToStaticMarkup(createElement(Texts, { state, shared, done: async () => {} }));
+  const projects = [{ id: "shop", name: "Shop" }, { id: "bank", name: "Bank" }, { id: "farm", name: "Farm" }] as Project[], choice = (more: object, project = "", at: typeof here | typeof web = here, shared = 0) => { const html = renderToStaticMarkup(createElement(Texts, { state: { ...at, sync: { ...at.sync, ...more }, projects }, project, shared, done: async () => {} })); return { html, says: html.match(/<summary>([^<]*)/)?.[1], on: html.match(/<input[^>]*>/)?.[0].includes("checked"), label: html.match(/<input[^>]*>([^<]*)/)?.[1] }; };
+  const notice = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(TextsNotice, { state, choose: nothing })), texts = (state: typeof here | typeof web, shared = 0) => renderToStaticMarkup(createElement(Texts, { state: { ...state, projects }, project: "", shared, done: async () => {} }));
   it("asks once, only on a computer that is connected", () => {
     expect(notice(here)).toContain("Keep the texts here"); expect(notice(here)).toContain("a name cannot be recognized");
     for (const state of [web, { ...here, sync: { ...sync, told: true } }, { ...here, sync: { ...sync, on: false } }]) expect(notice(state)).toBe("");
@@ -120,6 +177,40 @@ describe("whether the texts go", () => {
     expect(texts(here)).toMatch(/type="checkbox"(?!.*checked)/); expect(texts({ ...here, sync: { ...sync, texts: true } })).toContain("checked");
     expect(texts({ ...here, sync: { ...sync, on: false } })).not.toContain("checkbox");
     expect(texts(web, 2)).toContain("Take the texts out of my account"); expect(texts(web)).not.toContain("button"); expect(texts(web, 2)).not.toContain("checkbox"); expect(texts(here, 2)).not.toContain("Take the texts");
+  });
+  it("is for the project chosen above it, or for all", () => {
+    const all = "Send titles and texts of all projects too", of = (more: object, project?: string) => { const { says, on, label } = choice(more, project); return [says, on, label]; };
+    expect(of({ texts: true })).toEqual(["Texts go to your account", true, all]);
+    expect(of({ textsOf: ["shop"] })).toEqual(["Texts of Shop go to your account", false, all]);
+    expect(of({ textsOf: ["shop", "bank"] })).toEqual(["Texts of Shop and Bank go to your account", false, all]);
+    expect(of({ textsOf: ["shop", "bank", "farm"] })).toEqual(["Texts of 3 projects go to your account", false, all]);
+    expect(of({})).toEqual(["Texts of what runs here stay on this computer", false, all]);
+    expect(of({ textsOf: ["shop"] }, "shop")).toEqual(["Texts of Shop go to your account", true, "Send titles and texts of Shop too"]);
+    expect(of({ textsOf: ["shop"] }, "bank")).toEqual(["Texts of what runs here in Bank stay on this computer", false, "Send titles and texts of Bank too"]);
+    expect(of({ texts: true }, "shop")).toEqual(["Texts of all projects go to your account", undefined, undefined]);
+    expect(choice({ texts: true }, "shop").html).toContain("To choose one by one, turn this off in All projects first.");
+    // A project that is gone has no switch, and does not get the one for all.
+    for (const texts of [true, false]) expect(choice({ texts }, "gone").html).toBe("");
+    expect(choice({}, "shop", web, 2).html).toMatch(/every project.*Take the texts out of my account/); expect(choice({}, "shop", web).html).toContain("for one project or for all");
+    expect(notice(here)).toContain("In History you can choose only one project.");
+  });
+  it("sends the choice for the project it was made for, and for all only without one", async () => {
+    const asked: unknown[] = []; vi.stubGlobal("fetch", async (path: string, { method, body }: { method: string; body: string }) => { asked.push([method, path, JSON.parse(body)]); return { ok: true, status: 200, headers: new Headers(), json: async () => ({}) }; });
+    const click = async (project: string, on: boolean, at: typeof here | typeof web = here, more: object = {}) => {
+      asked.length = 0; let done = 0; const parts = partsOf(() => Texts({ state: { ...at, sync: { ...at.sync, ...more }, projects }, project, shared: 2, done: async () => { done += 1; } }));
+      if (at.web) parts.find(({ type }) => type === "button")!.props.onClick(); else parts.find(({ type }) => type === "input")!.props.onChange({ target: { checked: on } });
+      await vi.waitFor(() => expect(done).toBe(1)); return asked;
+    };
+    try {
+      expect(await click("shop", true)).toEqual([["PUT", "/api/texts", { on: true, project: "shop" }]]); expect(await click("shop", false, here, { textsOf: ["shop"] })).toEqual([["PUT", "/api/texts", { on: false, project: "shop" }]]);
+      expect(await click("", true)).toEqual([["PUT", "/api/texts", { on: true }]]); expect(await click("", false, here, { texts: true })).toEqual([["PUT", "/api/texts", { on: false }]]);
+      expect(await click("shop", false, web)).toEqual([["PUT", "/api/texts", { on: false }]]);
+    } finally { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); }
+  });
+  it("belongs to the project chosen in History, and starts anew with another one", () => {
+    const state = { ...here, sync: { ...sync, textsOf: ["shop"] }, projects, flows: [] } as unknown as State, at = (project: string) => partsOf(() => History({ state, project, task: "", go: nothing, reload: async () => {}, decide: async () => {} })).find(({ type }) => type === Texts)!;
+    expect(["shop", "bank", "all", ""].map((project) => [at(project).key, at(project).props.project])).toEqual([["shop", "shop"], ["bank", "bank"], ["all", ""], ["all", ""]]);
+    expect(renderToStaticMarkup(createElement(History, { state, project: "shop", task: "", go: nothing, reload: async () => {}, decide: async () => {} }))).toContain("Send titles and texts of Shop too");
   });
   it("says with which account an empty history was opened", () => {
     const empty = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(Empty, { state }));
@@ -143,9 +234,25 @@ describe("a task whose texts stayed where it ran", () => {
     expect(findTask([a], "bank.20261228-161533-login")).toBeUndefined();
     expect(findTask([{ project: "shop", id: "task-r-12345678" }], "shop.task-one")).toBeUndefined();
   });
+  it("says where the reason is and how to bring it", () => {
+    const back = visit("review", "back", [["p1-hunter", "reject"]], { to: "build" }), said = (bare: boolean, one = back) => renderToStaticMarkup(createElement(Said, { flow, visit: one, title: "", bare }));
+    expect(said(true)).toContain("The reason is on the computer that sent this task."); expect(said(false)).not.toContain("The reason is"); expect(said(true, visit("plan", "passed", [["architect", "approve"]]))).not.toContain("The reason is");
+    expect(renderToStaticMarkup(createElement(Elsewhere, { where: "Shop" }))).toMatch(/on the computer that sent this task.*in the cloud.*choose Shop, and turn on its texts/);
+  });
+  it("says all of it on its page: its flow, where the texts are and where the reason is", () => {
+    const detail = { id: "20261228-161533-r-a5f3", project: "shop", title: "Task", type: "Bug fix", status: "finished", started, finished: started, reason: "", notes: [], flow, visits: [visit("review", "back", [["p1-hunter", "reject"]], { to: "build" })], bare: true } as unknown as PastTaskDetail;
+    const page = (more: object, flows: string[]) => renderToStaticMarkup(createElement(Opened, { detail: { ...detail, ...more }, state: { projects: [{ id: "bank", name: "Bank" }, { id: "shop", name: "Shop" }], flows: flows.map((name) => ({ name })) } as unknown as State, misses: [], live: false }));
+    const bare = page({}, ["Other"]), whole = page({ bare: undefined, title: "Login" }, [flow.name]);
+    for (const words of [`Flow: ${flow.name}, not in your Studio`, "choose Shop, and turn on its texts", "The reason is on the computer that sent this task."]) { expect(bare).toContain(words); expect(whole).not.toContain(words); }
+    expect(whole).toContain(`<span>Flow: ${flow.name}</span>`); expect(whole).toContain("Login");
+  });
+  it("names its flow, and says when Studio has none with that name", () => {
+    const name = (flows: string[]) => renderToStaticMarkup(createElement(FlowName, { name: "Mine", flows: flows.map((name) => ({ name })) }));
+    expect(name(["Other", "Mine"])).toBe("<span>Flow: Mine</span>"); expect(name(["Other"])).toBe('<span title="The project used this flow when the task ran">Flow: Mine, not in your Studio</span>');
+  });
   it("shows of a problem only its level, who did not see it and how many lessons it left", () => {
     const miss = { id: "1", run: "r", project: "shop", task: "Task", title: "Problem", level: "P2", by: "", link: "", at: started, why: "", agents: [{ id: "dev", name: "Developer", why: "" }], learned: [{ text: "", done: true }, { text: "", done: false }], bare: true } as const;
     const html = renderToStaticMarkup(createElement(Through, { miss: { ...miss, agents: [...miss.agents], learned: [...miss.learned] }, look: () => undefined, task: "#/x" }));
-    expect(html).toContain("A problem got through"); expect(html).toContain("Developer"); expect(html).toContain("2 lessons"); expect(html).not.toContain("Why it got through"); expect(html).not.toContain("<li></li>");
+    expect(html).toContain("A problem got through"); expect(html).toContain("Developer"); expect(html).toContain("2 lessons. The words are on the computer that sent this."); expect(html).not.toContain("Why it got through"); expect(html).not.toContain("<li></li>");
   });
 });

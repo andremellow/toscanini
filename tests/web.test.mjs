@@ -303,6 +303,9 @@ test("the web shows what ran on a computer, right after it opens, and forgets it
   // The texts are taken out there and then, also for a server that starts after it. The rest stays.
   const page = await web(user, options), its = await page.session();
   assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: true } })).status, 400);
+  // For one project it is chosen where the tasks run, so here it is not taken for all.
+  assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: false, project: project.id } })).status, 400);
+  assert.match(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Nobody tried/);
   assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: false } })).status, 200);
   assert.doesNotMatch(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Login|Done|Nobody tried|Two windows|One only/);
   const after = await web(user, options), { body: { tasks: [task], misses: [problem], shared } } = await after.json("GET", "/api/history", { cookie: await after.session() });

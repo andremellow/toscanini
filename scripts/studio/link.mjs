@@ -79,17 +79,22 @@ export const syncOf = (store, home, options) => store.sync({ connect: connectWit
 export const WHAT_GOES = "What goes to your account from the history of your tasks: verdicts, times, tokens, the names of the flow and its agents, and how many problems got through. Titles and what you and the agents wrote stay on this computer.";
 const RISK = "Agents quote real things when they find a problem, such as the name or the email of a customer. Code and what looks like a password, an email or a document number is taken out first, but a name cannot be recognized.";
 /** The texts of the history go only after a person says so, in a terminal or in Studio. An agent cannot do it for them. */
-export async function chooseTexts(store, on, home, { ask: question = agreed, ...options } = {}) {
-  const sync = syncOf(store, home, options);
+export async function chooseTexts(store, on, home, { ask: question = agreed, project, ...options } = {}) {
+  const sync = syncOf(store, home, options), of = project ? ` of ${project.name}` : "";
+  // A name that two projects have, or that a terminal reads in its own way, does not find this one again.
+  const only = !project ? "" : /^[\w .-]+$/.test(project.name) && store.projects().items.filter(({ name }) => name.toLowerCase() === project.name.toLowerCase()).length === 1 ? ` --project "${project.name}"` : ` --project ${project.id}`;
   if (!sync.status().on) throw new Error("This computer is not connected to an account, so nothing goes anywhere. Run toscanini login first");
-  if (on && !await question(`${RISK}\nSend titles and texts too, also of the tasks that already ran here?`)) { console.log("Nothing changed. Only a person can turn this on, in a terminal or in Studio, in History."); return; }
+  // All may have ended on the web, and this computer did not hear it yet.
+  if (on && project && sync.status().texts) await sync.now().catch(() => {});
+  if (on && project && sync.status().texts) { console.log(`The texts of all projects already go to your account, ${project.name} too. To choose one by one, first run: toscanini history texts off`); return; }
+  if (on && !await question(`${RISK}\nSend titles and texts${of} too, also of the tasks that already ran here?`)) { console.log("Nothing changed. Only a person can turn this on, in a terminal or in Studio, in History."); return; }
   // What the person said on the web before this is heard first, so it does not count as said after it.
   if (on) await sync.now().catch(() => {});
-  sync.texts(on);
+  sync.texts(on, project?.id);
   await sync.now().catch(() => {});
-  const { problem, texts } = sync.status();
-  if (on && !texts) throw new Error("The texts were taken out of your account on the web, so nothing goes. Run this again to send them");
-  console.log(`${on ? "Titles and texts go to your account from now on. To stop, and take them out of there: toscanini history texts off" : `Titles and texts of what runs here stay on this computer${problem ? "" : ", and are not in your account"}.`}${problem ? `\nNote: your account does not know it yet: ${problem}. It is told when Studio can reach it.` : ""}`);
+  const { problem, texts, textsOf } = sync.status();
+  if (on && !texts && !textsOf.includes(project?.id)) throw new Error("The texts were taken out of your account on the web, so nothing goes. Run this again to send them");
+  console.log(`${on ? `Titles and texts${of} go to your account from now on. To stop, and take them out of there: toscanini history texts off${only}` : `Titles and texts of what runs here${project ? ` in ${project.name}` : ""} stay on this computer${problem ? "" : ", and are not in your account"}.`}${problem ? `\nNote: your account does not know it yet: ${problem}. It is told when Studio can reach it.` : ""}`);
 }
 /** The first time both sides come together. What was with another account only goes when the person says so. */
 export async function bringTogether(store, home, email, { ask: question = agreed, ...options } = {}) {

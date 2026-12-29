@@ -9,8 +9,10 @@
 // whole one stays in a place of its own (`words` in records.mjs), which nothing that arrives can change.
 //
 //   bare    true: the texts are only where the task ran
+//   heard   of an answer: whether Toscanini saw the person give it. It goes like a number. An earlier version does not tell
 //   texts   the mark of the account the person said yes for. `from` is the computer it came from, and its answer counts for no other
-//   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending
+//   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending.
+//           It is on every record that was there, also without texts, and on the one that takes the place of another
 
 import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
@@ -117,7 +119,7 @@ function cleanVisit(value, steps, agents) {
     worked: time(value.worked, "a time"), waited: time(value.waited, "a time"),
     agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
     out: many(value.out, "who stayed out", 200).map((one) => ({ id: agent(one.id), why: words(one.why, "a reason", 500) })),
-    answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100) })),
+    answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100), ...(one.heard === undefined ? {} : { heard: oneOf(one.heard, [true, false], "an answer") }) })),
   };
 }
 const said = ({ texts, from, bare, taken }) => ({ ...(texts !== undefined ? { texts: name(texts, "the account"), from: name(from, "the computer") } : bare === true ? { bare } : {}), ...(taken === undefined ? {} : { taken: name(taken, "when the texts were taken out") }) });
@@ -176,7 +178,7 @@ const BARE = {
     visits: visits.map(({ step, state, to, checked, question, worked, waited, agents, out, answers }) => ({
       step, state, ...(to === undefined ? {} : { to }), ...(checked === true ? { checked } : {}), ...(question === undefined ? {} : { question }), worked, waited,
       agents: agents.map(({ id, verdict, accepted, seen, took, tokens }) => ({ id, verdict, accepted, seen, text: "", took, ...(tokens === undefined ? {} : { tokens }) })),
-      out: out.map(({ id }) => ({ id, why: "" })), answers: answers.map(({ go }) => ({ words: "", go: isId(go) ? go : "" })),
+      out: out.map(({ id }) => ({ id, why: "" })), answers: answers.map(({ go, heard }) => ({ words: "", go: isId(go) ? go : "", ...(heard === undefined ? {} : { heard }) })),
     })), notes: [], reason: "",
   }),
   miss: (miss) => ({
@@ -185,6 +187,12 @@ const BARE = {
   }),
 };
 export const bare = (kind, body) => ({ ...BARE[kind](body), bare: true, ...(body.taken ? { taken: body.taken } : {}) });
+/** The text of a task as a version writes it that does not know `heard`. */
+export function unheard(text) {
+  const body = JSON.parse(text);
+  for (const visit of body.visits) for (const answer of visit.answers) delete answer.heard;
+  return JSON.stringify(body);
+}
 /** The filter again over every text, for a record that an earlier version wrote with a shorter list of what to take out. */
 export const filtered = (kind, body) => (kind === "miss"
   ? { ...body, task: plain(body.task, 300), title: plain(body.title, 300) || "Problem", by: plain(body.by, 100), link: plainLink(body.link), why: plain(body.why, 2000), agents: body.agents.map((agent) => ({ ...agent, why: plain(agent.why, 1000) })), learned: body.learned.map((lesson) => ({ ...lesson, text: plain(lesson.text, 1000) })) }
@@ -211,7 +219,7 @@ function knownLessons(own, other, counted = other) {
   return all.slice(0, 40);
 }
 /** A record together with the words this computer has of it. The numbers are the ones of the record, unless the words went further: with
-    its own numbers in a tie, each of two computers would answer the other for ever. */
+    its own numbers in a tie, each of two computers would answer the other for ever. So an answer without `heard` stays without it. */
 export function withWords(kind, body, words) {
   if (!words) return body;
   if (RECORDS[kind].ahead(words, body)) return words;
@@ -231,7 +239,7 @@ export function withWords(kind, body, words) {
 /** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
-    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map(({ words, go }) => ({ words: plain(words, longest), go })) }));
+    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
     const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000) });
     if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
   }

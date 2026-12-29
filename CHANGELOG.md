@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- History: titles and texts can go to your account for only one project. Choose it in History and turn on its texts, or run `toscanini history texts on --project NAME` in a terminal. The other projects go on sending only numbers. Version 0.11.0 and earlier do not know `--project` here and take it as all projects, so upgrade before you use it.
+- History says "you" only for an answer that Toscanini saw you give. For the others it says that the main agent gave it, and an older record says neither. For a task that you brought in with `toscanini history add`, add the same folder again to correct it, on the computer where you added it before.
+- A task without its texts says where they are and how to read them here. Every task says which flow it ran, and whether Studio has a flow with that name.
+- A click on a ✗, or on any step of a task in History, brings what was said there into sight, also on a wide screen.
+- When several agents recorded exactly the same words, History shows them once, under all their names.
+
 ## 0.11.0
 
 - Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.
