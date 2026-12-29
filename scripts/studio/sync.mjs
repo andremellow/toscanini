@@ -8,11 +8,11 @@
 //   changed in both          the shared one stays, and the one from here becomes a copy with its own name
 //   deleted and edited       the edit wins, and what it needs comes back with it
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { applyChanges } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
-import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
+import { bare, cleanMiss, cleanRun, markFor, nameIn, RECORDS, shared, withWords } from "./runs.mjs";
 
 /** What was changed here was also changed somewhere else, and only the person can choose. */
 export class Conflict extends Error {}
@@ -49,7 +49,7 @@ const KINDS = {
     write(records, id, body) {
       const gone = !records.get("project", id) && records.last("project", id)?.updatedAt;
       records.put("project", id, body);
-      if (gone) for (const kind of ["run", "miss"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran, id);
+      if (gone) for (const kind of ["run", "miss", "suggestion"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran.texts ? bare(kind, ran) : ran, id);
       // When it comes back after a deletion, it goes to the folder it had here, if no other project took it.
       const folder = records.last("folder", id);
       if (folder && !records.get("folder", id) && !records.list("folder").some((other) => other.body.path === folder.body.path)) records.put("folder", id, folder.body);
@@ -65,8 +65,34 @@ const KINDS = {
     name: () => "A lesson", needs: ({ member, lesson }) => [["member", member], ["project", lesson.project]],
   },
 };
-/** What ran is a record, not something a person edits: it brings nothing back, and nobody is asked which one stays. */
-const record = (kind, check) => ({ read: ({ body }) => JSON.stringify(body), write: (records, id, body) => records.put(kind, id, body, body.project), check, name: (body) => body.title, needs: () => [] });
+/** What ran is a record, not something a person edits: it brings nothing back, and nobody is asked which one stays. Its texts go only from
+    the computer that has them, with the yes of the person there. What another computer sent with a yes passes as it is. */
+const record = (kind, check) => ({
+  read({ body }, records, yes) {
+    const account = records.note("account") ?? "", me = records.note("computer"), theirs = body.texts === markFor(account) && body.from !== me;
+    const words = !theirs && me && records.words(kind, body.project, nameIn(kind, body));
+    if (!words || !words.own) return JSON.stringify(theirs ? body : bare(kind, body));
+    // The mark of a no on the web stays, also after a new yes, for the computers that did not hear it yet.
+    const heard = body.taken ? { taken: body.taken } : {};
+    // Without the yes the numbers stay as they came, or two computers with other lessons would answer each other for ever.
+    if (!yes) return JSON.stringify(bare(kind, { ...(RECORDS[kind].ahead(words.body, body) ? words.body : body), ...heard }));
+    const { bare: _, taken, ...whole } = withWords(kind, body.texts ? bare(kind, body) : body, words.body);
+    return JSON.stringify({ ...whole, texts: markFor(account), from: me, ...heard });
+  },
+  write(records, id, body) {
+    const me = records.note("computer"), name = nameIn(kind, body), back = !!me && body.texts === markFor(records.note("account") ?? "") && body.from === me;
+    if (!me) return void records.put(kind, id, body, body.project);
+    const { texts, from, taken, ...value } = body, before = records.words(kind, body.project, name);
+    // This computer sent it and does not have it anymore, as after a backup.
+    if (back && (!before || RECORDS[kind].ahead(body, before.body))) records.setWords(kind, body.project, name, true, value);
+    const words = records.words(kind, body.project, name);
+    if (!words || !(back || body.bare)) return void records.put(kind, id, body, body.project);
+    // The lessons stay in the record as they came, and the ones told here with the words, which now go with this record.
+    const lessons = kind === "miss" ? { learned: value.learned } : {};
+    if (kind === "miss" && RECORDS.miss.ahead(body, words.body)) records.setWords(kind, body.project, name, words.own, { ...words.body, at: body.at });
+    records.put(kind, id, { ...withWords(kind, bare(kind, value), words.body), ...lessons, ...(taken ? { taken } : {}) }, body.project);
+  },
+  check, name: (body) => body.title, needs: () => [] });
 Object.assign(KINDS, { run: record("run", cleanRun), miss: record("miss", cleanMiss) });
 const isRecord = (kind) => Object.hasOwn(RECORDS, kind);
 /** What others need is deleted after what needs it, so a place that looks in between sees nothing left alone. */
@@ -82,8 +108,12 @@ export function faultIn(kind, text) {
     flows every Studio starts with, by id, and `untouched` their marks, in this version and before: while nobody edited one, it
     gives way to what the account has. `passing` is for the server on the web, which starts empty every time, so these flows are
     not something the person has until they make something. */
-export function createSync({ records, freeId, connect, untouched, starters, passing = false, place = "this computer" }) {
-  const current = (kind, id) => { const found = records.get(kind, id); return found && KINDS[kind].read(found, records); };
+export function createSync({ records, freeId, adopt = () => {}, connect, untouched, starters, passing = false, place = "this computer" }) {
+  // Whether the texts of what ran here may go. The yes counts for one account and one login, and is looked up each time something is read
+  // or written together. The numbers go without it.
+  let yes = false;
+  const yesOf = (link) => `${link.account} ${link.login ?? ""}`, look = (link) => { yes = !passing && !!link && records.note("texts") === yesOf(link) && records.note("account") === link.account; };
+  const current = (kind, id) => { const found = records.get(kind, id); return found && KINDS[kind].read(found, records, yes); };
   /** What this place now knows of the shared copy: the number, a mark of the text, and who of the team it names. */
   function known(kind, id, seq, body) {
     records.setMark(kind, id, seq, markOf(body));
@@ -103,7 +133,8 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
 
   /** What ran in a project goes with it, also when it was not here yet as the project was deleted, or an earlier version deleted it. */
   function sweep() {
-    for (const kind of Object.keys(RECORDS)) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
+    // Suggestions never leave this computer, and go with their project too.
+    for (const kind of [...Object.keys(RECORDS), "suggestion"]) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
   }
   /** What is different from the last time. `aside` is what could not go up in this run, and `met` says if the account answered already. */
   function changedHere(aside, met) {
@@ -112,9 +143,11 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
     // On the web everything comes from the account, where the place that deleted a project cleans up.
     if (!passing) sweep();
     for (const kind of Object.keys(KINDS)) for (const record of records.list(kind)) {
-      const key = `${kind}:${record.id}`, change = { kind, id: record.id, body: KINDS[kind].read(record, records) }, before = records.mark(kind, record.id);
+      const key = `${kind}:${record.id}`, change = { kind, id: record.id, body: KINDS[kind].read(record, records, yes) }, before = records.mark(kind, record.id);
       here.add(key); size += passing ? sizeOf(kind, change.body) : 0;
       if (aside.has(key) || markOf(change.body) === before?.mark) continue;
+      // An earlier version took it whole from another computer. That one takes its texts out of the account, and the server gives none out.
+      if (!passing && isRecord(kind) && before && before.mark === markOf(JSON.stringify(record.body)) && !records.words(kind, record.body.project, nameIn(kind, record.body))?.own) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
       // The account may have flows, and then these are not needed.
       if (isUntouched(change) && (passing || !met)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
@@ -158,12 +191,23 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
     else records.put("kept", freeId("kept", id), { kind, id, value });
   }
 
+  /** The person took the texts out of the account on the web. It counts once, for every yes from before. */
+  function hear(kind, id, body) {
+    if (!body.taken) return;
+    const heard = JSON.parse(records.note("taken") ?? "[]"), here = records.get(kind, id);
+    // What went on here goes up in place of this one, and has to tell the others too.
+    if (here && RECORDS[kind].same(here.body, body) && !heard.includes(body.taken)) records.put(kind, id, { ...here.body, taken: body.taken }, here.parent);
+    if (heard.includes(body.taken)) return;
+    records.setNote("taken", JSON.stringify([...heard, body.taken].slice(-50))); records.setNote("texts", ""); yes = false;
+  }
   /** Returns true when something here changed. `sent` is what went up before and never got an answer. */
   function settle({ kind, id, seq, body, at }, sent) {
     const before = records.mark(kind, id), mine = current(kind, id);
     if (seq && before?.seq >= seq) return false;
     // Something broken does not come in, and does not hold the rest. If it is whole here, this one goes up in its place.
     if (body !== null && faultIn(kind, body)) { records.setMark(kind, id, seq, ""); return false; }
+    // The person took the texts out of the account, for every computer.
+    if (!passing && isRecord(kind) && body !== null) hear(kind, id, JSON.parse(body));
     known(kind, id, seq, body);
     if (mine === body) return false;
     const edited = markOf(mine) !== (before?.mark ?? ""), first = kind === "flow" && !before;
@@ -245,11 +289,16 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
     const heard = () => { const note = records.note("heard") ?? ""; return note.startsWith(heardAs()) ? Number(note.slice(heardAs().length)) : 0; };
     if (!heard() && records.note("heard")) records.together(() => records.forgetRunMarks());
     const aside = new Map();
-    let met = false;
+    let asked = false, met = false;
     for (let round = 0; round < 50; round += 1) {
       const since = Number(records.note("since") ?? 0), before = JSON.parse(records.note("sent") ?? "{}"), changes = records.together(() => {
+        look(link);
+        if (!passing && !records.note("computer")) records.setNote("computer", `c-${randomBytes(8).toString("hex")}`);
+        adopt(true);
         met ||= since > 0;
         const found = changedHere(aside, met);
+        // Before any text goes, this computer hears whether the person took them out on the web.
+        if (yes && !asked && found.some(({ kind, body }) => isRecord(kind) && body && JSON.parse(body).texts)) { asked = true; return []; }
         if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, [...new Set([...(before[`${kind}:${id}`] ?? []), markOf(body)])].slice(-50)])) }));
         return found;
       });
@@ -267,6 +316,7 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
       if (passing && !aside.size && done.length < changes.length) throw new Conflict("This was changed somewhere else at the same time");
       if (passing && aside.size) throw new Error([...aside.values()][0]);
       records.together(() => {
+        look(link);
         if (copy) records.setNote("copy", copy);
         const sent = new Map(changes.map((change) => [`${change.kind}:${change.id}`, change.body]));
         // What was edited while the answer was on its way is different from what was sent, so it goes up in the next round.
@@ -281,7 +331,7 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
         met = true;
         if (things.length || changes.some(({ body }) => body === null)) mend();
       });
-      if (!records.together(() => changedHere(aside, met)).length) break;
+      if (!records.together(() => { look(link); return changedHere(aside, met); }).length) break;
     }
     const reasons = [...aside.values()];
     problem = reasons.length > 1 ? `${reasons[0]}, and ${reasons.length - 1} more` : reasons[0] ?? ""; retry = false;
@@ -305,11 +355,23 @@ export function createSync({ records, freeId, connect, untouched, starters, pass
     touch,
     /** Grows when something came from elsewhere. */
     arrivals: () => arrivals,
+    /** The choice of the person for what ran on this computer. Off is also a choice, so nobody asks again. On the web it takes out what is
+        there, and tells the computers to stop. */
+    texts(on) {
+      const link = connect();
+      if (!link || (passing && on)) throw new Error(passing ? "This is turned on where the tasks run" : "This computer is not connected to an account");
+      const taken = `t-${randomBytes(8).toString("hex")}`;
+      records.together(() => {
+        if (!passing) { records.setNote("texts", on ? yesOf(link) : ""); records.setNote("told", link.account); }
+        else for (const kind of Object.keys(RECORDS)) for (const { id, parent, body } of records.list(kind)) if (body.texts) records.put(kind, id, { ...bare(kind, body), taken }, parent);
+        touch();
+      });
+    },
     pass: async () => (await connect()?.pass?.()) ?? null,
     /** Whether what is here was with another account, and the yes of the person to put it in this one too. */
     other: () => isOther(connect()),
     accept: () => { const link = connect(); if (link) records.together(() => forget(link.account)); },
     /** `retry` is true when trying again may be enough. */
-    status() { const { exchange, account, pass, ...about } = connect() ?? {}; return { on: !!exchange, ...about, changed: changed(), problem, retry }; },
+    status() { const { exchange, account, login, pass, ...about } = connect() ?? {}; return { on: !!exchange, ...about, ...(exchange && !passing ? { texts: records.note("texts") === yesOf({ account, login }), told: records.note("told") === account } : {}), changed: changed(), problem, retry }; },
   };
 }

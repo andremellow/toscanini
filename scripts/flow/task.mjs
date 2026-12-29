@@ -481,13 +481,20 @@ export function record(root, task, id, { verdict, text, witnessed }) {
   return true;
 }
 
+/** Of the messages heard, the last one with the words the main agent quoted, whole. All of them when none has these words. */
+function theirAnswer(heard, quoted) {
+  const messages = [heard].flat(), pattern = quoted.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("\\s+");
+  const has = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu");
+  return messages.findLast((message) => has.test(message)) ?? messages.join("\n");
+}
+
 export function answer(root, task, words, { go }) {
   if (task.status !== "waiting") throw new Error("This task is not waiting for the person");
   if (!words?.trim()) throw new Error("Write what the person decided, in their words");
-  if (watched(root, task) && !task.heard) throw new Error("The person has not answered yet. Ask them, end your turn, and record this only after they reply.");
+  if (watched(root, task) && !task.heard) throw new Error("The person has not answered yet. Ask them, end your turn, and record this only after they reply. If they did, ask them to answer in plain text, without pasted tags, in this conversation.");
   const step = currentStep(task), { findings, approval } = task.question;
   // Their own message is kept as it came. What the main agent understood from it is only used when no message was seen.
-  task.answers.push({ step: step.id, words: task.heard ?? words.trim(), go, heard: Boolean(task.heard), approval: Boolean(approval), at: now() });
+  task.answers.push({ step: step.id, words: task.heard ? theirAnswer(task.heard, words) : words.trim(), go, heard: Boolean(task.heard), approval: Boolean(approval), at: now() });
   if (approval && go === "on") task.approved = { ...task.approved, [step.id]: true };
   // Asked by an earlier version, which kept no files. Now it is too late: the person may have changed some.
   if (!("tree" in task)) task.tree = null;
@@ -503,10 +510,11 @@ export function answer(root, task, words, { go }) {
   return move(root, task);
 }
 
-/** A message the person really sent while the task waited for them. */
-export function hear(root, task, words) {
-  if (task.status !== "waiting" || !words?.trim()) return;
-  task.heard = [task.heard, words.trim().slice(0, 4000)].filter(Boolean).join("\n");
+/** The messages the person really sent while the task waited for them. An earlier version kept them as one text. */
+export function hear(root, task, messages) {
+  const said = messages.map((words) => words.trim().slice(0, 4000)).filter(Boolean);
+  if (task.status !== "waiting" || !said.length) return;
+  task.heard = [task.heard ?? [], said].flat();
   save(root, task);
 }
 

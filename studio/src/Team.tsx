@@ -84,13 +84,13 @@ function NewTeammate({ state, team, onFlow, onClose, onDone }: { state: State; t
     return team.add({ ...look, ...(skill ? { skill: refOf(skill), about: skill.about.slice(0, 200) } : {}) });
   });
   return (
-    <Dialog title="Add a teammate" onClose={onClose}>
+    <Dialog title="Add a teammate" browse onClose={onClose}>
       <Choices label="Where they come from" value={from} options={[["new", "A new one"], ["agent", "An agent you have"]]} onChange={setFrom} />
       <Problem>{problem}</Problem>
       {from === "new" ? <>
         <p className="quiet">A skill to start with. You can add as many as you want later.</p>
         <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} /></div>
-        <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
+        <Chosen skill={skill} onClear={() => setSkill(null)} />
         <form className="row foot" onSubmit={(event) => { event.preventDefault(); if (name.trim()) start(); }}><label htmlFor="teammate-name">Name</label><input id="teammate-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="Laravel Principal" /><button className="solid" disabled={busy || !name.trim()}>{skill ? "Add to team" : "Add without a skill"}</button></form>
       </> : <>
         <p className="quiet">The agent stays where it is in the flow, and from now on it is this teammate.</p>

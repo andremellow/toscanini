@@ -411,6 +411,8 @@ test("the community list and the ready-made flows only have complete skills, at 
     assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
     assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
     assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
+    assert.match(skill.updated, /^20\d\d-\d\d-\d\d$/, skill.id);
+    assert.ok(skill.files > skill.scripts && skill.inRepo >= 1, skill.id);
     assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
   }
   for (const [technology, id] of Object.entries(recommended)) {
@@ -554,7 +556,7 @@ test("history tells the way a task took, also in another working copy, and keeps
   const copy = `${path}-copy`;
   git("worktree", "add", "-q", copy);
   const made = (await call("POST", "/api/projects", { project: { name: "P", path, areas: [] } })).body.id;
-  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [] });
+  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [], shared: 0, suggestions: [] });
 
   let task = start(copy, { title: "Login", type: "feature" });
   const say = (id, verdict, text = "Fine") => record(copy, task, id, { verdict, text: `${text}\nVERDICT: ${verdict.toUpperCase()}`, witnessed: true });

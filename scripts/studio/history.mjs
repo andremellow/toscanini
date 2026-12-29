@@ -5,10 +5,11 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, join, resolve } from "node:path";
 import { agentsIn } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
+import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { runFrom } from "./runs.mjs";
+import { refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -17,7 +18,7 @@ const said = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim,
 
 const known = new Map(), read = new Map();
 /** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
-function copiesOf(path) {
+export function copiesOf(path) {
   const before = known.get(path);
   if (before && Date.now() - before.at < 30_000) return before.folders;
   const prefix = git(path, ["rev-parse", "--show-prefix"])?.trim() ?? "";
@@ -123,30 +124,38 @@ export function pastTask({ id: project }, id, projects) {
   for (const { folder: root, project: owner } of rootsOf(projects)) {
     if (owner !== project || !existsSync(join(root, TASKS, String(id)))) continue;
     const task = readRecord(root, id);
-    if (task) return detailOf(project, task);
+    if (task) return { ...detailOf(project, task), learn: learnState(task), failedChecks: failedChecks(task) };
   }
   return null;
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
+const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
   let news = false;
   eachRecord(placed(store), ({ root, project, id, mtimeMs }) => {
-    if (store.hasRun(project, id, mtimeMs)) return;
+    // An earlier version may have kept the task, which knows nothing of what was suggested in it.
+    const ran = store.hasRun(project, id, mtimeMs), learned = store.hasLearned(project, id, mtimeMs);
+    if (ran && learned) return;
     const task = readRecord(root, id);
+    // The task counts without its suggestions, which are tried again the next time.
+    if (task && !learned) try { store.keepLearned(project, id, toKeep(project, task), mtimeMs); } catch { /* the next time */ }
+    if (ran) return;
     // An open task is told as it was at its last change, so the same record always gives the same text.
     if (task && store.keepRun(runFrom(detailOf(project, task, mtimeMs)), mtimeMs)) news = true;
   });
   return news;
 }
-/** The tasks with a record here, and the ones Studio kept from before or from another computer. */
+/** The tasks with a record here, and the ones Studio kept from before or from another computer. `shared` is how many went to the account
+    with their texts. */
 export function allTasks(store) {
-  const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = ({ project, id }) => `${project} ${id}`;
-  const known = new Set(here.map(keyOf)), alive = new Set(projects.map(({ id }) => id));
-  return { tasks: [...here, ...store.runs().map(fromRun).filter((task) => alive.has(task.project) && !known.has(keyOf(task)))].sort(newestFirst), misses: store.misses().filter(({ project }) => alive.has(project)) };
+  const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = (project, id) => `${project} ${refOf(id)}`;
+  const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.runs(), misses = store.misses().filter(({ project }) => alive.has(project));
+  const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), byKey = new Map(tasks.map((task) => [keyOf(task.project, task.id), task]));
+  return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: byKey.get(keyOf(miss.project, miss.run))?.id ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length,
+    suggestions: store.suggestions().filter(({ project }) => alive.has(project)).map((item) => { const task = byKey.get(keyOf(item.project, item.task)); return { ...item, task: task?.id ?? item.task, title: task && !task.bare ? task.title : "" }; }) };
 }
 export function oneTask(store, project, id) {
   const projects = placed(store), own = projects.find((item) => item.id === project), here = own && isId(id) && pastTask(own, id, projects);
@@ -172,7 +181,7 @@ export function agentsOver(store, project = "") {
 
 /** Records copied from another place, such as a run in the cloud: the folder of one task, or a folder with several. No link is followed. */
 export function recordsIn(folder, project) {
-  const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], problems = [];
+  const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], learned = [], problems = [];
   if (!plainFolder(top)) throw new Error(`${folder} is not a folder`);
   const file = (path) => lstatSync(join(path, "task.json"), { throwIfNoEntry: false });
   for (const path of file(top) ? [top] : readdirSync(top).map((name) => join(top, name)).filter((path) => plainFolder(path) && file(path))) {
@@ -183,7 +192,8 @@ export function recordsIn(folder, project) {
       const task = JSON.parse(readFileSync(join(path, "task.json"), "utf8"));
       if (!isId(task?.id) || !usable(task, task.id)) throw new Error("it is not the record of a task");
       found.push(runFrom(detailOf(project, checked(task), mtimeMs)));
+      learned.push(...toKeep(project, task));
     } catch (error) { problems.push(`${basename(path)}: ${error instanceof SyntaxError || error instanceof TypeError ? "it is not the record of a task" : error.message}`); }
   }
-  return { runs: found, problems };
+  return { runs: found, problems, learned };
 }

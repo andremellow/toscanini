@@ -19,6 +19,7 @@ export function openRecords(path) {
     CREATE INDEX IF NOT EXISTS records_under ON records (kind, parent, deleted, id);
     CREATE TABLE IF NOT EXISTS marks (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (kind, id));
     CREATE TABLE IF NOT EXISTS run_marks (kind TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, mark TEXT NOT NULL, PRIMARY KEY (kind, id));
+    CREATE TABLE IF NOT EXISTS words (kind TEXT NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL, own INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (kind, project, name));
     CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT NOT NULL)`);
   const one = db.prepare("SELECT * FROM records WHERE kind = ? AND id = ?");
   const all = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 0 ORDER BY id");
@@ -30,6 +31,9 @@ export function openRecords(path) {
   const first = marksIn("marks"), later = marksIn("run_marks"), marksOf = (kind) => (kind === "run" || kind === "miss" ? later : first);
   const note = db.prepare("SELECT value FROM notes WHERE name = ?"), saveNote = db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES (?, ?)");
   const deletedAt = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1 AND updated_at = ?");
+  // The texts of what ran are only here: nothing that arrives writes in this table, and an earlier version does not know it.
+  const words = { one: db.prepare("SELECT own, body FROM words WHERE kind = ? AND project = ? AND name = ?"), all: db.prepare("SELECT * FROM words WHERE kind = ?"), save: db.prepare("INSERT OR REPLACE INTO words (kind, project, name, own, body) VALUES (?, ?, ?, ?, ?)"), drop: db.prepare("DELETE FROM words WHERE kind = ? AND project = ? AND name = ?") };
+  const wordsIn = (row) => ({ project: row.project, name: row.name, own: !!row.own, body: JSON.parse(row.body) });
   let written = 0, most = Infinity, moment = "";
   const now = () => moment || new Date().toISOString();
   const read = (row) => ({ id: row.id, parent: row.parent, rev: row.rev, updatedAt: row.updated_at, body: JSON.parse(row.body) });
@@ -62,6 +66,11 @@ export function openRecords(path) {
     setMark: (kind, id, seq, value) => { marksOf(kind).save.run(kind, id, seq, value); },
     forgetMarks: () => { db.exec("DELETE FROM marks; DELETE FROM run_marks"); },
     forgetRunMarks: () => { db.exec("DELETE FROM run_marks"); },
+    /** `own` is true for what ran, or was told, on this computer. */
+    words: (kind, project, name) => { const row = words.one.get(kind, project, name); return row ? wordsIn({ ...row, project, name }) : null; },
+    allWords: (kind) => words.all.all(kind).map(wordsIn),
+    setWords: (kind, project, name, own, body) => { words.save.run(kind, project, name, own ? 1 : 0, JSON.stringify(body)); },
+    dropWords: (kind, project, name) => { words.drop.run(kind, project, name); },
     note: (name) => note.get(name)?.value ?? null,
     setNote: (name, value) => { saveNote.run(name, value); },
     /** All of it or none of it. IMMEDIATE takes the write lock before the first read, so a version check inside holds.
