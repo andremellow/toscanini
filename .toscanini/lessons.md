@@ -57,3 +57,15 @@ From pull request 13, P2. A skill still used by a project that was a version beh
 When the same check or action runs at several moments, a case solved in one of them is not solved in the rest. List every moment where it runs, and try the case at each one, also while the last one is still running. Then ask what comes after it to catch the error: after the last step nothing looks again, so what slips there is accepted.
 
 From pull request 40, P2. Files that changed while the last check ran were accepted without another look. A test covered the same case for the check after Build, and eight rounds of review took that test as proof for all of them.
+
+## An answer that is kept can become old
+
+When a verdict, an approval or a "no" from the person is kept, list every later step that can change what it was about. Do not assume that only the first Build edits code. Try a flow with two steps that edit code: after the second one, the answer must be asked again or shown as old.
+
+From pull request 41, P2. A reviewer's confirmed "no" was kept after a later step edited the code again.
+
+## Tests must pass without the variables of this conversation
+
+A test can pass here only because the coding agent sets variables that other places do not have. Before saying that the tests pass, run them also in a clean environment, for example `env -i HOME="$HOME" PATH="$PATH" CI=true` before the project's test command.
+
+From pull request 41. A test that depended on the variables of Claude Code passed locally and failed on GitHub.
