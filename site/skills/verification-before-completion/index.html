@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verification before completion | Toscanini</title>
+<meta name="description" content="Does not let an agent say that work is done without running the check that proves it.">
+<link rel="canonical" href="https://toscanini.dev/skills/verification-before-completion/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Toscanini"><meta property="og:title" content="Verification before completion | Toscanini"><meta property="og:description" content="Does not let an agent say that work is done without running the check that proves it."><meta property="og:image" content="https://toscanini.dev/assets/share.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/touch.png?v=2">
+<link rel="preload" href="/assets/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top"><a class="brand" href="/">Toscanini</a><nav aria-label="Main"><a href="/guide/">Guide</a><a href="/skills/" aria-current=page>Skills</a><a href="/faq/">FAQ</a><a href="/submit/">Submit</a></nav><span class="go"><a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a><a class="studio" href="https://studio.toscanini.dev">Open Studio</a></span></header>
+<main id="main" class="wrap" style="padding-top: 24px; padding-bottom: 96px"><p><a href="/skills/" style="display: inline-flex; align-items: center; min-height: 44px; font-size: 15px">Back to skills</a></p>
+<div class="cols" style="margin-top: 10px"><article><div style="display: flex; gap: 16px; align-items: center"><svg width="56" height="56" viewBox="0 0 26 26" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; display: block"><rect x="1" y="2" width="24" height="22" rx="8" fill="#DBECC4" stroke="none"/><path d="M10 9L6.500 13L10 17M16 9L19.500 13L16 17"/></svg><div style="min-width: 0"><h1 style="font-size: 32px; line-height: 1.12; letter-spacing: -0.025em; overflow-wrap: anywhere">Verification before completion</h1><p class="quiet">by Jesse Vincent, in <a href="https://github.com/obra/superpowers" target="_blank" rel="noopener">obra/superpowers</a></p></div></div>
+<p style="font-size: 18px; margin: 18px 0 26px; max-width: 38em">Does not let an agent say that work is done without running the check that proves it.</p><h2 style="font-size: 20px; margin-bottom: 10px">What the agent reads</h2><div class="reads"><p class="small quiet">SKILL.md, first part. By Jesse Vincent, MIT license.</p><p class="h">Overview</p><p class="p">Core principle: Evidence before claims, always.</p><p class="p">Violating the letter of this rule is violating the spirit of this rule.</p><p class="h">The Iron Law</p><p class="c">NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE</p><p class="p">If you haven&#x27;t run the verification command in this message, you cannot claim it passes.</p><p class="h">The Gate Function</p><p class="c">BEFORE claiming any status or expressing satisfaction:
+
+1. IDENTIFY: What command proves this claim?
+2. RUN: Execute the FULL command (fresh, complete)
+3. READ: Full output, check exit code, count failures
+4. VERIFY: Does output confirm the claim?
+   - If NO: State actual status with evidence
+   - If YES: State claim WITH evidence
+5. ONLY THEN: Make the claim
+
+Skip any step = lying, not verifying</p><p class="h">Common Failures</p><p class="h">Red Flags - STOP</p><p class="l">&bull; Using &quot;should&quot;, &quot;probably&quot;, &quot;seems to&quot;</p><p class="l">&bull; Expressing satisfaction before verification (&quot;Great!&quot;, &quot;Perfect!&quot;, &quot;Done!&quot;, etc.)</p><p class="l">&bull; About to commit/push/PR without verification</p><p class="l">&bull; Trusting agent success reports</p><p class="l">&bull; Relying on partial verification</p><p class="l">&bull; Thinking &quot;just this once&quot;</p><p class="l">&bull; Tired and wanting work over</p><p class="l">&bull; ANY wording implying success without having run verification</p><p class="h">Rationalization Prevention</p><p class="h">Key Patterns</p><p class="p">Tests:</p><p class="c">✅ [Run test command] [See: 34/34 pass] &quot;All tests pass&quot;
+❌ &quot;Should pass now&quot; / &quot;Looks correct&quot;</p><p class="p">Regression tests (TDD Red-Green):</p><p class="c">✅ Write → Run (pass) → Revert fix → Run (MUST FAIL) → Restore → Run (pass)
+❌ &quot;I&#x27;ve written a regression test&quot; (without red-green verification)</p><p class="p">Build:</p><p class="c">✅ [Run build] [See: exit 0] &quot;Build passes&quot;
+❌ &quot;Linter passed&quot; (linter doesn&#x27;t check compilation)</p></div><p style="margin-top: 14px"><a href="https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion" target="_blank" rel="noopener">Read the rest on GitHub</a></p></article>
+<aside aria-label="Use this skill" class="pale" style="border-radius: 20px; overflow: hidden"><div style="background: #DBECC4; padding: 20px 22px"><p style="font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2">344k stars</p><p class="small" style="margin-top: 2px">For the whole repository, which has 15 skills.</p></div>
+<div style="padding: 20px 22px 24px"><dl class="facts"><dt>Technology</dt><dd>Any technology</dd><dt>Helps with</dt><dd>Testing, Code review</dd><dt>Updated</dt><dd>Dec 11, 2026</dd><dt>Version</dt><dd><code>522986d</code></dd><dt>Checked</dt><dd>Dec 28, 2026</dd><dt>License</dt><dd>MIT</dd><dt>Brings</dt><dd>One file</dd></dl>
+
+
+<p class="note"><strong style="font-weight: 600">Not tried yet.</strong> Read it before you use it.</p>
+<button type="button" class="btn" style="width: 100%" data-copy="https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion" hidden>Copy the link for Studio</button>
+<p class="small" style="margin-top: 10px">In Studio, open an agent and press Pick a skill. It is under Community, or paste this link in Any repository.</p>
+<p style="font: 12.5px/1.6 'Geist Mono', monospace; overflow-wrap: anywhere; margin-top: 10px">github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion</p>
+<div class="small" style="display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px"><a href="https://github.com/obra/superpowers/issues" target="_blank" rel="noopener" style="padding: 10px 0">Suggest an improvement to the author</a><a href="https://github.com/andremellow/toscanini/issues/new?title=Problem%20with%20the%20skill%20Verification%20before%20completion&amp;body=Skill%3A%20https%3A//github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion%0A%0AWhat%20is%20wrong%20with%20it%3A%0A" target="_blank" rel="noopener" style="padding: 10px 0">Report a problem to us</a></div></div></aside></div></main>
+<footer class="foot"><div class="wrap"><p>Toscanini is open source under the MIT license. <a href="/faq/">Questions and answers</a>, <a href="https://github.com/andremellow/toscanini" target="_blank" rel="noopener">GitHub</a></p><p>Skills belong to their authors. Stars were noted between September and December 2026.</p></div></footer>
+</body>
+</html>

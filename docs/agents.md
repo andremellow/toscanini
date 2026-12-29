@@ -1,5 +1,7 @@
 # Agent model
 
+> This page is about [the earlier version](earlier-version.md), installed with `toscanini init --classic`. A flow from Studio works differently: see [Using a flow in a project](flows.md).
+
 The primary Codex session is the orchestrator. It preserves requirements, chooses the smallest safe workflow, starts specialists with bounded context, and blocks completion while material findings remain.
 
 - **Architect:** read-only; proposes boundaries, contracts, data and operational risks.

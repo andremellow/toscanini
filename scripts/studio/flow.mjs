@@ -3,12 +3,13 @@
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
 const SOURCES = ["toscanini", "computer", "project", "catalog", "github"];
-const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200 };
+const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skills: 40 };
 
 export const isId = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
 export function slugify(value, fallback = "item") {
-  const slug = String(value).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  // Only the start of a name is needed.
+  const slug = String(value).slice(0, 1000).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
   return slug || fallback;
 }
@@ -73,13 +74,18 @@ function cleanReject(value) {
 /** Flows saved by the first version said "build", which meant the step where files are edited. */
 export function rejectFrom(value, steps) {
   if (value !== "build") return value;
-  const build = steps.find((step) => step.agents.some((agent) => agent.edits));
+  const build = steps.find((step) => step.agents.some((agent) => agent?.edits));
   return build ? BACK + build.id : "ask";
 }
 
+/** The skills beyond the first ones, each with the technology it is for. The rules are in changes.mjs. */
+export const cleanMore = (value) => list(value ?? [], "more skills", LIMIT.skills).flatMap((item) => (item ? [{ ...cleanSkill(item), ...(item.for ? { for: id(item.for, "technology") } : {}) }] : []));
+
 export function cleanAgent(value) {
-  const skills = {};
-  for (const [tech, skill] of Object.entries(value.skills ?? {})) if (skill) skills[id(tech, "technology")] = cleanSkill(skill);
+  const skills = {}, given = Object.entries(value.skills ?? {});
+  const more = cleanMore(value.more);
+  if (given.length + more.length > LIMIT.skills) throw new Error(`An agent can have at most ${LIMIT.skills} skills`);
+  for (const [tech, skill] of given) if (skill) skills[id(tech, "technology")] = cleanSkill(skill);
   return {
     id: id(value.id, "agent id"),
     name: text(value.name, "agent name"),
@@ -88,6 +94,7 @@ export function cleanAgent(value) {
     about: optional(value.about, "agent description"),
     skill: cleanSkill(value.skill),
     skills,
+    ...(more.length ? { more } : {}),
     when: cleanWhen(value.when),
     edits: value.edits === true,
     onReject: cleanReject(value.onReject ?? "ask"),
@@ -98,9 +105,9 @@ export function cleanAgent(value) {
 }
 /** Someone of the team: who they are and all they bring to any flow. */
 export function cleanMember(value) {
-  const { name, color, face, about, skill, skills, instructions, rules } = cleanAgent({ ...value, id: "member" });
+  const { name, color, face, about, skill, skills, more, instructions, rules } = cleanAgent({ ...value, id: "member" });
   if (!name.trim()) throw new Error("This teammate needs a name");
-  return { name, color, face, about, skill, skills, instructions, rules };
+  return { name, color, face, about, skill, skills, ...(more ? { more } : {}), instructions, rules };
 }
 export function cleanLesson(value) {
   const lesson = text(value, "lesson", 4000).trim();
@@ -111,7 +118,9 @@ export function cleanLesson(value) {
 export function cleanFlow(value) {
   if (!value || typeof value !== "object") throw new Error("This is not a flow");
   const given = list(value.steps, "steps");
-  const agentIn = (agent) => cleanAgent({ ...agent, onReject: rejectFrom(agent.onReject, given) });
+  // Counted before anything is done with them: a small text can name the same agents again and again.
+  if (given.reduce((count, step) => count + list(step?.agents, "step agents").length, list(value.bench ?? [], "bench").length) > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
+  const build = rejectFrom("build", given), agentIn = (agent) => cleanAgent({ ...agent, onReject: agent.onReject === "build" ? build : agent.onReject });
   const steps = given.map((step) => ({
     id: id(step.id, "step id"),
     name: text(step.name, "step name"),
@@ -126,7 +135,6 @@ export function cleanFlow(value) {
   for (const [name, ids] of [["agent", agents.map((a) => a.id)], ["step", steps.map((s) => s.id)], ["type", types.map((t) => t.id)]]) {
     if (new Set(ids).size !== ids.length) throw new Error(`Two ${name}s have the same id`);
   }
-  if (agents.length > LIMIT.agents) throw new Error(`A flow can have at most ${LIMIT.agents} agents`);
   return {
     schemaVersion: 1,
     name: text(value.name, "flow name").trim() || "Untitled flow",
@@ -137,5 +145,35 @@ export function cleanFlow(value) {
     types,
     steps,
     bench,
+  };
+}
+
+/** What a project changes in one agent: only the parts that are there. */
+function cleanPart(value) {
+  // An empty list of more skills is a choice: this project does not want the ones of the flow.
+  const all = { more: [], ...cleanAgent({ id: "agent", name: "", ...value }) };
+  return Object.fromEntries(Object.entries(all).filter(([key]) => Object.hasOwn(value, key)));
+}
+function cleanLayout(value) {
+  let count = 0;
+  const ids = (given, name) => { if ((count += given?.length ?? 0) > LIMIT.agents * 2) throw new Error("This project has too many agents"); return list(given, name, LIMIT.agents * 2).map((one) => id(one, name)); };
+  return {
+    steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), agents: ids(step.agents, "step agents") })),
+    bench: ids(value.bench, "bench"), seen: list(value.seen, "agents seen", 5000).map((one) => id(one, "agents seen")),
+  };
+}
+/** A project as it is kept: its name, technologies and types of work, the flow it follows as it was then, and what it changes there. */
+export function cleanProject(value) {
+  if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) throw new Error("The project needs a name");
+  const areas = list(value.areas ?? [], "folders").map((area) => ({ dir: text(String(area.dir), "folder", 1000), technology: area.technology }));
+  if (areas.some((area) => !isId(area.technology))) throw new Error("Unknown technology");
+  const types = value.types ?? null;
+  if (types !== null && !(Array.isArray(types) && types.length <= LIMIT.agents && types.every(isId))) throw new Error("Unknown type of work");
+  const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
+  if (agents.length > LIMIT.agents) throw new Error(`A project can change at most ${LIMIT.agents} agents`);
+  const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
+  return {
+    name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base,
+    changes: { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) },
   };
 }

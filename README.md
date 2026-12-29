@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="brand/toscanini-maestro.png" alt="Toscanini conducting" width="260">
+  <img src="https://raw.githubusercontent.com/andremellow/toscanini/main/brand/toscanini-maestro.png" alt="Toscanini conducting" width="260">
 </p>
 
 <h1 align="center">Toscanini</h1>
 
 <p align="center">
-  A disciplined multi-agent workflow for shipping software with owner-approved architecture, automated testing, independent QA and code review.
+  The harness that gets better code from your coding agent.
 </p>
 
 <p align="center">
@@ -13,180 +13,64 @@
   <img alt="Status: early release" src="https://img.shields.io/badge/status-early%20release-b59b78">
 </p>
 
-> **Early release:** the installer and workflow are usable today. The command centers are still evolving, and live activity depends on tasks emitting Toscanini telemetry.
+> **Early release:** Toscanini works today with Claude Code and Codex, and it changes often. [What is enforced, and what is not](docs/flows.md#what-is-enforced-and-what-is-not) says exactly what you can count on.
 
 ## The idea
 
-AI coding agents are fast, but one agent should not design a change, implement it, write its tests, and approve its own work without independent checks.
+AI coding agents are fast, but one agent should not design a change, implement it, write its tests, and approve its own work.
 
-Toscanini installs a persistent delivery policy into your repository. You keep speaking naturally to your coding agent; Toscanini decides which specialists are needed and makes every required gate produce evidence before the task can be called complete.
+With Toscanini you create the flow you want around the coding agent you already use: which agents take part, in what order, with which skills, and what happens when one of them rejects the work. For example, one plans, one writes the code, one reviews it and one tests it.
 
-<p align="center">
-  <img src="brand/toscanini-workflow.svg" alt="Toscanini conducts briefs, artifacts, findings, and corrections between independent specialists" width="1100">
-</p>
+Toscanini does not start the agents and has no AI inside. It says who goes next, and your coding agent starts each one, as a separate agent with its own instructions. Through commands and hooks, Toscanini keeps the order:
 
-Every specialist returns its artifact, evidence, or verdict to Toscanini. Review findings are consolidated and sent back to Implementation as one correction batch; affected gates then run again. Small changes take a smaller path, while risky changes earn more architecture, design, testing, QA, and independent review. Toscanini is the conductor, not another instrument: it coordinates the coding agents you already use.
+- the steps, who joins each one, and where a rejection leads;
+- product code is edited only inside a task, in the step that writes code;
+- each verdict is read from the agent that gave it, not from the main agent;
+- a step can wait for your OK, and three rejections in one step stop the task and ask you;
+- each task ends with a report of who joined and what each one said.
 
-```mermaid
-flowchart LR
-    T((Toscanini)) -->|work order| I[Implementation]
-    I -->|change set| T
-    T -->|independent checks| V[Validation]
-    V -->|findings| T
-    T -.->|consolidated corrections| I
-    T -->|all gates approved| D[Verified delivery]
-```
+**It has limits.** Toscanini does not run your tests. An agent does, when its instructions say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
+
+The website, with the guide and the list of skills, is [toscanini.dev](https://toscanini.dev).
 
 ## Install
 
 ```sh
-npm install -g --allow-git=root github:andremellow/toscanini
+npm install -g maestro-toscanini
 toscanini setup
 ```
 
-This needs Node 20 or newer, and installs what is on `main`, with Studio ready to open. For another branch or tag, add `#name` at the end. npm 12 refuses GitHub installations without `--allow-git=root`; older versions ignore it. The package is not on npm yet.
+This needs Node 20 or newer. The package is `maestro-toscanini`; the command is `toscanini`.
 
 If npm says that the file `toscanini` exists, an older copy was linked: run `npm uninstall -g toscanini` first.
 
-`toscanini upgrade` brings the latest version. It uses `main` on GitHub, or the last place given with `--from github#name` or `--from <file.tgz>`.
+`toscanini upgrade` brings the latest version from npm.
+
+To use what is on `main` before it is released, install from GitHub instead:
+
+```sh
+npm install -g --allow-git=root github:andremellow/toscanini
+```
+
+For another branch or tag, add `#name` at the end. npm 12 refuses GitHub installations without `--allow-git=root`; older versions ignore it. To keep upgrading from there, run `toscanini upgrade --from github`, `--from github#name` or `--from <file.tgz>` once: the place is remembered. `toscanini upgrade --from npm` goes back to npm, and so does installing from npm by hand. If you ever ran `toscanini upgrade` before 0.10.6, GitHub was remembered even without `--from`: do one of the two once.
 
 To take Toscanini off this computer, run `npm uninstall -g maestro-toscanini`. Your flows and team stay in `~/.toscanini`, and a new installation finds them there.
 
 ## Daily use
 
 ```sh
-toscanini studio          # design your flow
 cd my-project
-toscanini init            # use it in this project
+toscanini init            # use a flow in this project; one comes ready
+toscanini studio          # see it and change it in the browser
 ```
 
-You can also ask Claude Code or Codex to "start Toscanini in this project". Then start a new conversation there and ask for work as usual:
+You can also ask Claude Code or Codex to "start Toscanini in this project". Commit the new files, so everyone on the project gets the same flow. Then start a new conversation there and ask for work as usual:
 
 ```text
 Implement customer invitations with expiring links.
 ```
 
-The coding agent goes through your flow: the same steps, in the same order, every time. See [Using a flow in a project](docs/flows.md), with what is enforced and what is not.
-
-## With fixed agents: the earlier version
-
-The sections from here to Toscanini Studio describe projects installed with `toscanini init --classic`.
-
-### Choose the assurance level
-
-Every project starts with `standard` assurance. Change the project default at any time:
-
-```sh
-toscanini assurance fast
-toscanini assurance standard
-toscanini assurance critical
-```
-
-Use `toscanini assurance` to show the current default. You can also override it for one request in natural language, such as “implement this with critical assurance.”
-
-| Level | Intended use | Convergence budget |
-| --- | --- | --- |
-| `fast` | Narrow, low-risk work | One correction round; 7 specialist starts |
-| `standard` | Normal product development | Two correction rounds; 14 specialist starts |
-| `critical` | Security, billing, concurrency, migrations, or data-loss risk | Deeper evidence; at most 2 consolidated remediation rounds and 17 specialist starts |
-
-Review findings are consolidated before correction. Reaching the budget never converts an unresolved finding into an approval.
-
-The validation boundary is frozen before implementation. QA and reviewers may block only for an approved criterion, invariant, or a direct regression caused by the diff. Adjacent defects and newly imagined edge cases become non-blocking follow-ups instead of silently enlarging the feature. After correction, specialists verify assigned findings rather than restarting open-ended audits.
-
-Toscanini does **not**:
-
-- replace Codex or another coding agent;
-- require you to launch orchestration manually;
-- install application frameworks;
-- pretend that tests passed or that an agent is active;
-- overwrite locally customized managed files during updates.
-
-## Specialists and gates
-
-| Role | Responsibility |
-| --- | --- |
-| Specification Reviewer | Finds ambiguity and missing decisions, and validates Spec Kit specification, clarification, and plan approval before implementation. |
-| Architect | Defines boundaries, risks, data flow, and the implementation direction. |
-| Worker | Implements the approved change. |
-| Test Analyst | Audits whether automated tests prove the execution contract and cover changed behavior with effective assertions. |
-| QA | Exercises the running UI or API with representative data. It does not review source code. |
-| Code Reviewer | Independently reviews the production diff for correctness, security, and maintainability. |
-
-The Architect authors applicable architecture for direct product-owner approval and checks implementation conformance once after QA. Design review joins when applicable. Reviewers receive neutral context and start without the implementation conversation, reducing confirmation bias.
-
-Before implementation, Toscanini freezes an **execution contract**: goal, scope, non-goals, acceptance criteria, architecture invariants, assurance, and budgets. Context isolation removes persuasive history, not this contract. Code Review and Test Analyst inspect one stable checkpoint before executable QA, return their complete findings, and Toscanini sends one consolidated correction batch to the responsible stage.
-
-When Spec Kit is enabled, complex work requires approved specification, clarification, and plan artifacts. Toscanini asks before an explicit waiver; it never silently skips a required specification. Corrections reopen only affected gates, with one final Architect conformance check when architecture exists.
-
-Use the visible exit gate after implementing a task:
-
-```sh
-toscanini verify --run-id <run-id>
-```
-
-It first validates the exact execution contract and Spec Kit approvals, reports the detected Laravel and Laravel Boost state, enforces the project's Boost policy, and only then runs the repository's canonical verification command. The run ID is required in every installed project so an older feature cannot accidentally approve the current one.
-
-See [Execution contracts and convergence](docs/execution-contract.md) for the contract, finding ledger, remediation, and budget model.
-
-Each completion-gate attempt automatically creates `.toscanini/runtime/runs/<run-id>/execution-report.md` with quality, convergence, agent usage, findings, and efficiency signals—even when the run is blocked.
-
-During `toscanini init --classic`, use the interactive checklist to choose the specialists installed in the repository. You can review or change that selection later:
-
-```sh
-toscanini agent list
-toscanini agent select
-```
-
-Use the arrow keys to move, <kbd>Space</kbd> to toggle an agent, and <kbd>Enter</kbd> to confirm. For scripts and CI, use `agent enable <name>` or `agent disable <name>` instead.
-
-## Adapters
-
-The core workflow knows nothing about Laravel, Flutter, Spec Kit, or any other ecosystem. An **adapter** adds ecosystem-specific detection, instructions, files, or verification conventions without changing the core quality model.
-
-Run a read-only capability analysis at any time:
-
-```sh
-toscanini analyze
-```
-
-The core only consolidates results. Each enabled adapter owns its detection and checks. Disabled adapters do not inspect or recommend anything about their ecosystem. For example, the Laravel adapter reports framework, Boost, and Pint status; the Spec Kit adapter reports whether its installation and templates actually exist.
-
-Built-in adapters:
-
-| Adapter | What it adds |
-| --- | --- |
-| `laravel` | Laravel detection plus a visible Boost policy checked by `toscanini verify`. It does not install Laravel or Boost. |
-| `spec-kit` | Toscanini architecture, UX, and verification templates inside an existing Spec Kit workspace. |
-| `terminal-ui` | A local terminal view of configuration and emitted task activity. |
-
-Manage adapters at any time:
-
-```sh
-toscanini adapter list
-toscanini adapter add laravel
-toscanini adapter add spec-kit
-toscanini adapter add terminal-ui
-toscanini adapter remove spec-kit
-toscanini laravel boost optional
-toscanini laravel boost required
-```
-
-Use `--dry-run` to preview a change.
-
-### What would a Flutter adapter do?
-
-A useful Flutter adapter could:
-
-1. detect Flutter from `pubspec.yaml`;
-2. teach agents to respect the project's widget, state-management, and localization conventions;
-3. discover the repository-owned verification command, such as `flutter test`;
-4. add a Flutter specialist or reusable testing skill when needed;
-5. teach executable QA how to launch and inspect the supported target platform.
-
-It should not install Flutter, choose a state-management library, or change application code during setup.
-
-See [Creating an adapter](docs/creating-an-adapter.md) for a complete example and contribution checklist.
+The coding agent goes through your flow: the same steps, in the same order, every time. The type of work decides who joins, so a small fix can take a shorter path. See [Using a flow in a project](docs/flows.md).
 
 ## Toscanini Studio
 
@@ -196,116 +80,55 @@ Open the visual flow editor in your browser:
 toscanini studio
 ```
 
-It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
+It runs only on this computer, at `http://localhost:4400`, without a login. Design flows, see which projects on this computer use Toscanini, and choose the flow, types of work and technologies of each one. A project can share a flow and keep only its own changes, or have a flow of its own. Skills come from this computer, the community list, or any GitHub repository. An agent can follow several, each always or only for one technology, and every skill can be read there, with a link to its origin. Everything is saved in one local database, `~/.toscanini/toscanini.db`; Studio never writes inside a project: `toscanini init` does, when you run it there. Publishing to the community is not connected yet.
 
 To open it from another computer on the same network, run `toscanini studio --lan` and use the link it prints. There is no login: whoever has that link can use Studio.
 
+An account is optional. After `toscanini login`, your Studio is the same at [studio.toscanini.dev](https://studio.toscanini.dev), also on a phone and on your other computers. The files of your project stay on your computer. The [questions and answers](https://toscanini.dev/faq/#web) say what goes to the web.
+
+On a Mac with Apple silicon, Studio can also be an app, with notices when a task waits for you. Download it from [Releases](https://github.com/andremellow/toscanini/releases); see [`desktop/`](desktop/README.md).
+
 The built page is kept in `studio/dist`, so installing from GitHub needs no build. After changing `studio/src`, run `npm run studio:build` and commit the result.
 
-## Optional terminal UI
+## A team that remembers
 
-```sh
-toscanini adapter add terminal-ui
-toscanini ui
-```
+A teammate is the same agent in every project, with the same skills and the same memory. Open it in Studio, in Team, and teach it something: it counts everywhere, or only in the project you choose, from the next task on. Nothing changes by itself. You decide what your team learns, and the lessons do not go into the repository.
 
-The UI observes privacy-safe events written by instrumented tasks. It does not launch the AI task, read hidden reasoning, or fabricate activity. If no task has emitted events, it displays configuration only.
+## Skills
+
+A skill gives an agent the best practices for a language, a framework or a service. Pick one in Studio, from the community list, from any GitHub repository, or from your computer. The project keeps its own copy, and it changes only when you choose another version. A skill is optional: an agent can have only your instructions.
+
+The community list is the same in Studio and at [toscanini.dev/skills](https://toscanini.dev/skills/). The skills belong to their authors. We read each one before it goes in, and did not run them, so read a skill before you use it. Your coding agent can search the list too: ask it for a skill for one of your agents.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `toscanini init` | Use one of your flows in the current project. |
-| `toscanini init --classic` | Install the earlier version, with fixed agents. |
-| `toscanini update` | Bring the project up to date with its flow. |
-| `toscanini remove` | Take a flow out of the project. |
 | `toscanini setup` | Prepare this computer: the command hooks use, and a skill to start projects by asking. |
-| `toscanini upgrade` | Install a new version of Toscanini. |
-| `toscanini inspect` | Show detected stack and verification information without changing files. |
-| `toscanini adapter list` | Show available and enabled adapters. |
-| `toscanini adapter add <name>` | Add an adapter to an existing installation. |
-| `toscanini adapter remove <name>` | Remove a managed adapter safely. |
-| `toscanini agent enable <name>` | Enable a specialist role. |
-| `toscanini agent disable <name>` | Disable an optional specialist role. |
-| `toscanini agent list` | Show every available specialist and whether it is enabled. |
-| `toscanini agent select` | Change enabled specialists with an interactive checklist. |
-| `toscanini assurance [level]` | Show or change the project's default assurance. |
+| `toscanini init` | Use one of your flows in the current project. |
 | `toscanini studio` | Open Toscanini Studio, the visual flow editor, in the browser. |
-| `toscanini ui` | Open the optional terminal command center. |
-| `toscanini update --dry-run` | Preview an update and report conflicts. |
-| `toscanini update` | Update managed files while preserving local customizations. |
-| `toscanini doctor` | Diagnose missing or modified managed files. |
+| `toscanini login`, `toscanini logout` | Connect this computer to your account on the web, or disconnect it. |
+| `toscanini update` | Bring the project up to date with its flow. Files you changed by hand are kept. `--dry-run` only shows what would change. |
+| `toscanini doctor` | Say what is missing or different in the project's files. |
+| `toscanini remove` | Take a flow out of the project. In a terminal it asks first; `--yes` skips the question. |
+| `toscanini skills search [words]` | Find skills that fit the project, for your coding agent to compare and suggest. You add the one you want in Studio. `show <name>` gives the text of one, `list` gives all. |
+| `toscanini upgrade` | Install a new version of Toscanini, from npm or the place given with `--from`. |
+| `toscanini task` | What your coding agent runs during a task. You do not need it. |
 
-Pass `--target /local/path` only when operating on a repository other than the current directory.
+`toscanini --help` lists them all.
 
-## Update safely
+## Documentation
 
-```sh
-toscanini update --dry-run
-toscanini update
-toscanini doctor
-```
-
-Toscanini records hashes for the files it manages. An update replaces an unchanged managed file, but reports a conflict when you have customized it. Existing project instructions and user-owned files are preserved.
-
-## Extend Toscanini
-
-Organization-specific agents and skills can be distributed as an extension without forking the core:
-
-```text
-security-extension/
-├── toscanini-extension.json
-├── agents/
-│   └── security-reviewer.toml
-└── skills/
-    └── security-gate/
-        └── SKILL.md
-```
-
-```json
-{
-  "name": "security-extension"
-}
-```
-
-```sh
-./scripts/install-project --extension ../security-extension
-```
-
-## Project documentation
-
-- [Using a flow in a project](docs/flows.md)
-- [Creating an adapter](docs/creating-an-adapter.md)
-- [Agent roles](docs/agents.md)
-- [Adapters and extensions](docs/adapters.md)
-- [Dashboard integration](dashboard/README.md)
-- [Troubleshooting](docs/troubleshooting.md)
+- [Using a flow in a project](docs/flows.md), with what is enforced and what is not
+- [When something looks wrong](docs/troubleshooting.md)
+- [Document reports](docs/document-reports.md): a versioned reader for the Markdown files of a project
+- [The earlier version, with fixed agents](docs/earlier-version.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## Open source
 
-Toscanini is community software released under the [MIT License](LICENSE). Contributions for new ecosystems, stronger verification, specialist agents, documentation, and command-center interfaces are welcome.
+Toscanini is community software released under the [MIT License](LICENSE). Contributions are welcome. To suggest a skill for the list, use [this form](https://toscanini.dev/submit/).
 
 ## Distribution
 
-The npm package will be `maestro-toscanini`; the command is `toscanini`. It is not published yet, so do not install that name from npm.
-
-## Readable document reports
-
-Generate a versioned reader from a manifest of actual project Markdown files with `toscanini report --manifest report.json --serve`. Each version retains its documents and ordering. See [document reports](docs/document-reports.md) for the manifest and agent handoff.
-
-### Architecture authoring and approval
-
-1. Specification and clarification when applicable.
-2. Planning.
-3. Architecture authoring when applicable.
-4. Product-owner approval of the architecture and execution contract.
-5. Task generation.
-6. One Worker implements production code and tests.
-7. Deterministic verification.
-8. Code Review and Test Analyst review at the same stable checkpoint.
-9. Executable QA.
-10. If an architecture artifact exists, the Architect checks final implementation conformance once.
-11. Completion gate.
-
-The Architect defines implementation patterns, directory/class structure, query placement, dependency direction and system invariants. See [architecture workflow](docs/architecture-workflow.md) for approval evidence, conformance and upgrade compatibility.
+The npm package is `maestro-toscanini`; the command is `toscanini`. The package named `toscanini` on npm belongs to someone else. Ours has only what a computer needs: the server of Studio on the web stays in the repository. See [Releasing](docs/releasing.md) for how a version is published.

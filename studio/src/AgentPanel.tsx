@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { TechSelect } from "./AddAgent";
-import { api, type State } from "./api";
+import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { apart, asMember, backTo, CLUES, findAgent, fileKind, FILE_KINDS, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type SkillRef, type When } from "./model";
+import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
+import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
-import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving } from "./ui";
+import { Choices, Confirm, Dialog, Face, Icon, messageOf, pageScale, SaveState, type Saving } from "./ui";
 
 type Props = { team: TeamActions; home: Project | null; saving: Saving; state: State; flow: Flow; project: Project | null; technologies: string[]; agent: Agent; onEdit: (change: (flow: Flow) => Flow) => void; onReset: () => void; onClose: () => void };
 export function AgentPanel({ team, home, saving, state, flow, project, technologies, agent, onEdit, onReset, onClose }: Props) {
   const [tab, setTab] = useState<"memory" | "rules" | "instructions" | "skill">(agent.member ? "memory" : "rules");
-  const [technology, setTechnology] = useState<string | null>(null);
   const [joining, setJoining] = useState("");
   const [facing, setFacing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -18,9 +18,9 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
   const [width, grip] = useWidth();
   const set = (patch: Partial<Agent>) => onEdit((now) => patchAgent(now, agent.id, patch));
   const at = flow.steps.findIndex((step) => step.agents.some((other) => other.id === agent.id)), step = flow.steps[at];
-  const own = Object.keys(agent.skills);
   const member = state.members.find((other) => other.id === agent.member);
-  const shown = skillsFor(agent, technology ? [technology] : own.length || !technologies.length ? [] : technologies);
+  // The ones that count in this project first, then the others.
+  const skills = eachOnce([...skillsFor(agent, technologies), ...skillsOf(agent).map(({ skill }) => skill)]);
   const blocks = [...(member?.rules ?? []), ...agent.rules].filter((item) => item.level === "block").length;
   const mine = project?.changes.agents[agent.id], added = project?.changes.added.some((other) => other.id === agent.id);
   const join = async () => { setJoining("busy"); try { const made = await team.add(agent); set(asMember(made)); setTab("memory"); setJoining(""); } catch (error) { setJoining(messageOf(error)); } };
@@ -51,11 +51,11 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
       {grip}
       <div className="hero" style={{ background: agent.color }}>
         <button type="button" className="round clear" aria-label="Close panel" onClick={onClose}><Icon name="close" size={12} /></button>
-        <div className="who">{member ? <><Face face={agent.face} color={agent.color} size={64} inverted /><div><h2>{agent.name}</h2><p>{agent.about}</p></div></> : <><button type="button" className="face-button" aria-label="Change the icon" title="Change the icon" onClick={() => setFacing(true)}><Face face={agent.face} color={agent.color} size={64} inverted /><small>Change</small></button><div><input className="name" aria-label="Agent name" maxLength={60} value={agent.name} onChange={(event) => set({ name: event.target.value })} /><p>{agent.about || (agent.skill || own.length ? "" : "Follows the instruction you wrote.")}</p></div></>}</div>
+        <div className="who">{member ? <><Face face={agent.face} color={agent.color} size={64} inverted /><div><h2>{agent.name}</h2><p>{agent.about}</p></div></> : <><button type="button" className="face-button" aria-label="Change the icon" title="Change the icon" onClick={() => setFacing(true)}><Face face={agent.face} color={agent.color} size={64} inverted /><small>Change</small></button><div><input className="name" aria-label="Agent name" maxLength={60} value={agent.name} onChange={(event) => set({ name: event.target.value })} /><p>{agent.about || (skills.length ? "" : "Follows the instruction you wrote.")}</p></div></>}</div>
         {member && <div className="follows">From your team, the same teammate everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
         {project && <div className="follows">{added ? `Exists only in ${project.name}.` : mine ? <>Changed in {project.name}. <button type="button" className="link" onClick={onReset}>Back to shared</button></> : `Follows the shared flow. What you change here stays in ${project.name}.`}</div>}
 
-        <SkillBox state={state} who={agent} technology={technology} onTechnology={setTechnology} onChange={member ? undefined : set} />
+        <SkillBox state={state} who={agent} onChange={member ? undefined : set} />
 
         <div className="fields">
           <h3 className="wide">When it joins</h3>
@@ -101,7 +101,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
       </div>
 
       <div className="below" style={{ background: `${agent.color}1A` }}>
-        <Choices label="Agent text" value={tab} options={[...(member ? [["memory", "Memory"] as ["memory", string]] : []), ["rules", "Rules"], ["instructions", "Instructions"], ["skill", "Skill"]]} onChange={setTab} />
+        <Choices label="Agent text" value={tab} options={[...(member ? [["memory", "Memory"] as ["memory", string]] : []), ["rules", "Rules"], ["instructions", "Instructions"], ["skill", skills.length > 1 ? "Skills" : "Skill"]]} onChange={setTab} />
         {tab === "rules" && <>
           <p className="quiet">What this agent checks before it lets the task through. If a rule that blocks is broken, {rejects}. One that warns only tells you.</p>
           <h3>{blocks ? `${blocks} ${blocks === 1 ? "thing" : "things"} it won't let through` : "It blocks nothing right now"}</h3>
@@ -111,7 +111,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         </>}
         {tab === "memory" && member && <Memory member={member} state={state} team={team} here={home} />}
         {tab === "instructions" && <><h3>What it reads first</h3>{member?.instructions.trim() && <><pre className="theirs">{member.instructions}</pre><p className="quiet">{member.name} brings this everywhere. Edit it in <a href={`#/team/${member.id}`}>Team</a>. What you write below counts only {where}.</p></>}<textarea className="mono tall" aria-label="Instructions" spellCheck={false} value={agent.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="Tell this agent what to do." /><p className="quiet">How it should work, in your words. They come before the skill, and a skill update never touches them.</p></>}
-        {tab === "skill" && (shown.length ? shown.map((skill) => <SkillText key={skill.id} skill={skill} />) : <p>This agent has no skill{own.length ? " here. Pick a technology above to read its skill." : " yet."}</p>)}
+        {tab === "skill" && <SkillsOf state={state} skills={skills} none="This agent has no skill yet." />}
       </div>
       <footer className="panel-foot"><SaveState saving={saving} /></footer>
       {facing && <Dialog title={`Icon of ${agent.name}`} onClose={() => setFacing(false)}><FacePicker face={agent.face} color={agent.color} onChange={set} /></Dialog>}
@@ -120,27 +120,19 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
   );
 }
 
+const onResize = (tell: () => void) => { addEventListener("resize", tell); return () => removeEventListener("resize", tell); };
+/** The same limit as in styles.css. */
+const limit = () => Math.round((innerWidth * 0.6) / pageScale(document.body));
 /** The panel's width, dragged by its edge or moved with the arrow keys. The browser remembers it. */
 function useWidth(): [number, React.ReactNode] {
   const NARROW = 352, KEY = "toscanini.panel";
   const [width, setWidth] = useState(() => Number(localStorage.getItem(KEY)) || NARROW);
   const start = useRef<{ x: number; width: number } | null>(null);
-  const resize = (to: number) => { const next = Math.round(Math.max(NARROW, Math.min(innerWidth * 0.6, to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
-  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={width} aria-valuemin={NARROW} aria-valuemax={Math.round(innerWidth * 0.6)} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
-    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width }; }}
-    onPointerMove={(event) => { if (start.current) resize(start.current.width + start.current.x - event.clientX); }}
+  const widest = useSyncExternalStore(onResize, limit);
+  const resize = (to: number) => { const next = Math.max(NARROW, Math.min(widest, Math.round(to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
+  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={Math.min(width, widest)} aria-valuemin={NARROW} aria-valuemax={widest} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
+    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width: Math.min(width, widest) }; }}
+    onPointerMove={(event) => { if (start.current) resize(start.current.width + (start.current.x - event.clientX) / pageScale(event.currentTarget)); }}
     onPointerUp={() => { start.current = null; }} onPointerCancel={() => { start.current = null; }} onDoubleClick={() => resize(NARROW)}
-    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(width + by); } }} />];
-}
-
-export function SkillText({ skill }: { skill: SkillRef }) {
-  const [text, setText] = useState<string | null>(null);
-  const [problem, setProblem] = useState("");
-  useEffect(() => {
-    let current = true;
-    setText(null); setProblem("");
-    api.skillText(skill).then((result) => current && setText(result.text), (error) => current && setProblem(messageOf(error)));
-    return () => { current = false; };
-  }, [skill.id]); // the id names the exact skill and version
-  return <article className="skill-text"><h3>{skill.title}</h3>{problem ? <p className="problem">{problem}</p> : text === null ? <p className="quiet">Opening…</p> : <pre>{text}</pre>}</article>;
+    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(Math.min(width, widest) + by); } }} />];
 }

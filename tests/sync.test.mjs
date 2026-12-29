@@ -1,0 +1,736 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { createStudio } from "../scripts/studio.mjs";
+import { firestoreDrive, readCredentials } from "../scripts/studio/firestore.mjs";
+import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
+import { bringTogether, connectWith, login, logout, readLink, stillConnected } from "../scripts/studio/link.mjs";
+import { openRecords } from "../scripts/studio/records.mjs";
+import { openStore } from "../scripts/studio/store.mjs";
+import { sizeOf } from "../scripts/studio/limits.mjs";
+import { createSync, faultIn } from "../scripts/studio/sync.mjs";
+import { createWeb } from "../scripts/web.mjs";
+
+// With FIRESTORE_EMULATOR_HOST the same tests run on Google's test server.
+const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+const newDrive = () => (emulator ? firestoreDrive({ project: `demo-${randomBytes(4).toString("hex")}`, emulator }) : memoryDrive());
+const temporary = (name) => mkdtempSync(join(tmpdir(), `toscanini-${name}-`));
+const closing = [];
+after(() => closing.forEach((close) => close()));
+
+/** Places that share one account. `passing` is the server on the web, which starts empty. */
+function account(drive = newDrive()) {
+  const hub = createHub(drive);
+  return (options = {}) => {
+    const store = openStore(options.home ?? temporary("home")), trip = { before: null };
+    const sync = store.sync({ connect: () => ({ account: options.account ?? "user_1", exchange: async (since, changes) => { const answer = await hub.exchange(options.account ?? "user_1", since, changes, { whole: options.whole }); await trip.before?.(); trip.before = null; return answer; } }), ...options });
+    closing.push(() => store.close());
+    return { store, sync, trip, names: () => store.flows().items.map(({ name }) => name).sort() };
+  };
+}
+const rename = (store, id, name) => { const flow = store.flows().items.find((item) => item.id === id); return store.saveFlow(id, { ...flow, name }, flow.rev); };
+const FIRST = "toscanini-flow";
+
+test("what a computer has reaches the web, and what changes on the web comes back", async () => {
+  const place = account(), mac = place(), web = place({ passing: true });
+  const folder = temporary("project"), shop = mac.store.useProject({ path: folder });
+  const ana = mac.store.createMember({ name: "Ana", instructions: "Small steps" });
+  mac.store.addLesson({ member: ana.id, text: "Ask first", project: shop.id });
+  const own = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  await mac.sync.now(); await web.sync.now();
+  assert.deepEqual(web.names(), mac.names());
+  assert.deepEqual([web.store.team().items[0].name, web.store.lessons()[0].text, web.store.projects().items[0].name, web.store.projects().items[0].path], ["Ana", "Ask first", shop.name, ""]);
+  rename(web.store, own.id, "Mine, from the web");
+  web.store.saveProject(shop.id, { ...web.store.readProject(shop.id), types: ["feature"] }, web.store.readProject(shop.id).rev);
+  await web.sync.now();
+  const { changed } = mac.sync.status();
+  await mac.sync.now();
+  assert.ok(mac.sync.status().changed > changed && mac.names().includes("Mine, from the web"));
+  assert.deepEqual([mac.store.readProject(shop.id).types, mac.store.projectAt(folder).id], [["feature"], shop.id]);
+  // An open window still has the old version, so it cannot write over the new one.
+  assert.throws(() => mac.store.saveFlow(own.id, own, own.rev), /another window/);
+  const quiet = mac.sync.status().changed;
+  await mac.sync.now(); await web.sync.now(); await mac.sync.now();
+  assert.equal(mac.sync.status().changed, quiet);
+});
+
+test("the server on the web starts empty again and gets everything back, without a flow the person deleted", async () => {
+  const place = account(), mac = place(), own = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  mac.store.removeFlow(FIRST);
+  await mac.sync.now();
+  const web = place({ passing: true });
+  await web.sync.now();
+  assert.deepEqual(web.names(), ["Mine"]);
+  rename(web.store, own.id, "Mine 2"); await web.sync.now();
+  const again = place({ passing: true });
+  await again.sync.now(); await mac.sync.now();
+  assert.deepEqual([again.names(), mac.names()], [["Mine 2"], ["Mine 2"]]);
+});
+
+test("the ready-made flow of an earlier version gives way too, after an upgrade", async () => {
+  const place = account(), web = place(), home = temporary("upgraded");
+  rename(web.store, FIRST, "Edited on the web");
+  await web.sync.now();
+  openStore(home, JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.6.json", import.meta.url), "utf8"))).close();
+  const mac = place({ home });
+  assert.equal(mac.store.flows().items[0].bench[0].skill, null, "an upgrade does not change a flow the person has");
+  await mac.sync.now();
+  assert.deepEqual(mac.names(), ["Edited on the web"]);
+});
+
+test("the first versions had other ready-made flows, and those give way too", async () => {
+  const place = account(), web = place();
+  rename(web.store, FIRST, "Edited on the web");
+  await web.sync.now();
+  const older = JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.6.json", import.meta.url), "utf8"));
+  for (const step of older.steps) delete step.approval;
+  for (const release of ["0.10.1", "0.10.0"]) {
+    const home = temporary(release);
+    openStore(home, older).close();
+    // In 0.10.0 there was no team, so an agent did not say if it was someone of it.
+    if (release === "0.10.0") {
+      const records = openRecords(join(home, "toscanini.db"));
+      for (const { id, parent, body: { member, ...body } } of records.list("agent")) records.put("agent", id, body, parent);
+      records.close();
+    }
+    const mac = place({ home });
+    await mac.sync.now();
+    assert.deepEqual(mac.names(), ["Edited on the web"], release);
+  }
+});
+
+test("the flow every Studio starts with gives way while nobody edited it", async () => {
+  const place = account(), web = place({ passing: true }), mac = place();
+  await web.sync.now();
+  rename(web.store, FIRST, "Edited on the web"); await web.sync.now(); await mac.sync.now();
+  assert.deepEqual(mac.names(), ["Edited on the web"]);
+});
+
+test("a change in both places keeps both", async () => {
+  const place = account(), mac = place(), web = place({ passing: true, place: "the web" });
+  const ana = mac.store.createMember({ name: "Ana", instructions: "One" });
+  mac.store.addLesson({ member: ana.id, text: "First" });
+  await mac.sync.now(); await web.sync.now();
+  rename(mac.store, FIRST, "Here"); rename(web.store, FIRST, "There");
+  for (const [{ store }, text] of [[mac, "Here"], [web, "There"]]) {
+    const [member] = store.team().items, [lesson] = store.lessons();
+    store.saveMember(ana.id, { ...member, instructions: text }, member.rev);
+    store.saveLesson(lesson.id, { text, project: "" }, lesson.rev);
+  }
+  await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { names, store } of [mac, web]) {
+    assert.deepEqual(names(), ["Here (from this computer)", "There"]);
+    assert.deepEqual(store.team().items.map(({ name, instructions }) => [name, instructions]).sort(), [["Ana (from this computer)", "Here"], ["Ana", "There"]]);
+    assert.deepEqual(store.lessons().map(({ text }) => text).sort(), ["Here", "There"]);
+  }
+  assert.equal(mac.store.flows().problems.length, 0);
+});
+
+test("an edit wins over a deletion, whichever came first", async () => {
+  const place = account(), mac = place(), web = place({ passing: true }), copy = (name) => mac.store.createFlow({ ...mac.store.flows().items[0], name }), [a, b, c] = ["A", "B", "C"].map(copy);
+  await mac.sync.now(); await web.sync.now();
+  mac.store.removeFlow(a.id); rename(web.store, a.id, "A edited");
+  web.store.removeFlow(b.id); rename(mac.store, b.id, "B edited");
+  web.store.removeFlow(c.id);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { names } of [mac, web]) assert.deepEqual(names().filter((name) => /^[ABC]\b/.test(name)), ["A edited", "B edited"]);
+});
+
+test("what is edited while the answer is on its way still goes up", async () => {
+  const place = account(), mac = place(), web = place({ passing: true });
+  await mac.sync.now();
+  rename(mac.store, FIRST, "One");
+  mac.trip.before = () => rename(mac.store, FIRST, "Two");
+  await mac.sync.now(); await web.sync.now();
+  assert.deepEqual([mac.names(), web.names()], [["Two"], ["Two"]]);
+});
+
+test("many places at once lose nothing, and another account sees nothing", async () => {
+  const drive = newDrive(), place = account(drive), places = Array.from({ length: 4 }, () => place());
+  await Promise.all(places.map(({ store, sync }, at) => { store.createMember({ name: `M${at}` }); return sync.now(); }));
+  for (const { sync } of places) await sync.now();
+  for (const { store } of places) assert.deepEqual(store.team().items.map(({ name }) => name).sort(), ["M0", "M1", "M2", "M3"]);
+  const other = place({ account: "user_2" });
+  await other.sync.now();
+  assert.equal(other.store.team().items.length, 0);
+});
+
+test("without the web everything still works here, and the reason is shown", async () => {
+  const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: async () => { throw new Error("studio.example could not be reached"); } }) });
+  closing.push(() => store.close());
+  store.createMember({ name: "Ana" });
+  await assert.rejects(sync.now());
+  assert.deepEqual([sync.status().problem, store.team().items.length], ["studio.example could not be reached", 1]);
+});
+
+test("a computer is connected by the person, on the web, and both Studios show the same", async () => {
+  const people = { url: "http://localhost:1", clientId: "client_1", emails: ["me@example.com"], secret: "s".repeat(32) }, home = temporary("home");
+  let challenge = "";
+  const fetcher = async () => ({ ok: true, json: async () => ({ user: { id: "user_1", email: "me@example.com", email_verified: true }, access_token: "x.e30.x" }) });
+  // The address has to be known before the server, so the port is taken first.
+  const { createServer } = await import("node:net"), probe = createServer();
+  const port = await new Promise((done) => probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }));
+  const url = `http://localhost:${port}`, web = createWeb({ ...people, url, fetcher, drive: newDrive() }), mac = createStudio({ home, userHome: temporary("user") });
+  await new Promise((done) => web.listen(port, done)); await new Promise((done) => mac.listen(0, "127.0.0.1", done));
+  closing.push(() => web.close(), () => mac.close());
+  const call = async (base, method, path, { body, form, cookie, ...headers } = {}) => { const answer = await fetch(base + path, { method, redirect: "manual", headers: { ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: form ? new URLSearchParams(form) : body && JSON.stringify(body) }); return { status: answer.status, headers: answer.headers, text: await answer.text() }; };
+  const state = async (base, cookie) => JSON.parse((await call(base, "GET", "/api/state", { cookie })).text);
+  const here = `http://localhost:${mac.address().port}`;
+  assert.equal((await state(here)).sync.on, false);
+
+  let shown;
+  const waiting = login(home, { url, wait: 20, show: (page, words) => { shown = { page, words }; } });
+  const path = shown.page.slice(url.length), id = new URL(shown.page).searchParams.get("id");
+  // Whoever is not signed in goes through WorkOS and comes back to the same page.
+  const asked = await call(url, "GET", path), started = asked.headers.getSetCookie()[0].split(";")[0];
+  challenge = new URL(asked.headers.get("location")).searchParams.get("state");
+  assert.equal((await call(url, "POST", "/auth/link", { origin: url, form: { id } })).status, 401);
+  const arrived = await call(url, "GET", `/auth/callback?code=x&state=${challenge}`, { cookie: started }), cookie = arrived.headers.getSetCookie().at(-1).split(";")[0];
+  assert.equal(new URL(arrived.headers.get("location"), url).searchParams.get("id"), id);
+  const page = await call(url, "GET", path, { cookie });
+  assert.ok(page.text.includes(shown.words) && /form-action 'self'/.test(page.headers.get("content-security-policy")));
+  assert.ok(!(await call(url, "GET", `/auth/link?id=${id}&name=${encodeURIComponent('"><script>x')}`, { cookie })).text.includes("<script"));
+  for (const headers of [{}, { origin: "https://other.example" }]) assert.equal((await call(url, "POST", "/auth/link", { cookie, form: { id }, ...headers })).status, 403);
+  assert.equal((await call(url, "POST", "/auth/link", { cookie, origin: url, form: { id, name: "Mac" } })).status, 200);
+  assert.deepEqual(await waiting, { account: "user_1", email: "me@example.com" });
+  if (process.platform !== "win32") assert.equal(statSync(join(home, "account.json")).mode & 0o777, 0o600);
+
+  // The whole way: change it on the web, and see it in the Studio of the computer. And back.
+  const news = () => call(here, "GET", "/api/news");
+  assert.deepEqual(JSON.parse((await call(here, "GET", "/api/listen")).text), { pass: null });
+  await news();
+  const flow = (await state(url, cookie)).flows[0];
+  assert.equal((await call(url, "PUT", `/api/flows/${flow.id}`, { cookie, body: { rev: flow.rev, flow: { ...flow, name: "Changed on the web" } } })).status, 200);
+  await news();
+  const now = await state(here);
+  assert.deepEqual([now.flows[0].name, now.sync.on, now.sync.email, now.sync.problem], ["Changed on the web", true, "me@example.com", ""]);
+  await call(here, "POST", "/api/members", { body: { member: { name: "Bia" } } });
+  await news();
+  assert.deepEqual((await state(url, cookie)).members.map(({ name }) => name), ["Bia"]);
+
+  const secret = `Bearer ${readLink(home).secret}`;
+  for (const [body, why] of [[{ since: 0, changes: [{ kind: "folder", id: "x", base: 0, body: "{}" }] }, "kind"], [{ since: 0, changes: [{ kind: "flow", id: "../x", base: 0, body: "{}" }] }, "id"], [{ changes: [] }, "since"]]) assert.equal((await call(url, "POST", "/api/sync", { authorization: secret, body })).status, 400, why);
+  assert.equal((await call(url, "GET", "/api/state", { authorization: secret })).status, 404);
+  assert.equal((await call(url, "POST", "/api/sync", { authorization: `Bearer ${"x".repeat(43)}`, body: { since: 0, changes: [] } })).status, 401);
+  assert.equal(await logout(home), true);
+  assert.equal((await call(url, "GET", "/auth/computer", { authorization: secret })).status, 401);
+  assert.equal((await state(here)).sync.on, false);
+});
+
+test("a deletion gives way to an edit elsewhere, with all that the edit needs", async () => {
+  const place = account(), mac = place(), web = place({ passing: true }), folder = temporary("project");
+  const ana = mac.store.createMember({ name: "Ana", instructions: "Small steps" }), bia = mac.store.createMember({ name: "Bia" });
+  const lesson = mac.store.addLesson({ member: ana.id, text: "First" }), project = mac.store.useProject({ path: folder });
+  const flow = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Used" });
+  await mac.sync.now(); await web.sync.now();
+  const second = mac.store.useProject({ path: temporary("second") }), other = { path: second.path }; await mac.sync.now(); await web.sync.now();
+  const there = web.store.readProject(second.id); web.store.saveProject(second.id, { ...there, types: ["feature"] }, there.rev); mac.store.removeProject(second.id);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  assert.equal(mac.store.projectAt(other.path)?.id, second.id, "it goes back to its folder");
+  mac.store.removeProject(second.id); await mac.sync.now(); await web.sync.now();
+  // Each side deletes something the other one is changing or starts to use.
+  mac.store.removeMember(ana.id); web.store.saveLesson(lesson.id, { text: "Second", project: "" }, web.store.lessons()[0].rev);
+  web.store.removeProject(project.id); const mine = mac.store.readProject(project.id); mac.store.saveProject(project.id, { ...mine, types: ["feature"] }, mine.rev);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now(); await mac.sync.now();
+  for (const { store } of [mac, web]) assert.deepEqual([store.team().items.map(({ name }) => name).sort(), store.lessons().map(({ text }) => text), store.projects().items.map(({ types }) => types)], [["Ana", "Bia"], ["Second"], [["feature"]]]);
+  assert.equal(mac.store.team().items.find(({ id }) => id === ana.id).instructions, "Small steps");
+  assert.equal(mac.store.projectAt(folder)?.id, project.id, "it goes back to its folder");
+  web.store.removeFlow(flow.id); const now = mac.store.readProject(project.id); mac.store.saveProject(project.id, { ...now, flow: flow.id }, now.rev);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { names } of [mac, web]) assert.ok(names().includes("Used"));
+  // Without an edit on the other side, what is deleted stays deleted.
+  web.store.removeMember(bia.id); await web.sync.now(); await mac.sync.now(); await web.sync.now();
+  for (const { store } of [mac, web]) assert.deepEqual(store.team().items.map(({ name }) => name), ["Ana"]);
+});
+
+test("when each side deletes the last flow of the other, Studio still has one, the same on both", async () => {
+  const place = account(), mac = place(), web = place({ passing: true }), own = mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  await mac.sync.now(); await web.sync.now();
+  mac.store.removeFlow(own.id); web.store.removeFlow(FIRST);
+  await web.sync.now(); await mac.sync.now(); await web.sync.now(); await mac.sync.now();
+  assert.deepEqual([mac.store.flows().items.map(({ id }) => id), web.store.flows().items.map(({ id }) => id)], [[FIRST], [FIRST]]);
+});
+
+test("the flow every Studio starts with: an edited one wins over an untouched one, a deleted one stays deleted, and it does not vanish on the web", async () => {
+  const place = account(), untouched = place(), edited = place();
+  rename(edited.store, FIRST, "Edited before the login");
+  await untouched.sync.now(); await edited.sync.now(); await untouched.sync.now();
+  for (const { names } of [untouched, edited]) assert.deepEqual(names(), ["Edited before the login"]);
+
+  const other = account(), mac = other(); mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  await mac.sync.now(); mac.store.removeFlow(FIRST); await mac.sync.now();
+  const late = other(); await late.sync.now(); await mac.sync.now();
+  for (const { names } of [late, mac]) assert.deepEqual(names(), ["Mine"]);
+
+  const only = account(), web = only({ passing: true }); await web.sync.now();
+  const both = [...web.names(), "Second"].sort();
+  web.store.createFlow({ ...web.store.flows().items[0], name: "Second" }); await web.sync.now();
+  const again = only({ passing: true }); await again.sync.now();
+  assert.deepEqual([web.names(), again.names()], [both, both]);
+});
+
+test("another account on the same computer gets nothing until the person says yes", async () => {
+  const drive = newDrive(), hub = createHub(drive), home = temporary("home"), store = openStore(home), inB = async () => (await hub.exchange("B", 0, [])).things.length;
+  closing.push(() => store.close());
+  let who = "A", asked = 0;
+  const fetcher = async (url, { method, body }) => ({ ok: true, json: async () => (method === "POST" ? hub.exchange(who, ...Object.values(JSON.parse(body))) : {}) });
+  const connected = () => writeFileSync(join(home, "account.json"), JSON.stringify({ url: "https://studio.example", secret: "s", account: who, email: `${who}@example.com` }));
+  store.createMember({ name: "Secret" }); connected();
+  assert.equal((await bringTogether(store, home, "A", { fetcher, ask: async () => { asked += 1; } })).problem, "");
+  who = "B"; connected();
+  const sync = store.sync({ connect: connectWith(home, { fetcher }) });
+  await assert.rejects(sync.now(), /another account/);
+  assert.deepEqual([sync.status().retry, asked, await inB()], [false, 0, 0]);
+  assert.equal(await bringTogether(store, home, "B", { fetcher, ask: async () => false }), false);
+  assert.deepEqual([readLink(home), await inB()], [null, 0]);
+  connected();
+  assert.equal((await bringTogether(store, home, "B", { fetcher, ask: async () => true })).problem, "");
+  assert.equal(await inB(), 2);
+  // An answer for someone else never comes in.
+  who = "A"; await assert.rejects(sync.now(), /for another account/);
+});
+
+test("an answer lost on the way makes no copy, also when it was edited since", async () => {
+  const hub = createHub(newDrive()), store = openStore(temporary("home"));
+  closing.push(() => store.close());
+  let lose = false, down = false;
+  const sync = store.sync({ connect: () => ({ account: "user_1", exchange: async (...asked) => { if (down) throw new Error("down"); const answer = await hub.exchange("user_1", ...asked); if (lose) { lose = false; throw new Error("lost"); } return answer; } }) });
+  await sync.now();
+  rename(store, FIRST, "One"); lose = true; await assert.rejects(sync.now());
+  assert.equal(sync.status().retry, true);
+  // Then a try that does not even arrive, with something newer.
+  rename(store, FIRST, "Two"); down = true; await assert.rejects(sync.now()); down = false; await sync.now();
+  assert.deepEqual([store.flows().items.map(({ name }) => name), JSON.parse((await hub.exchange("user_1", 0, [])).things[0].body).flow.name], [["Two"], "Two"]);
+});
+
+test("something broken, too big or too many does not hold the rest, and says its name", async () => {
+  const drive = newDrive(), hub = createHub(drive), place = account(drive), mac = place();
+  await hub.exchange("user_1", 0, [["bad-1", "{}"], ["bad-2", "null"]].map(([id, body]) => ({ kind: "lesson", id, base: 0, body })));
+  const agent = mac.store.flows().items[0].steps[0].agents[0];
+  mac.store.createFlow({ ...mac.store.flows().items[0], name: "Big one", bench: Array.from({ length: 5 }, (_, at) => ({ ...agent, id: `big-${at}`, instructions: "x".repeat(190_000) })) });
+  for (let at = 0; at < 250; at += 1) mac.store.createMember({ name: `M${at}` });
+  await mac.sync.now();
+  assert.deepEqual([mac.sync.status().problem, mac.sync.status().retry, mac.store.lessons().length], ['"Big one" is too big to keep in your account', false, 0]);
+  const other = place(); await other.sync.now();
+  assert.deepEqual([other.store.team().items.length, other.names().includes("Big one")], [250, false]);
+  await mac.sync.now(); await other.sync.now();
+  assert.equal(other.store.team().items.length, 250);
+});
+
+test("a project changed in both places waits for a choice, and on the web the save is refused", async () => {
+  const place = account(), mac = place(), pro = place(), web = place({ passing: true }), project = mac.store.useProject({ path: temporary("project") });
+  const name = ({ store }, value) => { const now = store.readProject(project.id); store.saveProject(project.id, { ...now, name: value }, now.rev); }, shown = ({ store }) => store.readProject(project.id).name;
+  for (const { sync } of [mac, pro, web]) await sync.now();
+  name(pro, "Theirs"); name(mac, "Mine"); name(web, "Web");
+  await pro.sync.now(); await mac.sync.now();
+  assert.deepEqual([shown(mac), mac.store.kept()], ["Theirs", [{ ...mac.store.kept()[0], project: project.id, name: "Theirs" }]]);
+  await assert.rejects(web.sync.now(), /somewhere else/);
+  // A second time, before the choice: both versions from here are still there.
+  name(pro, "Theirs 2"); name(mac, "Mine 2"); await pro.sync.now(); await mac.sync.now();
+  assert.equal(mac.store.kept().length, 2);
+  const texts = () => mac.store.kept().map(({ id }) => id);
+  mac.store.settleKept(texts()[0], false);
+  assert.equal(shown(mac), "Theirs 2");
+  name(mac, "Mine"); await mac.sync.now(); mac.store.settleKept(texts()[0], false); await mac.sync.now(); await pro.sync.now();
+  assert.deepEqual([shown(mac), shown(pro), mac.store.kept()], ["Mine", "Mine", []]);
+});
+
+test("a shared copy that started over gets everything from the computer again", async () => {
+  let hub = createHub(newDrive()); const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  closing.push(() => store.close());
+  store.createMember({ name: "Ana" }); await sync.now();
+  hub = createHub(newDrive()); await sync.now();
+  assert.deepEqual([(await hub.exchange("user_1", 0, [])).things.length, store.team().items.length], [2, 1]);
+  // Also when the new one already went further than this computer knew.
+  hub = createHub(newDrive()); await hub.exchange("user_1", 0, Array.from({ length: 9 }, (_, at) => ({ kind: "member", id: `m${at}`, base: 0, body: JSON.stringify({ name: `M${at}` }) })));
+  await sync.now();
+  assert.deepEqual([(await hub.exchange("user_1", 0, [])).things.length, store.team().items.length], [11, 10]);
+});
+
+test("a page knows there is news also when the server let go of its room meanwhile", async () => {
+  const place = account(), web = place({ passing: true }), mac = place();
+  await mac.sync.now(); await web.sync.now();
+  // Something of its own first, so a count and a number are not the same by chance.
+  for (const name of ["One", "Two"]) { rename(web.store, FIRST, name); await web.sync.now(); }
+  await mac.sync.now(); const ana = mac.store.createMember({ name: "Ana" }); await mac.sync.now(); await web.sync.now();
+  const seen = web.sync.status().changed;
+  const same = place({ passing: true }); await same.sync.now();
+  assert.equal(same.sync.status().changed, seen);
+  rename(mac.store, FIRST, "New"); await mac.sync.now();
+  const again = place({ passing: true }); await again.sync.now();
+  assert.notEqual(again.sync.status().changed, seen);
+  mac.store.removeMember(ana.id); await mac.sync.now();
+  const last = place({ passing: true }); await last.sync.now();
+  assert.notEqual(last.sync.status().changed, again.sync.status().changed, "a deletion is news too");
+});
+
+test("on the web a request is kept whole or not at all, and a computer never deletes what an edit still needs", async () => {
+  const place = account(), web = place({ passing: true, whole: true }), mac = place(), base = mac.store.flows().items[0];
+  const ana = mac.store.createMember({ name: "Ana", instructions: "x".repeat(190_000) }), lesson = mac.store.addLesson({ member: ana.id, text: "First" });
+  const flow = mac.store.createFlow({ ...base, name: "Uses", bench: Array.from({ length: 5 }, (_, at) => ({ id: `ana-${at}`, name: "Ana", member: ana.id })) });
+  await mac.sync.now(); await web.sync.now();
+  // Without her, each agent takes the instructions, and the flow does not fit anymore.
+  web.store.removeMember(ana.id); await assert.rejects(web.sync.now(), /"Uses" is too big/);
+  const again = place({ passing: true, whole: true }); await again.sync.now();
+  assert.deepEqual([again.store.team().items.length, again.store.lessons().length], [1, 1]);
+  mac.store.removeMember(ana.id); await mac.sync.now();
+  const still = place({ passing: true }); await still.sync.now();
+  assert.deepEqual([mac.sync.status().problem, still.store.team().items.length, still.store.lessons().length], ['"Uses" is too big to keep in your account', 1, 1]);
+
+  const other = account(), one = other(), site = other({ passing: true, whole: true }), bia = one.store.createMember({ name: "Bia" }), used = one.store.createFlow({ ...base, name: "Uses", bench: [{ id: "bia", name: "Bia", member: bia.id }] });
+  one.store.addLesson({ member: bia.id, text: "Keep me" });
+  await one.sync.now(); await site.sync.now();
+  rename(one.store, used.id, "Edited"); await one.sync.now();
+  site.store.removeMember(bia.id); await assert.rejects(site.sync.now(), /somewhere else/);
+  // The same on a computer: the edit wins, and she comes back with what she learned.
+  const two = other(); await two.sync.now(); rename(one.store, used.id, "Edited again"); await one.sync.now();
+  two.store.removeMember(bia.id); await two.sync.now(); await one.sync.now();
+  for (const { store } of [one, two]) assert.deepEqual([store.team().items.map(({ name }) => name), store.lessons().map(({ text }) => text)], [["Bia"], ["Keep me"]]);
+});
+
+test("one thing that cannot go up holds only what it needs, and room can always be made", async () => {
+  const drive = newDrive(), hub = createHub(drive, { mostThings: 5 }), store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  closing.push(() => store.close());
+  const team = Array.from({ length: 8 }, (_, at) => store.createMember({ name: `M${at}` })), there = async () => (await hub.exchange("user_1", 0, [])).things.filter(({ kind, body }) => kind === "member" && body).length;
+  await sync.now(); assert.match(sync.status().problem, /does not fit/);
+  const kept = new Set((await hub.exchange("user_1", 0, [])).things.map(({ id }) => id)), gone = team.filter(({ id }) => kept.has(id)).slice(0, 3);
+  for (const { id } of gone) store.removeMember(id);
+  await sync.now(); await sync.now();
+  assert.deepEqual([store.team().items.length, await there()], [5, 5]);
+  store.removeMember(store.team().items[0].id); await sync.now(); await sync.now();
+  assert.deepEqual([sync.status().problem, await there()], ["", 4]);
+
+  const place = account(), mac = place(), flow = mac.store.flows().items[0], other = mac.store.createMember({ name: "Other" }); await mac.sync.now();
+  mac.store.createFlow({ ...flow, name: "Big one", bench: Array.from({ length: 5 }, (_, at) => ({ ...flow.steps[0].agents[0], id: `big-${at}`, instructions: "x".repeat(190_000) })) });
+  mac.store.removeMember(other.id); await mac.sync.now();
+  const pro = place(); await pro.sync.now();
+  assert.deepEqual([mac.sync.status().problem, pro.store.team().items.length], ['"Big one" is too big to keep in your account', 0]);
+});
+
+/** The server on the web, which counts how many times it reads one thing. */
+function counting(hub, ...one) {
+  const records = openRecords(join(temporary("home"), "a.db")), count = { reads: 0 }, empty = { name: "Start", steps: [], bench: [] };
+  const counted = (name) => (...asked) => { if (asked.join() === one.join()) count.reads += 1; return records[name](...asked); };
+  closing.push(() => records.close());
+  const sync = createSync({ records: { ...records, ...Object.fromEntries(["get", "last", "known", "list", "deletedAt"].map((name) => [name, counted(name)])) }, freeId: (kind) => kind, passing: true, starter: FIRST, untouched: JSON.stringify({ flow: empty, agents: [] }), connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  return { records, sync, count };
+}
+const sending = (hub, things) => hub.exchange("user_1", 0, things.map(([kind, id, body, base = 0, at]) => ({ kind, id, base, body: body && JSON.stringify(body), at })));
+
+test("a teammate is read as many times for one agent as for hundreds", async () => {
+  const readsWith = async (flows, agents) => {
+    const hub = createHub(newDrive()), ids = Array.from({ length: agents }, (_, at) => `a${1000 + at}`), { records, sync, count } = counting(hub, "member", "ana");
+    await sending(hub, [["member", "ana", { name: "Ana" }], ...Array.from({ length: flows }, (_, at) => ["flow", `f${at}`, { flow: { name: "F", steps: [], bench: ids }, agents: ids.map((id) => ({ id, name: "Ana", member: "ana" })) }])]);
+    await sync.now();
+    assert.equal(records.list("agent").length, flows * agents);
+    return count.reads;
+  };
+  assert.equal(await readsWith(3, 100), await readsWith(1, 1));
+});
+
+test("things are read as many times when one thing comes back as when many do, each needed by the one before", async () => {
+  const readsWith = async (length, ...one) => {
+    const hub = createHub(newDrive()), { records, sync, count } = counting(hub, ...one), flow = (project) => ({ flow: { name: "F", steps: [], bench: [], project }, agents: [] });
+    const project = (at, name) => ["project", `p${at}`, { name, flow: `f${at}`, base: { name: "F", steps: [], bench: [] }, changes: { agents: {}, added: [] } }];
+    const chain = Array.from({ length }, (_, at) => [project(at, "P"), ["flow", `f${at}`, flow(at + 1 < length ? `p${at + 1}` : "")]]).flat();
+    await sending(hub, [...chain, ["flow", "other", flow("")]]);
+    await sync.now(); count.reads = 0;
+    // All of it is deleted elsewhere, and the first project is edited there too.
+    await sending(hub, chain.map(([kind, id], at) => (at ? [kind, id, null, at + 1] : [...project(0, "Edited"), 1])));
+    await sync.now();
+    assert.deepEqual([records.list("project").length, records.list("flow").length], [length, length + 1]);
+    return count.reads;
+  };
+  // One flow, and all the flows and all the projects.
+  for (const one of [["agent", "other"], ["flow"], ["project"]]) assert.equal(await readsWith(8, ...one), await readsWith(2, ...one), one.join(" "));
+});
+
+test("what was deleted at one moment is read once, however many projects come back", async () => {
+  const at = "2026-01-01T00:00:00.000Z", readsWith = async (length) => {
+    const hub = createHub(newDrive()), { records, sync, count } = counting(hub, "flow", at), many = (make) => Array.from({ length }, (_, one) => make(one)), empty = { name: "F", steps: [], bench: [] };
+    const things = [...many((one) => ["project", `p${one}`, { name: "P", flow: "keep", base: empty, changes: { agents: {}, added: [] } }]), ...many((one) => ["flow", `f${one}`, { flow: { ...empty, project: `p${one}` }, agents: [] }])];
+    await sending(hub, [...things, ["flow", "keep", { flow: empty, agents: [] }], ["member", "ana", { name: "Ana" }]]);
+    await sync.now(); count.reads = 0;
+    // All of it is deleted elsewhere, and each project has a new lesson there.
+    await sending(hub, [...things.map(([kind, id], place) => [kind, id, null, place + 1, at]), ...many((one) => ["lesson", `l${one}`, { member: "ana", lesson: { text: "L", project: `p${one}`, addedAt: at } }])]);
+    await sync.now();
+    assert.deepEqual([records.list("project").length, records.list("flow").length], [length, length + 1]);
+    return count.reads;
+  };
+  assert.deepEqual([await readsWith(2), await readsWith(8)], [1, 1]);
+});
+
+test("each agent and step counts in the size of an account, also in its pace, and what was saved before can stay, change and go", async () => {
+  const drive = newDrive(), hub = createHub(drive, { mostBytes: 60_000 }), send = async (id, base, body, kind = "flow") => (await hub.exchange("user_1", 1e9, [{ kind, id, base, body: body && JSON.stringify(body) }]));
+  const agents = (count) => Array.from({ length: count }, (_, at) => ({ id: `a${at}`, name: "" })), flow = (count, name = "F") => ({ flow: { name, steps: [{ id: "s", name: "", agents: [] }], bench: agents(count).map(({ id }) => id) }, agents: agents(count) });
+  const bytes = async () => (await drive.read(["accounts/user_1"]))[0].bytes, sizes = (body, parts) => JSON.stringify(body).length + 500 * parts;
+  // The first one is from before agents counted, in an account that is full.
+  const old = JSON.stringify(flow(150));
+  await drive.write([["accounts/user_1", { seq: 1, things: 1, gone: 0, bytes: 60_000, copy: "c" }], ["accounts/user_1/things/flow:old", { kind: "flow", id: "old", seq: 1, body: old }]]);
+  assert.equal((await send("old", 1, flow(150, "G"))).done.length, 1);
+  assert.equal((await send("old", 2, flow(151, "G"))).full.length, 1);
+  assert.equal((await send("old", 2, null)).done.length, 1);
+  assert.equal(await bytes(), 0);
+  assert.equal((await send("new", 0, flow(120))).full.length, 1);
+  const [a] = agents(1), project = { name: "P", flow: "new", base: { name: "F", steps: [{ id: "s", name: "", agents: [a] }], bench: [{ ...a, id: "b" }] }, changes: { agents: { a0: {} }, added: [{ ...a, id: "c" }], layout: { steps: [{ id: "s", name: "", agents: [] }], bench: [], seen: [] } } };
+  await send("new", 0, flow(50)); await send("p", 0, project, "project"); await send("ana", 0, { name: "Ana" }, "member");
+  assert.equal(await bytes(), sizes(flow(50), 51) + sizes(project, 6) + sizes({ name: "Ana" }, 0));
+  const { sync } = counting(hub); await sync.now();
+  assert.equal(sync.size(), await bytes());
+});
+
+test("a project counts the same whichever way its empty parts are written", () => {
+  const agent = { id: "a", name: "" }, base = { name: "F", steps: [{ id: "s", name: "", agents: [agent] }] }, parts = (project) => { const text = JSON.stringify({ name: "P", flow: "f", ...project }); assert.equal(faultIn("project", text), "", text); return (sizeOf("project", text) - text.length) / 500; };
+  for (const empty of [undefined, null]) for (const changes of [empty, { agents: empty }, { added: empty }, { layout: empty }, { agents: empty, added: empty, layout: empty }]) assert.equal(parts({ base: { ...base, bench: empty }, changes }), 2);
+  for (const layout of [undefined, null, false, 0, ""]) for (const agents of [undefined, null]) assert.equal(parts({ base, changes: { agents, layout, added: [{ ...agent, id: "b" }, { ...agent, id: "c" }] } }), 4);
+  for (const added of [undefined, null]) assert.equal(parts({ base, changes: { agents: { a: {} }, added } }), 3);
+});
+
+test("what was deleted for another reason stays deleted when a teammate comes back", async () => {
+  const place = account(), mac = place(), pro = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" }), old = mac.store.useProject({ path: temporary("old") });
+  const flow = mac.store.createFlow({ ...base, name: "Uses", bench: [{ id: "ana", name: "Ana", member: ana.id }] }), [wrong] = ["Wrong", "Good"].map((text) => mac.store.addLesson({ member: ana.id, text }));
+  mac.store.addLesson({ member: ana.id, text: "Of the project", project: old.id });
+  await mac.sync.now(); await pro.sync.now(); const wait = () => new Promise((done) => setTimeout(done, 5));
+  pro.store.removeLesson(wrong.id); await pro.sync.now(); await wait();
+  pro.store.removeProject(old.id); await pro.sync.now(); await wait();
+  pro.store.removeMember(ana.id); await pro.sync.now();
+  rename(mac.store, flow.id, "Edited"); await mac.sync.now(); await pro.sync.now(); await mac.sync.now();
+  for (const { store } of [mac, pro]) assert.deepEqual([store.team().items.map(({ name }) => name), store.lessons().map(({ text }) => text), store.projects().items.length], [["Ana"], ["Good"], 0]);
+});
+
+test("on the web a teammate with very many lessons can be removed", async () => {
+  const place = account(), mac = place(), web = place({ passing: true, whole: true }), ana = mac.store.createMember({ name: "Ana" });
+  for (let at = 0; at < 1000; at += 1) mac.store.addLesson({ member: ana.id, text: `L${at}` });
+  await mac.sync.now(); await web.sync.now();
+  web.store.removeMember(ana.id); await web.sync.now(); await mac.sync.now();
+  assert.deepEqual([mac.store.team().items.length, mac.store.lessons().length], [0, 0]);
+});
+
+test("a big removal the account has no room for takes no lesson with it", async () => {
+  const hub = createHub(newDrive(), { mostBytes: 700_000 }), place = (passing) => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing }) }) }) };
+  };
+  const mac = place(false), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana", instructions: "z".repeat(15_000) });
+  // Each flow takes over what she knew, so removing her makes them all bigger.
+  for (let at = 0; at < 8; at += 1) mac.store.createFlow({ ...base, name: `F${at}`, bench: Array.from({ length: 6 }, (_, one) => ({ id: `a${one}`, name: "Ana", member: ana.id })) });
+  for (let at = 0; at < 600; at += 1) mac.store.addLesson({ member: ana.id, text: `L${at}` });
+  await mac.sync.now(); assert.equal(mac.sync.status().problem, "");
+  const web = place(true); await web.sync.now(); web.store.removeMember(ana.id);
+  await assert.rejects(web.sync.now(), /does not fit/);
+  const again = place(true); await again.sync.now(); await mac.sync.now();
+  for (const { store } of [again, mac]) assert.deepEqual([store.team().items.length, store.lessons().length], [1, 600]);
+});
+
+test("a teammate stays deleted when a flow that let them go before could not go up", async () => {
+  const hub = createHub(newDrive(), { mostBytes: 200_000 }), place = () => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) }) };
+  };
+  const mac = place(), pro = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" });
+  const flow = mac.store.createFlow({ ...base, name: "Uses", bench: [{ id: "ana", name: "Ana", member: ana.id }] });
+  await mac.sync.now(); await pro.sync.now();
+  const now = mac.store.flows().items.find(({ id }) => id === flow.id); mac.store.saveFlow(flow.id, { ...now, bench: Array.from({ length: 12 }, (_, at) => ({ id: `b${at}`, name: "Big", instructions: "y".repeat(19_000) })) }, now.rev);
+  await mac.sync.now(); assert.match(mac.sync.status().problem, /does not fit/);
+  mac.store.removeMember(ana.id);
+  for (const { sync } of [mac, pro, pro, mac]) await sync.now();
+  assert.equal(mac.store.team().items.length, 0);
+});
+
+test("a lesson comes back when its teammate and its project were deleted one after the other", async () => {
+  const place = account(), mac = place(), pro = place(), ana = mac.store.createMember({ name: "Ana" }), project = mac.store.useProject({ path: temporary("project") });
+  const [, edited] = ["One", "Two"].map((text) => mac.store.addLesson({ member: ana.id, text, project: project.id }));
+  await mac.sync.now(); await pro.sync.now();
+  mac.store.removeMember(ana.id); await new Promise((done) => setTimeout(done, 5)); mac.store.removeProject(project.id); await mac.sync.now();
+  const there = pro.store.lessons().find(({ id }) => id === edited.id); pro.store.saveLesson(edited.id, { ...there, text: "Two, better" }, there.rev); await pro.sync.now();
+  assert.deepEqual([pro.store.lessons().map(({ text }) => text).sort(), pro.store.projects().items.length], [["One", "Two, better"], 1]);
+});
+
+test("a computer that was disconnected on the web can connect again", async () => {
+  const home = temporary("home"), link = (secret) => writeFileSync(join(home, "account.json"), JSON.stringify({ url: "https://studio.example", secret, account: "user_1", email: "me@example.com" }));
+  const answer = (status) => async () => ({ ok: status === 200, status, json: async () => ({}) });
+  link("a"); assert.equal((await stillConnected(home, { fetcher: answer(200) })).email, "me@example.com");
+  assert.equal(await stillConnected(home, { fetcher: answer(401) }), null); assert.equal(readLink(home), null);
+  link("a"); assert.ok(await stillConnected(home, { fetcher: answer(503) }), "a bad moment disconnects nobody");
+});
+
+test("a big deletion stays a deletion, also for a place that looks in the middle of it", async () => {
+  const hub = createHub(newDrive()), stores = [0, 1].map(() => openStore(temporary("home"))), trips = { after: null };
+  closing.push(...stores.map((store) => () => store.close()));
+  const [one, two] = stores.map((store, at) => store.sync({ connect: () => ({ account: "user_1", exchange: async (...asked) => { const answer = await hub.exchange("user_1", ...asked); if (!at) await trips.after?.(); return answer; } }) }));
+  const ana = stores[0].createMember({ name: "Ana" });
+  for (let at = 0; at < 250; at += 1) stores[0].addLesson({ member: ana.id, text: `L${at}` });
+  await one.now(); await two.now(); assert.equal(stores[1].lessons().length, 250);
+  stores[0].removeMember(ana.id); trips.after = () => two.now(); await one.now(); trips.after = null;
+  await two.now(); await one.now();
+  for (const store of stores) assert.deepEqual([store.team().items.length, store.lessons().length], [0, 0]);
+});
+
+test("a teammate of a flow the project left behind can be removed, and a starter flow deleted before the login stays deleted", async () => {
+  const place = account(), mac = place(), late = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" });
+  const shared = mac.store.createFlow({ ...base, name: "Shared", bench: [{ id: "ana", name: "Ana", member: ana.id }] }), project = mac.store.useProject({ path: temporary("project"), flow: shared.id });
+  const own = mac.store.createFlow({ ...base, name: "Own" }, project.id); mac.store.saveProject(project.id, { ...project, flow: own.id }, project.rev);
+  mac.store.removeMember(ana.id); mac.store.removeFlow(FIRST);
+  await mac.sync.now(); await late.sync.now(); await mac.sync.now();
+  for (const { store, names } of [mac, late]) assert.deepEqual([store.team().items.length, names()], [0, ["Own", "Shared"]]);
+});
+
+test("an agent removed from a flow is removed everywhere, and the same save twice is one", async () => {
+  const place = account(), mac = place(), pro = place(), project = mac.store.useProject({ path: temporary("project") }), ana = mac.store.createMember({ name: "Ana" });
+  await mac.sync.now(); await pro.sync.now();
+  const flow = mac.store.flows().items[0], [gone] = flow.steps[0].agents;
+  mac.store.saveFlow(FIRST, { ...flow, steps: flow.steps.slice(1) }, flow.rev); await mac.sync.now(); await pro.sync.now();
+  assert.doesNotMatch(JSON.stringify(pro.store.flows().items), new RegExp(`"id":"${gone.id}"`));
+  const now = mac.store.readProject(project.id), change = { ...now, name: "New" };
+  assert.equal(mac.store.saveProject(project.id, change, now.rev).rev, mac.store.saveProject(project.id, change, now.rev).rev);
+  assert.throws(() => mac.store.saveProject(project.id, { ...now, name: "Other" }, now.rev), /another window/);
+  assert.equal(mac.store.saveMember(ana.id, { ...ana, about: "x" }, ana.rev).rev, mac.store.saveMember(ana.id, { ...ana, about: "x" }, ana.rev).rev);
+  assert.throws(() => mac.store.saveMember(ana.id, { ...ana, about: "y" }, ana.rev), /another window/);
+});
+
+test("an account that is deleted takes nothing that was on its way, and never what comes after", async () => {
+  const drive = newDrive(), hub = createHub(drive), body = JSON.stringify({ name: "Ana" }), change = (id, base = 0, text = body) => ({ kind: "member", id, base, body: text });
+  const left = async (account = "user_1") => (await drive.after(`accounts/${account}/things`, 0)).map(({ id }) => id).sort(), born = Date.now() - 1000;
+  await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`m${at}`)), { born }); await hub.exchange("user_1", 0, Array.from({ length: 450 }, (_, at) => change(`n${at}`)), { born });
+  await hub.exchange("user_2", 0, [change("ana")], { born });
+  for (const [mark, account] of [["a", "user_1"], ["b", "user_2"]]) await hub.addComputer(mark, { account, email: "me@example.com", name: "Mac", at: new Date(born).toISOString() }, born);
+  await hub.close("user_1", born); const closed = await hub.closed("user_1");
+  for (const whole of [true, false]) await assert.rejects(hub.exchange("user_1", 0, [change("late")], { whole, born }), /was deleted/);
+  await assert.rejects(hub.exchange("user_1", 900, [], { born }), /was deleted/);
+  assert.match(await hub.addComputer("c", { account: "user_1", email: "me@example.com", name: "", at: new Date().toISOString() }, born), /was deleted/);
+  assert.equal((await left()).length, 900);
+
+  // Another server goes on from where this one stopped, and two at the same time do no harm.
+  await Promise.all([createHub(drive).clearAll(), hub.clear("user_1")]);
+  assert.deepEqual([await left(), await left("user_2"), await hub.computers("user_1"), (await hub.computers("user_2")).length], [[], ["ana"], [], 1]);
+
+  // The same id comes back in the new account. What is late to delete the old one leaves it alone.
+  const after = closed + 1, [counter] = await drive.read(["accounts/user_1"]);
+  assert.equal((await hub.exchange("user_1", 0, [change("m1")], { born: after })).done.length, 1);
+  const [now] = await drive.read(["accounts/user_1"]);
+  await drive.write([["accounts/user_1", { ...counter, seq: now.seq, left: "yes", upTo: 900 }]]); await hub.clearAll();
+  assert.deepEqual(await left(), ["m1"]);
+  // Asked again by a visit from before, it deletes nothing of the new one.
+  await hub.close("user_1", born); await hub.clear("user_1"); assert.deepEqual([await left(), await hub.closed("user_1")], [["m1"], closed]);
+  await assert.rejects(hub.exchange("user_1", 0, [change("late")], { born }), /was deleted/);
+});
+
+test("deleting an account goes on after Firestore fails, whatever failed, and one that fails stops no other", async () => {
+  const real = memoryDrive(), broken = { write: "", after: "" }, body = JSON.stringify({ name: "Ana" }), born = Date.now() - 1000;
+  const drive = { ...real, async write(writes) { const done = await real.write(writes); if (broken.write && writes[0][0] === broken.write) { broken.write = ""; throw new Error("no answer"); } return done; }, after: async (folder, since) => { if (broken.after && folder.includes(broken.after)) throw new Error("not now"); return real.after(folder, since); } };
+  const hub = createHub(drive), left = async (account) => (await real.after(`accounts/${account}/things`, 0)).length;
+  for (const account of ["a", "b"]) await hub.exchange(account, 0, [{ kind: "member", id: "ana", base: 0, body }], { born });
+  // The closing went in and only its answer was lost.
+  broken.write = "accounts/a"; await hub.close("a", born); await hub.close("b", born);
+  assert.deepEqual([hub.wasClosed("a", born), hub.wasClosed("a", Date.now() + 1000)], [true, false]);
+  broken.after = "accounts/a/"; await hub.clearAll(); assert.deepEqual([await left("a"), await left("b")], [1, 0]);
+  // A computer that was being connected meanwhile, and could not be looked at again.
+  await real.write([["computers/late", { account: "a", email: "", name: "", at: new Date(Date.now() + 1000).toISOString(), born }]]);
+  broken.after = ""; await hub.clearAll(); assert.deepEqual([await left("a"), (await hub.computers("a")).length], [0, 0]);
+});
+
+test("a deletion waits for a clean-up that looked too early, and the listener goes when its pass is over", async () => {
+  const real = memoryDrive(), forgotten = [], born = Date.now() - 1000; let slow = null, fails = true;
+  const drive = { ...real, async read(paths) { const found = await real.read(paths); if (slow) { const wait = slow; slow = null; await wait; } return found; }, async forget(account) { if (fails) throw new Error("not now"); forgotten.push(account); } };
+  const hub = createHub(drive), left = async () => (await real.after("accounts/a/things", 0)).length;
+  await hub.exchange("a", 0, [{ kind: "member", id: "ana", base: 0, body: JSON.stringify({ name: "Ana" }) }], { born });
+  let go; slow = new Promise((done) => { go = done; }); const early = hub.clear("a"); await new Promise((done) => setImmediate(done));
+  await hub.close("a", born); const mine = hub.clear("a"), other = hub.clear("a"); go(); await Promise.all([early, mine, other]); assert.equal(await left(), 0);
+  await hub.clearAll(); const [counter] = await real.read(["accounts/a"]); assert.equal(counter.heard, "yes");
+  await real.write([["accounts/a", { ...counter, closed: Date.now() - 2 * 60 * 60_000 }]]);
+  await hub.clearAll(); assert.deepEqual(forgotten, []); fails = false; await hub.clearAll(); await hub.clearAll();
+  assert.deepEqual([forgotten, (await real.read(["accounts/a"]))[0].heard], [["a"], undefined]);
+});
+
+test("a computer that connects again to a deleted account brings its things back, and the web never does", async () => {
+  const drive = newDrive(), hub = createHub(drive), when = { born: Date.now() - 1000 }, place = (passing) => {
+    const store = openStore(temporary("home")); closing.push(() => store.close());
+    return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing, born: when.born }) }) }) };
+  };
+  const mac = place(false), web = place(true); mac.store.createMember({ name: "Ana" });
+  await mac.sync.now(); await web.sync.now();
+  await hub.close("user_1", when.born); when.born = await hub.closed("user_1") + 1; await hub.clear("user_1");
+  await assert.rejects(web.sync.now(), (error) => error.stale); assert.equal((await drive.after("accounts/user_1/things", 0)).length, 0);
+  await mac.sync.now(); const fresh = place(true); await fresh.sync.now();
+  assert.deepEqual([mac.sync.status().problem, mac.store.team().items.length, fresh.store.team().items.length], ["", 1, 1]);
+});
+
+test("the computers of an account are only its own, also in Firestore", async () => {
+  const drive = newDrive(), hub = createHub(drive);
+  for (const [mark, account] of [["a", "user_1"], ["b", "user_2"], ["c", "user_1"]]) await hub.addComputer(mark, { account, email: "", name: mark, at: "" });
+  await hub.removeComputer("c", "user_1");
+  assert.deepEqual([(await hub.computers("user_1")).map(({ id, name }) => [id, name]), await hub.computer("c"), (await hub.addComputer("c", { account: "user_2", email: "", name: "", at: "" }))], [[["a", "a"]], null, "This link was already used. Run toscanini login again."]);
+  const asked = [], fake = firestoreDrive({ project: "p", emulator: "x", fetcher: async (url, { body }) => { asked.push(JSON.parse(body)); return { ok: true, json: async () => [] }; } });
+  await fake.where("computers", "account", "user_1");
+  assert.deepEqual(asked[0].structuredQuery.where.fieldFilter, { field: { fieldPath: "account" }, op: "EQUAL", value: { stringValue: "user_1" } });
+});
+
+test("two places never lose something written between the numbers", async () => {
+  const drive = memoryDrive(), write = drive.write, hub = createHub(drive), put = (id) => hub.exchange("user_1", 0, [{ kind: "member", id, base: 0, body: "1" }]);
+  let open, first = true; const gate = new Promise((done) => (open = done));
+  drive.write = async (writes) => { if (first) { first = false; await gate; } return write(writes); };
+  const slow = put("a"); const { things } = await put("b"); open(); await slow;
+  assert.deepEqual((await hub.exchange("user_1", things.at(-1).seq, [])).things.map(({ id }) => id), ["a"]);
+});
+
+test("login waits when the server is busy, and only talks over https without following anyone", async () => {
+  await assert.rejects(login(temporary("home"), { url: "http://studio.example" }), /https/);
+  const answers = [429, 503, 401, 200], asked = [], notes = [], home = temporary("home");
+  const fetcher = async (url, options) => { asked.push(options.redirect); const status = answers.shift(); return { ok: status === 200, status, json: async () => (status === 200 ? { account: "user_1", email: "me@example.com" } : { error: "wait" }) }; };
+  assert.equal((await login(home, { url: "https://studio.example", wait: 0, fetcher, note: (text) => notes.push(text) })).email, "me@example.com");
+  assert.deepEqual([asked, notes], [Array(4).fill("error"), ["wait"]]);
+  await assert.rejects(login(home, { url: "https://studio.example", wait: 0, tries: 2, fetcher: async () => { throw new Error("no"); } }), /could not be reached/);
+});
+
+test("the Firebase key signs in to Google and is never repeated in a message", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+  const text = (value) => Buffer.from(JSON.stringify(value)).toString("base64"), good = { project_id: "p", client_email: "a@p.example", private_key: privateKey };
+  for (const bad of ["not base64 of json: secret-thing", text({ ...good, private_key: "" })]) assert.throws(() => readCredentials(bad), (error) => !error.message.includes("secret-thing") && /credentials/.test(error.message));
+  const asked = [], fetcher = async (url, { headers, body }) => { asked.push([url, headers?.Authorization, body]); return url.includes("oauth2") ? { ok: true, json: async () => ({ access_token: "t", expires_in: 3600 }) } : { ok: true, json: async () => [] }; };
+  const drive = firestoreDrive({ ...readCredentials(text(good)), fetcher });
+  await drive.read(["a/b"]); await drive.read(["a/b"]);
+  assert.deepEqual(asked.map(([url]) => new URL(url).host), ["oauth2.googleapis.com", "firestore.googleapis.com", "firestore.googleapis.com"]);
+  assert.equal(asked[1][1], "Bearer t");
+  const claim = JSON.parse(Buffer.from(new URLSearchParams(asked[0][2]).get("assertion").split(".")[1], "base64url"));
+  assert.deepEqual([claim.iss, claim.scope], ["a@p.example", "https://www.googleapis.com/auth/datastore"]);
+});
+
+test("a page hears its own account with a short token, and asks again only for what it does not have", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const given = { project: "p", email: "a@p.example", key: privateKey.export({ type: "pkcs8", format: "pem" }) };
+  assert.equal(createHub(firestoreDrive(given)).pass("user_1"), null);
+  const { token, ...pass } = createHub(firestoreDrive({ ...given, apiKey: "public" })).pass("user_1"), [head, body, mark] = token.split(".");
+  assert.deepEqual(pass, { project: "p", apiKey: "public", path: "accounts/user_1" });
+  assert.ok(verify("RSA-SHA256", Buffer.from(`${head}.${body}`), publicKey, Buffer.from(mark, "base64url")));
+  const { uid, iss, sub, iat, exp } = JSON.parse(Buffer.from(body, "base64url"));
+  assert.deepEqual([uid, iss, sub, exp - iat], ["user_1", given.email, given.email, 3600]);
+
+  let trips = 0;
+  const hub = createHub(memoryDrive()), store = openStore(temporary("home"));
+  closing.push(() => store.close());
+  const sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => { trips += 1; return hub.exchange("user_1", ...asked); } }) });
+  store.createMember({ name: "Ana" });
+  await sync.now();
+  const before = trips;
+  await sync.upTo(1); assert.equal(trips, before);
+  await sync.upTo(99); assert.equal(trips, before + 1);
+});
+
+test("the rules let an account follow its own number, and nothing else", { skip: !emulator && "needs the Firestore emulator" }, async () => {
+  const project = `demo-${randomBytes(4).toString("hex")}`, root = `http://${emulator}/v1/projects/${project}/databases/(default)/documents`;
+  const rules = await fetch(`http://${emulator}/emulator/v1/projects/${project}:securityRules`, { method: "PUT", body: JSON.stringify({ rules: { files: [{ name: "firestore.rules", content: readFileSync(new URL("../firestore.rules", import.meta.url), "utf8") }] } }) });
+  assert.equal(rules.status, 200);
+  const drive = firestoreDrive({ project, emulator }), hub = createHub(drive), body = JSON.stringify({ name: "Ana" });
+  for (const account of ["user_1", "user_2"]) await hub.exchange(account, 0, [{ kind: "member", id: "ana", base: 0, body }]);
+  await hub.addComputer("mark", { account: "user_1", email: "me@example.com", name: "", at: "" });
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url"), now = Math.floor(Date.now() / 1000);
+  const tokenOf = (uid) => `${part({ alg: "none", typ: "JWT" })}.${part({ iss: `https://securetoken.google.com/${project}`, aud: project, sub: uid, user_id: uid, iat: now, exp: now + 3600, auth_time: now, firebase: { sign_in_provider: "custom", identities: {} } })}.`;
+  const as = async (uid, path, options = {}) => (await fetch(`${root}${path}`, { ...options, headers: { "Content-Type": "application/json", ...(uid ? { Authorization: `Bearer ${tokenOf(uid)}` } : {}) } })).status;
+  assert.equal(await as("user_1", "/accounts/user_1"), 200);
+  const seq = { method: "PATCH", body: JSON.stringify({ fields: { seq: { integerValue: "9" } } }) };
+  const refused = [["user_2", "/accounts/user_1"], [null, "/accounts/user_1"], ["user_1", "/accounts"], ["user_1", "/accounts/user_1/things"], ["user_1", "/accounts/user_1/things/member:ana"], ["user_1", "/accounts/user_2/things/member:ana"], ["user_1", "/computers/mark"], ["user_1", "/accounts/user_1", seq], ["user_1", "/accounts/user_2", seq], ["user_1", "/accounts/user_1", { method: "DELETE" }]];
+  for (const [uid, path, options] of refused) assert.equal(await as(uid, path, options), 403, `${uid} ${options?.method ?? "GET"} ${path}`);
+});

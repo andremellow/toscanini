@@ -1,6 +1,6 @@
 {
   "name": "maestro-toscanini",
-  "version": "0.10.4",
+  "version": "0.10.9",
   "description": "A disciplined multi-agent workflow for shipping verified software",
   "license": "MIT",
   "repository": {
@@ -24,10 +24,12 @@
     "scripts/install-project",
     "scripts/update-project",
     "scripts/verify",
-    "brand",
+    "brand/toscanini-workflow.svg",
     "skills",
     "templates",
     "docs",
+    "!docs/web.md",
+    "!docs/releasing.md",
     "README.md",
     "CONTRIBUTING.md",
     "CHANGELOG.md",
@@ -36,18 +38,26 @@
     "scripts/report.mjs",
     "scripts/studio.mjs",
     "scripts/studio",
+    "!scripts/studio/account.mjs",
+    "!scripts/studio/firestore.mjs",
+    "!scripts/studio/hub.mjs",
+    "!scripts/studio/site.mjs",
+    "scripts/web.json",
     "scripts/flow",
     "studio/dist",
-    "studio/data"
+    "studio/data",
+    "!**/__pycache__"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
+    "start": "node scripts/web.mjs",
     "test": "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -v",
     "test:cli": "node --test tests/*.test.mjs",
     "studio:build": "npm --prefix studio ci && npm --prefix studio run build",
-    "studio:test": "npm --prefix studio test"
+    "studio:test": "npm --prefix studio test",
+    "prepublishOnly": "node scripts/check-release.mjs"
   },
   "dependencies": {
     "github-slugger": "2.0.0",

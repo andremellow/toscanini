@@ -1,5 +1,6 @@
 // Turns a flow into the text each coding agent reads.
 
+import { following, REST, skillKey } from "../studio/changes.mjs";
 import { technologiesOf } from "./join.mjs";
 import { PREFIX } from "./common.mjs";
 
@@ -9,11 +10,11 @@ const line = (value) => String(value).replace(/\s+/g, " ").trim();
 const names = (items) => items.map((item) => `\`${item}\``).join(", ");
 
 function skillLines(agent, technologies, skills) {
-  const at = (ref) => ref && skills[ref.id]?.dir;
-  const specific = technologies.filter((id) => at(agent.skills[id])).map((id) => `- For ${id}: \`${at(agent.skills[id])}/SKILL.md\``);
-  const general = at(agent.skill) && (technologies.some((id) => !agent.skills[id]) || !technologies.length)
-    ? [`- ${specific.length ? "For everything else: " : ""}\`${at(agent.skill)}/SKILL.md\``] : [];
-  return [...specific, ...general];
+  // Only the ones that count in this project, and only the ones that could be copied into it.
+  const at = ({ skill }) => skills[skillKey(skill)]?.dir, list = following(agent, technologies).filter(at);
+  const specific = list.some((item) => item.for && item.for !== REST);
+  const when = (item) => (!item.for || (item.for === REST && !specific) ? "" : item.for === REST ? "For everything else: " : `For ${item.for}: `);
+  return [...new Set(list.map((item) => `- ${when(item)}\`${at(item)}/SKILL.md\``))];
 }
 
 export function agentText(flow, step, agent, { areas, skills }) {
@@ -21,11 +22,11 @@ export function agentText(flow, step, agent, { areas, skills }) {
   const read = skillLines(agent, technologiesOf(areas), skills), reject = rules("block"), mention = rules("warn");
   return [
     `You are ${line(agent.name)}, in the ${line(step.name)} step of the "${line(flow.name)}" flow.${agent.about ? ` ${line(agent.about)}` : ""}`,
-    `## Before you start\n\nRead the brief named in your assignment. It has the task, what was decided and what must be fixed.${read.length ? `\n\nThen read your skill completely and follow it:\n\n${read.join("\n")}` : ""}`,
+    `## Before you start\n\nRead the brief named in your assignment. It has the task, what was decided and what must be fixed.${read.length ? `\n\nThen read your ${agent.more?.length ? "skills completely and follow all of them" : "skill completely and follow it"}:\n\n${read.join("\n")}` : ""}`,
     agent.instructions.trim() ? `## What you do\n\n${agent.instructions.trim()}` : "",
     reject.length ? `## Rules that block\n\nReject when one of these happens or is not respected:\n\n${reject.join("\n")}` : "",
     mention.length ? `## Mention, but do not reject only for this\n\n${mention.join("\n")}` : "",
-    `## Limits\n\n${agent.edits ? "You are the only one who changes product code in this step." : "Do not change product code. You may write documents and automated tests when your work asks for them."}\nDo not start other agents of the flow and do not run \`toscanini task\` commands.`,
+    `## Limits\n\n${agent.edits ? (inTurn(step.agents) ? "Another agent may change product code in this step too, before or after you. Keep its work." : "You are the only one who changes product code in this step.") : "Do not change product code. You may write documents and automated tests when your work asks for them."}\nDo not start other agents of the flow and do not run \`toscanini task\` commands.`,
     `## How to finish\n\nEnd with one message: what you did or found, with the file and line of every problem, and the evidence. Its last line must be exactly one of:\n\nVERDICT: APPROVE\nVERDICT: REJECT\n\n${agent.edits ? "APPROVE means the work is complete and checked. REJECT means you could not finish it; say why." : "REJECT when a rule that blocks asks for it, or when you need a decision from the person; write the question."}`,
   ].filter(Boolean).join("\n\n") + "\n";
 }
@@ -54,10 +55,13 @@ function rejects(flow, agent) {
   return step ? `the task goes back to ${line(step.name)}` : "stop and ask the person";
 }
 
+/** Two agents that change code never work at the same time, or one would write over the other. Studio says the same. */
+export const inTurn = (agents) => agents.filter((agent) => agent.edits).length > 1;
+
 export function flowText(flow, { types }) {
   const steps = flow.steps.map((step, at) => [
     `## ${at + 1}. ${line(step.name)}`,
-    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first." : step.agents.length > 1 ? "These agents run at the same time." : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
+    step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first. A task that touches folders with different technologies gets one for each folder, and those that change code run one after the other." : step.agents.length > 1 ? `These agents run ${inTurn(step.agents) ? "one after the other" : "at the same time"}.` : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
     ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${PREFIX}${agent.id}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.\n  - If it rejects: ${rejects(flow, agent)}.`),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));
@@ -78,6 +82,8 @@ For every request that changes code, in any size:
 4. When it says to ask the person, ask, and record their words with \`toscanini task answer\`.
 
 Only when the person says to work without the flow, run \`toscanini task skip "<their reason>"\`. Never decide that yourself. Questions and reading need no task.
+
+When the person asks for a skill for an agent, run \`toscanini skills search "<words in English>"\` and suggest one, with a reason. Never add it yourself: the person does, in Studio. This needs no task. Without the command, read https://toscanini.dev/skills.txt.
 
 If the \`toscanini\` command is missing, try \`~/.toscanini/bin/toscanini\`. If that is missing too, tell the person, then follow \`.toscanini/flow.md\` by hand in the same order.
 ${END}`;

@@ -54,7 +54,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       {beside && (
         <div className="ways" role="group" aria-label="How they run">
           <button type="button" aria-pressed={mode === "together"} onClick={() => setMode("together")}><Lines /><span><strong>Together</strong><small>{inTurn ? "All run, one after the other" : "All run at the same time"}</small></span></button>
-          <button type="button" aria-pressed={mode === "pick-one"} onClick={() => setMode("pick-one")}><Lines dashed /><span><strong>Pick one</strong><small>Only the one that fits runs</small></span></button>
+          <button type="button" aria-pressed={mode === "pick-one"} onClick={() => setMode("pick-one")}><Lines dashed /><span><strong>Pick one</strong><small>Only the one that fits each folder runs</small></span></button>
         </div>
       )}
       {beside && mode === "pick-one" && (
@@ -70,7 +70,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       <div className="pane">{kind === "skill"
         ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
         : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
-      {kind === "skill" && <Chosen skill={skill} onClear={() => setSkill(null)} />}
+      {kind === "skill" && <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />}
       {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
       <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>{kind === "skill" && !skill ? "Add without a skill" : "Add to flow"}</button></form>
     </Dialog>
@@ -81,12 +81,14 @@ export function TechSelect({ label, taken, onPick }: { label: string; taken: str
   return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
 }
 
-export function ChangeSkill({ state, agent, technology, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; technology: string | null; onClose: () => void; onPick: (skill: Skill) => void }) {
-  const [skill, setSkill] = useState<Skill | null>(null);
+/** `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
+export function ChangeSkill({ state, agent, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
+  const [skill, setSkill] = useState<Skill | null>(null), there = !!skill && !fits(skill);
   return (
-    <Dialog title={`Pick a skill for ${agent.name}` + (technology ? ` in ${techName(technology)}` : "")} onClose={onClose}>
+    <Dialog title={`Pick a skill for ${agent.name}`} onClose={onClose}>
       <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
-      <div className="row foot end-row"><button type="button" className="solid" disabled={!skill} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
+      <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
+      <div className="row foot end-row"><span className="quiet" role="status">{there && `${agent.name} already has this skill.`}</span><button type="button" className="solid" disabled={!skill || there} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
     </Dialog>
   );
 }

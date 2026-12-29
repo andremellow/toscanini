@@ -33,6 +33,18 @@ def read_json(path: Path) -> dict:
         return {}
 
 
+def inside(target: Path, relative: str) -> Path:
+    """Files stay inside the project, whatever its manifest names and wherever its links lead."""
+    path = target / relative
+    parts = Path(relative).parts
+    real = Path(os.path.realpath(path))
+    if not parts or ".." in parts or Path(relative).is_absolute() or not real.is_relative_to(target):
+        raise ValueError(f'"{relative}" is outside the project. Toscanini only uses files inside it.')
+    if any(part.lower() == ".git" for part in real.relative_to(target).parts):
+        raise ValueError(f'"{relative}" is in Git\'s own folder. Toscanini does not use it.')
+    return path
+
+
 def git_dirty(target: Path) -> bool | None:
     result = subprocess.run(
         ["git", "-C", str(target), "status", "--porcelain"],
@@ -127,7 +139,7 @@ def analyze(target: Path) -> int:
     print("Adapters:")
     definitions = ROOT / "templates" / "adapters"
     for adapter in adapters:
-        definition = read_json(definitions / f"{adapter}.json")
+        definition = read_json(definitions / f"{adapter}.json") if adapter in BUILT_IN_ADAPTERS else {}
         if not definition:
             print(f"  {adapter}: enabled (no analyzer provided)")
             continue
@@ -185,6 +197,8 @@ def extension_files(extension: Path, target: Path) -> dict[Path, bytes]:
         if root.exists():
             for source in root.rglob("*"):
                 if source.is_file():
+                    if source.is_relative_to(target):
+                        inside(target, str(source.relative_to(target)))
                     desired[destination / source.relative_to(root)] = source.read_bytes()
     return desired
 
@@ -235,7 +249,11 @@ def desired_files(target: Path, inspection: dict, adapters: list[str], agents: l
 
 
 def load_manifest(target: Path) -> dict:
-    return read_json(target / ".toscanini" / "manifest.json")
+    return read_json(inside(target, ".toscanini/manifest.json"))
+
+
+def archive_path(target: Path, path: Path) -> Path:
+    return inside(target, f".toscanini/legacy/{digest(path.read_bytes())}-{path.name}")
 
 
 def plan(target: Path, adapters: list[str], agents: list[str], extensions: list[Path], assurance: str, laravel_boost_policy: str, update: bool = False) -> tuple[list[tuple[str, Path, bytes]], list[str], dict]:
@@ -244,7 +262,12 @@ def plan(target: Path, adapters: list[str], agents: list[str], extensions: list[
     prior = manifest.get("files", {})
     actions: list[tuple[str, Path, bytes]] = []
     conflicts: list[str] = []
+    retired = ".codex/agents/architecture-reviewer.toml"
+    for relative in ("AGENTS.md", ".toscanini/gaps.md", ".toscanini/legacy", retired, *prior):
+        inside(target, relative)
     desired = desired_files(target, inspection, adapters, agents, extensions, assurance, laravel_boost_policy)
+    for path in desired:
+        inside(target, str(path.relative_to(target)))
     for path, content in desired.items():
         relative = str(path.relative_to(target))
         if not path.exists():
@@ -258,7 +281,6 @@ def plan(target: Path, adapters: list[str], agents: list[str], extensions: list[
         else:
             conflicts.append(relative)
     desired_relatives = {str(path.relative_to(target)) for path in desired}
-    retired = ".codex/agents/architecture-reviewer.toml"
     if (target / retired).exists() and retired not in prior:
         actions.append(("archive", target / retired, b""))
     for relative, metadata in prior.items():
@@ -273,6 +295,9 @@ def plan(target: Path, adapters: list[str], agents: list[str], extensions: list[
             actions.append(("archive", path, b""))
         else:
             conflicts.append(relative)
+    for action, path, _ in actions:
+        if action == "archive":
+            archive_path(target, path)
     return actions, conflicts, inspection
 
 
@@ -323,7 +348,7 @@ def install(target: Path, dry_run: bool, adapters: list[str], disabled_agents: l
     files = {}
     for action, path, content in actions:
         if action == "archive":
-            archive = target / ".toscanini" / "legacy" / f"{digest(path.read_bytes())}-{path.name}"
+            archive = archive_path(target, path)
             archive.parent.mkdir(parents=True, exist_ok=True)
             archive.write_bytes(path.read_bytes())
             path.unlink()
@@ -351,7 +376,7 @@ def doctor(target: Path) -> int:
     if not manifest:
         findings.append("Toscanini is not installed.")
     for relative, metadata in manifest.get("files", {}).items():
-        path = target / relative
+        path = inside(target, relative)
         if not path.exists():
             findings.append(f"Missing managed file: {relative}")
         elif digest(path.read_bytes()) != metadata.get("sha256"):
@@ -382,7 +407,7 @@ def verify(target: Path, run_id: str | None = None) -> int:
         print("BLOCKED: --run-id is required to validate the exact execution contract.", file=sys.stderr)
         return 2
     print(f"Execution contract gate: validating run {run_id}")
-    validator = target / ".toscanini" / "bin" / "toscanini_contract.py"
+    validator = inside(target, ".toscanini/bin/toscanini_contract.py")
     result = subprocess.run([sys.executable, str(validator), "--run-id", run_id], cwd=target, check=False)
     if result.returncode:
         print("BLOCKED: execution contract or required specification approvals are invalid.", file=sys.stderr)
@@ -430,4 +455,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except ValueError as error:
+        raise SystemExit(f"toscanini: {error}")

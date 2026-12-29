@@ -1,5 +1,7 @@
 # Execution contracts and convergence
 
+> This page is about [the earlier version](earlier-version.md), installed with `toscanini init --classic`. A flow from Studio works differently: see [Using a flow in a project](flows.md).
+
 Every behavioral Toscanini run starts with a lightweight execution contract. The contract is not a second product specification: it is the stable evidence packet shared by Architecture, Implementation, Test Analysis, Code Review, and QA. Before implementation it also freezes direct regression surfaces and the complete executable QA scenario matrix.
 
 Copy the installed template to:

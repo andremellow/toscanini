@@ -1,0 +1,191 @@
+// What already ran in the projects of this computer, read from the record each task leaves. Those records are never written here.
+// `collect` keeps a smaller copy of each one in Studio, which outlives the record and goes to the account of the person (runs.mjs).
+
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { agentsIn } from "../flow/join.mjs";
+import { git, inside } from "../flow/common.mjs";
+import { inTurn } from "../flow/render.mjs";
+import { readTask, usable } from "../flow/task.mjs";
+import { cleanFlow, isId } from "./flow.mjs";
+import { refOf, runFrom } from "./runs.mjs";
+
+const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
+const STATUS = ["open", "waiting", "finished", "cancelled"];
+const time = (at) => Date.parse(at) || 0;
+const said = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
+
+const known = new Map(), read = new Map();
+/** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
+function copiesOf(path) {
+  const before = known.get(path);
+  if (before && Date.now() - before.at < 30_000) return before.folders;
+  const prefix = git(path, ["rev-parse", "--show-prefix"])?.trim() ?? "";
+  const copies = (git(path, ["worktree", "list", "--porcelain"]) ?? "").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => join(line.slice(9), prefix));
+  const folders = [...new Set([...copies, path].flatMap((folder) => { try { return [realpathSync.native(folder)]; } catch { return []; } }))];
+  known.set(path, { at: Date.now(), folders });
+  return folders;
+}
+/** Where the tasks of each project are: a task leaves its record in the copy where it ran. Each copy counts for one project only:
+    itself, when it is one in Studio, or else the main copy, or else the first project of that repository. */
+function rootsOf(projects) {
+  const real = projects.map(({ path }) => { try { return realpathSync.native(path); } catch { return null; } }), owner = new Map();
+  real.forEach((folder, at) => { if (folder && !owner.has(folder)) owner.set(folder, projects[at].id); });
+  const own = new Map(owner);
+  for (const { id, path } of projects) for (const folder of copiesOf(path)) if (!owner.has(folder)) owner.set(folder, own.get(copiesOf(path)[0]) ?? id);
+  return [...owner].map(([folder, project]) => ({ folder, project }));
+}
+
+/** A record can come with a repository, so what the page uses is checked before it gets there. */
+function readRecord(root, id) {
+  const file = join(root, TASKS, id, "task.json");
+  if (statSync(file).size > LARGEST) throw new Error("The record of this task is too large to show");
+  const task = readTask(root, id);
+  return task && checked(task);
+}
+function checked(task) {
+  // A task goes back a few times, not thousands. More than that would hold Studio while it is read.
+  if (task.history.length > MOST || task.answers.length > MOST) throw new Error("The record of this task is too large to show");
+  const agents = new Set(agentsIn(task.flow).map(({ id }) => id)), steps = new Set(task.flow.steps.map(({ id }) => id));
+  const ids = [...task.history.flatMap((entry) => [...entry.results, ...(entry.out ?? [])].map(({ agent }) => agent)), ...(task.joined ?? []), ...(task.out ?? []).map(({ agent }) => agent)];
+  // In one visit each agent speaks once.
+  if (task.history.some(({ results }) => new Set(results.map(({ agent }) => agent)).size !== results.length)) throw new Error("The record of this task cannot be read");
+  if (!STATUS.includes(task.status) || !time(task.started) || typeof task.started !== "string" || !ids.every((id) => agents.has(id)) || !task.history.every((entry) => steps.has(entry.step) && (!entry.back || steps.has(entry.back)))) throw new Error("The record of this task cannot be read");
+  return task;
+}
+
+/** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. */
+function visitsOf(task, now = Date.now()) {
+  let start = time(task.started);
+  const told = new Set();
+  const visit = (step, results, out, end, state, more = {}) => {
+    // An answer and the start of the next visit are often in the same millisecond, so each answer counts only once.
+    const heard = task.answers.filter((answer) => answer.step === step && time(answer.at) <= end && !told.has(answer));
+    for (const answer of heard) told.add(answer);
+    // Who stops a task that waits leaves the question there.
+    const waiting = state === "waiting" || (state === "cancelled" && Boolean(task.question)), last = Math.max(start, ...results.map((result) => time(result.at)));
+    // Between the last agent and the answer the task was only waiting for the person.
+    const worked = (heard.length || waiting ? last : end) - start, waited = heard.length || waiting ? end - last : 0;
+    // Agents that change code run one after the other, so each one starts when the one before ended.
+    const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
+    const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
+    const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
+    start = end;
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+  };
+  const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back } : {}));
+  const step = task.flow.steps[task.at];
+  if (step && task.status !== "finished") {
+    const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
+    const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
+    const last = visit(step.id, done, task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
+    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0 })));
+    if (task.status === "waiting") last.question = task.question?.approval ? "approval" : "rejected";
+    visits.push(last);
+  }
+  return visits;
+}
+
+const marksOf = (visits) => visits.filter((visit) => visit.agents.length || visit.waited || visit.state === "cancelled").map((visit) => visit.state);
+const headOf = (project, task, visits) => ({
+  id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: task.status,
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits),
+});
+const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: (task.notes ?? []).map(String), reason: String(task.reason ?? "") }; };
+
+/** Calls `see` for every record there is. One that cannot be read does not hide the others. */
+function eachRecord(projects, see) {
+  for (const { folder: root, project } of rootsOf(projects)) {
+    let ids = [];
+    try { ids = readdirSync(inside(root, TASKS)); } catch { continue; }
+    for (const id of ids) try { const file = join(root, TASKS, id, "task.json"); see({ root, project, id, file, mtimeMs: statSync(file).mtimeMs }); } catch { /* not a task */ }
+  }
+}
+const newestFirst = (a, b) => time(b.started) - time(a.started);
+
+/** Every task the projects still keep, the newest first. */
+export function history(projects) {
+  const tasks = [];
+  eachRecord(projects, ({ root, project, id, file, mtimeMs }) => {
+    const key = `${project} ${file}`;
+    if (read.get(key)?.mtimeMs !== mtimeMs) {
+      read.set(key, { mtimeMs, head: null }); // one that cannot be read is not tried again until it changes
+      const task = readRecord(root, id);
+      if (task) read.get(key).head = headOf(project, task, visitsOf(task));
+    }
+    if (read.get(key).head) tasks.push(read.get(key).head);
+  });
+  return tasks.sort(newestFirst);
+}
+
+/** One task, with the flow as it was when it started. The flow of today may be another. */
+export function pastTask({ id: project }, id, projects) {
+  for (const { folder: root, project: owner } of rootsOf(projects)) {
+    if (owner !== project || !existsSync(join(root, TASKS, String(id)))) continue;
+    const task = readRecord(root, id);
+    if (task) return detailOf(project, task);
+  }
+  return null;
+}
+
+const placed = (store) => store.projects().items.filter(({ path }) => path);
+const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
+
+/** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
+export function collect(store) {
+  let news = false;
+  eachRecord(placed(store), ({ root, project, id, mtimeMs }) => {
+    if (store.hasRun(project, id, mtimeMs)) return;
+    const task = readRecord(root, id);
+    // An open task is told as it was at its last change, so the same record always gives the same text.
+    if (task && store.keepRun(runFrom(detailOf(project, task, mtimeMs)), mtimeMs)) news = true;
+  });
+  return news;
+}
+/** The tasks with a record here, and the ones Studio kept from before or from another computer. `shared` is how many went to the account
+    with their texts. */
+export function allTasks(store) {
+  const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = (project, id) => `${project} ${refOf(id)}`;
+  const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.runs(), misses = store.misses().filter(({ project }) => alive.has(project));
+  const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), ids = new Map(tasks.map(({ project, id }) => [keyOf(project, id), id]));
+  return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: ids.get(keyOf(miss.project, miss.run)) ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length };
+}
+export function oneTask(store, project, id) {
+  const projects = placed(store), own = projects.find((item) => item.id === project), here = own && isId(id) && pastTask(own, id, projects);
+  if (here) return here;
+  const run = store.run(project, id);
+  return run && { ...fromRun(run), flow: run.flow, visits: run.visits, notes: run.notes, reason: run.reason };
+}
+/** What each agent did in all the tasks together. The same agent has another id in another flow, so its name tells who it is. */
+export function agentsOver(store, project = "") {
+  const agents = new Map(), alive = new Set(store.projects().items.map(({ id }) => id)), mine = (item) => alive.has(item.project) && (!project || item.project === project);
+  const of = (name, look = {}) => { if (!agents.has(name)) agents.set(name, { name, face: "plain", color: "", ran: 0, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }); const agent = agents.get(name); if (look.face) Object.assign(agent, { face: look.face, color: look.color }); return agent; };
+  const runs = store.runs().filter(mine).sort((a, b) => time(a.started) - time(b.started));
+  for (const { flow, visits } of runs) {
+    const known = new Map(agentsIn(flow).map((agent) => [agent.id, agent]));
+    for (const { agents: ran } of visits) for (const { id, verdict, took, tokens } of ran) if (verdict === "approve" || verdict === "reject") {
+      const { name, face, color } = known.get(id), agent = of(name, { face, color });
+      agent.ran += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
+    }
+  }
+  for (const miss of store.misses().filter(mine)) for (const { name } of miss.agents) of(name).missed += 1;
+  return { tasks: runs.length, agents: [...agents.values()].sort((a, b) => b.missed - a.missed || b.rejected - a.rejected || b.ran - a.ran) };
+}
+
+/** Records copied from another place, such as a run in the cloud: the folder of one task, or a folder with several. No link is followed. */
+export function recordsIn(folder, project) {
+  const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], problems = [];
+  if (!plainFolder(top)) throw new Error(`${folder} is not a folder`);
+  const file = (path) => lstatSync(join(path, "task.json"), { throwIfNoEntry: false });
+  for (const path of file(top) ? [top] : readdirSync(top).map((name) => join(top, name)).filter((path) => plainFolder(path) && file(path))) {
+    try {
+      const { size, mtimeMs } = file(path);
+      if (!file(path).isFile()) throw new Error("its record is not a plain file");
+      if (size > LARGEST) throw new Error("its record is too large");
+      const task = JSON.parse(readFileSync(join(path, "task.json"), "utf8"));
+      if (!isId(task?.id) || !usable(task, task.id)) throw new Error("it is not the record of a task");
+      found.push(runFrom(detailOf(project, checked(task), mtimeMs)));
+    } catch (error) { problems.push(`${basename(path)}: ${error instanceof SyntaxError || error instanceof TypeError ? "it is not the record of a task" : error.message}`); }
+  }
+  return { runs: found, problems };
+}

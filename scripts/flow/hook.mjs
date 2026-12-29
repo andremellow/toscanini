@@ -1,14 +1,11 @@
 // What Claude Code and Codex tell Toscanini while they work, and where it says no.
 
-import { realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { json, PREFIX, projectRoot, write } from "./common.mjs";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { currentStep, findAgent, hear, inTurn, pending, readSession, record, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
-
-const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
-const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
-const store = (root, task) => write(join(root, ".toscanini", "runtime", "tasks", task.id, "task.json"), json(task));
+import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { personWords } from "./words.mjs";
 
 function editedFiles(input) {
   const given = input.tool_input ?? {};
@@ -17,9 +14,21 @@ function editedFiles(input) {
   return [...named, ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((match) => match[1].trim())];
 }
 
-const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
 const verdictIn = (text) => [...String(text ?? "").matchAll(/^[\s*_`>#-]*VERDICT:\s*\**\s*(APPROVE|REJECT)/gim)].at(-1)?.[1].toLowerCase();
 const flowAgent = (type) => { const id = String(type ?? "").replaceAll("_", "-"); return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null; };
+
+/** What an agent used, from its own transcript in Claude Code: what it read for the first time and what it wrote. What came again from
+    the cache is most of the volume and little of the cost, so it is not counted. Nothing is known when there is no transcript, as in Codex. */
+function tokensIn(path, since) {
+  try {
+    if (!path || statSync(path).size > 100_000_000) return 0;
+    const used = new Map();
+    // One message takes several lines, each with the use of the whole message. What an agent did before this task is not of this task.
+    for (const line of readFileSync(path, "utf8").split("\n")) try { const { message, timestamp } = JSON.parse(line); if (message?.usage && message.id && !(Date.parse(timestamp) < since)) used.set(message.id, message.usage); } catch { /* the last line can still be on its way */ }
+    const total = [...used.values()].reduce((sum, usage) => sum + (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0), 0);
+    return Number.isSafeInteger(total) ? total : 0;
+  } catch { return 0; }
+}
 
 function beforeEdit(root, input, tool) {
   const files = editedFiles(input).map((path) => relative(root, real(isAbsolute(path) ? path : resolve(input.cwd ?? root, path)))).filter((path) => path && !path.startsWith("..") && !isAbsolute(path));
@@ -29,7 +38,7 @@ function beforeEdit(root, input, tool) {
   const session = input.session_id, known = readSession(root, session), task = inTurn(root, () => sessionTask(root, session));
   if (!task || ["finished", "cancelled"].includes(task.status)) {
     if (known.skip) return null;
-    return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""}. Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
+    return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""} in this conversation, ${session}. ${openElsewhere(root, session)}Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
   }
   if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
   const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
@@ -50,7 +59,11 @@ function answersIn(response) {
 async function handle(root, input, tool) {
   const session = input.session_id, event = input.hook_event_name;
   if (event === "PreToolUse") {
-    const reason = beforeEdit(root, input, tool);
+    let reason;
+    // Without a decision the edit would go through.
+    try { reason = beforeEdit(root, input, tool); } catch (error) {
+      reason = `Toscanini cannot tell which task this conversation, ${session}, works on, so it does not allow the edit. ${error.message} Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
+    }
     return reason && { hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: reason } };
   }
   if (event === "SessionStart") {
@@ -58,7 +71,9 @@ async function handle(root, input, tool) {
     const before = readSession(root, session), busy = before.task && ["open", "waiting"].includes(readTask(root, before.task)?.status);
     const note = busy ? "" : await freshen(root);
     const text = inTurn(root, () => {
-      saveSession(root, session, { ...readSession(root, session), tool, seen: new Date().toISOString() });
+      const was = readSession(root, session);
+      // A compaction is not a start: the agents of a conversation older than the flow are still not loaded.
+      saveSession(root, session, { ...was, tool, seen: new Date().toISOString(), unstarted: input.source === "compact" ? !was.seen || was.unstarted : undefined });
       const known = readSession(root, session), task = known.task && readTask(root, known.task);
       return `This project follows a Toscanini flow, in .toscanini/flow.md. The Toscanini session of this conversation is ${session}: add --session ${session} to every 'toscanini task' command.${task && ["open", "waiting"].includes(task.status) ? ` The task "${task.title}" is open. Run 'toscanini task next --session ${session}' to continue it.` : ""}${note ? ` ${note.trim()}` : ""}`;
     });
@@ -67,26 +82,38 @@ async function handle(root, input, tool) {
   const task = inTurn(root, () => sessionTask(root, session));
   if (!task || !["open", "waiting"].includes(task.status)) return null;
 
-  // A reply in the conversation, or a choice in a question Claude Code shows. Notices from the tool itself are not the person.
-  const words = event === "UserPromptSubmit" ? String(input.prompt ?? "") : event === "PostToolUse" && input.tool_name === "AskUserQuestion" ? answersIn(input.tool_response) : null;
-  if (words !== null) {
-    if (words.trim() && !/^\s*<(task-notification|system-reminder|cross-session-message)/.test(words)) inTurn(root, () => hear(root, readTask(root, task.id), words));
+  // A reply in the conversation, or a choice in a question Claude Code shows. What a tool or another Claude wrote is not the person.
+  const said = event === "UserPromptSubmit" ? personWords(String(input.prompt ?? "")) : event === "PostToolUse" && input.tool_name === "AskUserQuestion" ? [answersIn(input.tool_response)] : null;
+  if (said) {
+    if (said.some((words) => words.trim())) inTurn(root, () => hear(root, readTask(root, task.id), said));
     return null;
   }
+  const key = input.agent_id ?? input.agent_type;
   if (event === "SubagentStart") {
-    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[input.agent_id ?? input.agent_type] = { agent: flowAgent(input.agent_type), at: Date.now() }; store(root, fresh); });
+    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[key] = { agent: flowAgent(input.agent_type), at: Date.now() }; delete fresh.handed?.[key]; store(root, fresh); });
     return null;
   }
-  if (event === "SubagentStop") {
-    const id = flowAgent(input.agent_type), verdict = verdictIn(input.last_assistant_message), known = id && findAgent(task, id);
-    if (known && pending(task).includes(id) && !verdict && !input.stop_hook_active) return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
-    inTurn(root, () => {
-      const fresh = readTask(root, task.id);
-      delete fresh.running[input.agent_id ?? input.agent_type];
+  // In Claude Code's auto mode a subagent hands its report back with a tool, and the message of its stop can be empty or another one.
+  // Only a call made inside the subagent has its id, so the main agent cannot give a verdict this way.
+  const handing = event === "PostToolUse" && input.tool_name === "SubagentHandback" && Boolean(input.agent_id);
+  if (handing || event === "SubagentStop") {
+    const id = flowAgent(input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text), tokens = handing ? 0 : tokensIn(input.agent_transcript_path, Date.parse(task.started));
+    return inTurn(root, () => {
+      const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
+      // The verdict of this ending is already here. The next stop of the same agent is another ending.
+      const over = !handing && before === "verdict";
+      if (known && pending(fresh).includes(id) && !verdict && !over && !(handing ? before === "asked" : input.stop_hook_active)) {
+        if (handing) { fresh.handed = { ...fresh.handed, [key]: "asked" }; store(root, fresh); }
+        return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
+      }
+      delete fresh.running[key];
+      if (!handing) delete fresh.handed?.[key];
+      const kept = known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true });
+      if (kept && handing) fresh.handed = { ...fresh.handed, [key]: "verdict" };
+      if (known && (kept || over)) addTokens(fresh, id, key, tokens);
       store(root, fresh);
-      if (known && verdict) record(root, fresh, id, { verdict, text: String(input.last_assistant_message), witnessed: true });
+      return null;
     });
-    return null;
   }
   if (event === "Stop") {
     if (task.status === "waiting" || task.asking) return null;

@@ -1,12 +1,30 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
 
-const ICONS = { check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", close: "M1 1L9 9M9 1L1 9", down: "M1 3.5L5 7L9 3.5", swap: "M1 3H8L6 1M9 7H2L4 9", undo: "M3.5 1L1 3.5L3.5 6M1.5 3.5H6A2.500 2.500 0 0 1 6 8.500H4" };
+const ICONS = { check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", minus: "M1 5H9", close: "M1 1L9 9M9 1L1 9", down: "M1 3.5L5 7L9 3.5", swap: "M1 3H8L6 1M9 7H2L4 9", flow: "M0.5 5H3M3 3.5H5V6.5H3ZM5 5C6 5 6 2 7 2M5 5C6 5 6 8 7 8M7 0.8H9.5V3.2H7ZM7 6.8H9.5V9.2H7Z", undo: "M3.5 1L1 3.5L3.5 6M1.5 3.5H6A2.500 2.500 0 0 1 6 8.500H4" };
 export function Icon({ name, size = 10 }: { name: keyof typeof ICONS; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
+  return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" || name === "minus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 }
+
+// The same width as the phone part of styles.css.
+const phone = matchMedia("(max-width: 700px)");
+const onTurn = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
+export const usePhone = () => useSyncExternalStore(onTurn, () => phone.matches);
+/** On a phone what was picked in a list opens below it, out of sight. */
+export const showPicked = () => { if (phone.matches) setTimeout(() => document.querySelector(".reader, .teammate")?.scrollIntoView({ behavior: "smooth" }), 50); };
+
+/** How much larger the page is drawn in a big window. */
+export const largeFor = (width: number, height: number) => (width >= 2300 && height >= 1150 ? 1.2 : width >= 1800 && height >= 950 ? 1.1 : 1);
+/** It goes by the outside of the window, which stays the same when the person zooms the page. By the inside, zooming in would make it small again. */
+export function drawLarge() {
+  const measure = () => document.documentElement.style.setProperty("--large", String(largeFor(outerWidth, outerHeight)));
+  addEventListener("resize", measure);
+  measure();
+}
+/** Where the pointer is comes in pixels of the screen, and how far something scrolled does not. */
+export const pageScale = (element: HTMLElement) => element.getBoundingClientRect().width / element.offsetWidth || 1;
 
 /** Asks before something is thrown away. */
 export function Confirm({ title, action, onYes, onClose, children }: { title: string; action: string; onYes: () => void; onClose: () => void; children: ReactNode }) {
@@ -14,12 +32,13 @@ export function Confirm({ title, action, onYes, onClose, children }: { title: st
 }
 
 /** The browser's own dialog: it traps focus, closes with Escape and gives focus back. It lives outside the page's boxes, so
-    it looks the same no matter where it was opened from, like the colored top of an agent. */
-export function Dialog({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
+    it looks the same no matter where it was opened from, like the colored top of an agent. React also
+    tells a dialog about the ones opened from inside it, and Escape only closes the last one. */
+export function Dialog({ title, wide = false, full = false, onClose, children }: { title: string; wide?: boolean; full?: boolean; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = box.current; dialog?.showModal(); return () => dialog?.close(); }, []);
   return createPortal(
-    <dialog ref={box} className={wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <dialog ref={box} className={full ? "dialog full" : wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); onClose(); }}>
       <header><h2>{title}</h2><button type="button" className="round" aria-label="Close" onClick={onClose}><Icon name="close" size={12} /></button></header>
       {children}
     </dialog>, document.body);

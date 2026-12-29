@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MAX = 1024 * 1024;
+const ALL = 4 * MAX; // everything one link may bring
+const LONGEST_LINK = 2000;
 
 export function frontMatter(markdown) {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -30,15 +32,16 @@ function inFolder(folder, source, extra = {}) {
       const file = realpathSync(join(folder, name, "SKILL.md"));
       if (statSync(file).size > MAX) return [];
       const { name: given, description } = frontMatter(readFileSync(file, "utf8"));
-      return [{ id: `${source}:${extra.project ? `${extra.project}/` : ""}${name}`, title: titled(given || name), about: description, source, file, ...extra }];
+      return [{ id: `${source}:${extra.project ? `${extra.project}/` : ""}${name}`, title: titled(given || name), about: description, source, file, folder: realpathSync(join(folder, name)), ...extra }];
     } catch { return []; }
   });
 }
 
+/** Without a home, only the ones Toscanini ships and the projects have. */
 export function localSkills(shipped, projects = [], home = homedir()) {
   const all = [
     ...inFolder(shipped, "toscanini"),
-    ...[".agents", ".claude", ".codex"].flatMap((name) => inFolder(join(home, name, "skills"), "computer")),
+    ...(home === null ? [] : [".agents", ".claude", ".codex"]).flatMap((name) => inFolder(join(home, name, "skills"), "computer")),
     ...projects.flatMap((project) => [".agents", ".claude"].flatMap((name) => inFolder(join(project.path, name, "skills"), "project", { project: project.id, projectName: project.name }))),
   ];
   const files = new Set(), ids = new Set();
@@ -50,12 +53,23 @@ export function localSkills(shipped, projects = [], home = homedir()) {
 }
 
 export function parseLink(link) {
-  const match = String(link).trim().match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
+  // A link has a limit, and no spaces.
+  const text = String(link).trim(), match = text.length <= LONGEST_LINK && !/\s/.test(text) && text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/\s]+)(?:\/([^\s?#]+))?)?\/?(?:[?#]\S*)?$/i);
   if (!match) throw new Error("Use a GitHub link, like github.com/owner/repository");
   return { repo: `${match[1]}/${match[2]}`, ref: match[3] || "HEAD", path: (match[4] || "").replace(/\/?(SKILL\.md|flow\.json)$/i, "").replace(/\/$/, "") };
 }
 
-async function get(url, fetcher) {
+/** Stops as soon as it is too much, so a huge file never fits in memory first. */
+async function textOf(response, most) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body ?? [Buffer.from(await response.text())]) {
+    if ((size += chunk.length) > most) throw new Error("This is too large to open here");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function get(url, fetcher, most = 8 * MAX) {
   let response;
   try {
     response = await fetcher(url, { headers: { "User-Agent": "toscanini-studio", Accept: "application/vnd.github+json, text/plain" }, signal: AbortSignal.timeout(15_000) });
@@ -63,12 +77,22 @@ async function get(url, fetcher) {
   if (response.status === 404) throw new Error("GitHub did not find it. Private repositories do not work here yet.");
   if (response.status === 403 || response.status === 429) throw new Error("GitHub is limiting requests right now. Try again in a few minutes.");
   if (!response.ok) throw new Error(`GitHub answered with an error (${response.status})`);
-  const body = await response.text();
-  if (body.length > 20 * MAX) throw new Error("This is too large to open here");
-  return body;
+  return textOf(response, most);
 }
+/** A few at a time, so a big repository does not come into memory all at once. */
+async function each(items, work, together = 6) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(together, items.length) }, async () => { while (next < items.length) { const at = next++; results[at] = await work(items[at]); } }));
+  return results;
+}
+/** Files of one link, which together have a limit. */
+const files = (fetcher) => {
+  let size = 0;
+  return async (...where) => { const text = await raw(...where, fetcher); if ((size += text.length) > ALL) throw new Error("This is too large to open here"); return text; };
+};
 const encodePath = (path) => path.split("/").map(encodeURIComponent).join("/");
-const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher);
+const raw = (repo, ref, path, fetcher) => get(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`, fetcher, MAX);
 
 async function tree(link, fetcher) {
   const at = parseLink(link);
@@ -78,15 +102,19 @@ async function tree(link, fetcher) {
   return { ...at, sha: commit.sha, files: listing.tree.filter((entry) => entry.type === "blob" && inside(entry.path)).map((entry) => entry.path) };
 }
 
+const MOST = 60;
+/** The first ones of a repository, and how many it has. */
 export async function skillsOnGitHub(link, fetcher = fetch) {
-  const { repo, sha, files } = await tree(link, fetcher);
-  const found = files.filter((path) => /(^|\/)SKILL\.md$/.test(path)).slice(0, 60);
+  const { repo, sha, files: names } = await tree(link, fetcher);
+  const every = names.filter((path) => /(^|\/)SKILL\.md$/.test(path)), found = every.slice(0, MOST);
   if (!found.length) throw new Error("No skill in there. A skill is a folder with a SKILL.md file.");
-  return Promise.all(found.map(async (file) => {
+  const open = files(fetcher);
+  const skills = await each(found, async (file) => {
     const path = file.replace(/\/?SKILL\.md$/, "");
-    const { name, description } = frontMatter(await raw(repo, sha, file, fetcher));
+    const { name, description } = frontMatter(await open(repo, sha, file));
     return { id: `github:${repo}/${path}@${sha.slice(0, 12)}`, title: titled(name || path.split("/").at(-1) || repo.split("/")[1]), about: description, source: "github", repo, path, sha };
-  }));
+  });
+  return { skills, total: every.length };
 }
 
 export async function skillText(skill, local, fetcher = fetch) {
@@ -100,17 +128,20 @@ export async function skillText(skill, local, fetcher = fetch) {
 }
 
 export async function flowOnGitHub(link, fetcher = fetch) {
-  const { repo, path, sha, files } = await tree(link, fetcher);
+  const { repo, path, sha, files: names } = await tree(link, fetcher), open = files(fetcher);
   const at = (name) => (path ? `${path}/${name}` : name);
-  if (!files.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
-  const flow = JSON.parse(await raw(repo, sha, at("flow.json"), fetcher));
+  if (!names.includes(at("flow.json"))) throw new Error("No flow in there. A shared flow has a flow.json file.");
+  const flow = JSON.parse(await open(repo, sha, at("flow.json")));
+  if ([...(flow.steps ?? []).flatMap((step) => step.agents ?? []), ...(flow.bench ?? [])].length > 200) throw new Error("This flow has too many agents");
   const fill = async (agent) => {
     const file = at(`agents/${agent.id}.md`);
-    return { ...agent, instructions: files.includes(file) ? (await raw(repo, sha, file, fetcher)).trim() : agent.instructions ?? "" };
+    return { ...agent, instructions: names.includes(file) ? (await open(repo, sha, file)).trim() : agent.instructions ?? "" };
   };
-  const steps = await Promise.all((flow.steps ?? []).map(async (step) => ({ ...step, agents: await Promise.all((step.agents ?? []).map(fill)) })));
+  const agents = new Map(), bench = flow.bench ?? [], groups = [...(flow.steps ?? []).map((step) => step.agents ?? []), bench];
+  await each(groups.flat(), async (agent) => { agents.set(agent, await fill(agent)); });
+  const full = (group) => (group ?? []).map((agent) => agents.get(agent));
   return {
-    flow: { ...flow, steps, bench: await Promise.all((flow.bench ?? []).map(fill)), origin: `github.com/${repo}${path ? `/${path}` : ""}@${sha.slice(0, 12)}` },
-    scripts: files.filter((file) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|php|pl|ps1|bat|cmd|exe)$/i.test(file)),
+    flow: { ...flow, steps: (flow.steps ?? []).map((step) => ({ ...step, agents: full(step.agents) })), bench: full(bench), origin: `github.com/${repo}${path ? `/${path}` : ""}@${sha.slice(0, 12)}` },
+    scripts: names.filter((file) => /\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|php|pl|ps1|bat|cmd|exe)$/i.test(file)),
   };
 }

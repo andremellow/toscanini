@@ -1,0 +1,19 @@
+{
+  "name": "toscanini-desktop",
+  "private": true,
+  "description": "Toscanini Studio as a Mac app",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "app": "node build.mjs",
+    "start": "node build.mjs --run",
+    "test": "node --test ../tests/desktop.test.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}

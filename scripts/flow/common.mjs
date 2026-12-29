@@ -1,13 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const version = readFileSync(join(packageRoot, "VERSION"), "utf8").trim();
 export const PREFIX = "toscanini-";
+/** What is not product code: anybody may write documents, and the agents of a step may write tests. */
+export const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
+export const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;
 export const toscaniniHome = () => resolve(process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"));
 export const digest = (data) => createHash("sha256").update(data).digest("hex");
 export const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
@@ -16,11 +19,37 @@ export function readJson(path, fallback = null) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
 }
 
+/** Where a path leads, through links, also when its last part is not there yet. */
+export const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
+
 export function write(path, content) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, content);
+  // Always a new file, never one that was already there under this name.
+  rmSync(temporary, { force: true });
+  writeFileSync(temporary, content, { flag: "wx" });
   renameSync(temporary, path);
+}
+
+/**
+ * The full path of a file of the project. Paths and links that come with a repository are used only through here, so
+ * Toscanini's files stay inside the project, and out of Git's own folder. `from` is the file that names the path.
+ */
+export function inside(root, path, from = "") {
+  const refuse = (what) => { throw new Error(`${from && `${from}: `}${what}. Toscanini only uses files inside the project.`); };
+  const parts = typeof path === "string" ? path.split(/[\\/]/) : [""];
+  if (isAbsolute(String(path)) || parts.some((part) => ["", ".", ".."].includes(part))) refuse(`"${path}" is outside the project`);
+  const top = realpathSync(root);
+  let at = top;
+  for (const part of path.split("/")) {
+    at = join(at, part);
+    if (!lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
+    const link = relative(top, at);
+    try { at = realpathSync(at); } catch { refuse(`"${link}" is a link to a place that does not exist`); }
+    if (at !== top && !at.startsWith(top.endsWith(sep) ? top : top + sep)) refuse(`"${link}" is a link to a place outside the project`);
+  }
+  if (relative(top, at).split(sep).some((part) => part.toLowerCase() === ".git")) refuse(`"${path}" is in Git's own folder`);
+  return join(root, path);
 }
 
 /** Parallel agents finish at the same moment, so whoever changes the state of a task waits for its turn. */
@@ -40,14 +69,20 @@ export function locked(folder, work) {
   try { return work(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
-export function git(folder, args) {
-  const result = spawnSync("git", ["-C", folder, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export function git(folder, args, more = {}) {
+  const result = spawnSync("git", ["-C", folder, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...more });
   return result.status === 0 ? result.stdout : null;
+}
+
+/** An empty path, often a shell variable that is not set, would resolve to the current folder. */
+function given(folder) {
+  if (typeof folder !== "string" || !folder) throw new Error("--target requires a path");
+  return resolve(folder);
 }
 
 /** The top of the repository a folder is in, or the folder itself outside Git. */
 export function repositoryOf(folder) {
-  const full = realpathSync(resolve(folder));
+  const full = realpathSync(given(folder));
   return git(full, ["rev-parse", "--show-toplevel"])?.trim() || full;
 }
 
@@ -57,12 +92,14 @@ export function mainCheckout(root) {
   return common?.endsWith("/.git") ? dirname(common) : root;
 }
 
-/** The closest folder above that has a flow. */
+/** The closest folder above that has a flow, up to the top of the repository. A worktree and a submodule have a .git file there. */
 export function projectRoot(folder) {
+  const full = given(folder);
   let at;
-  try { at = realpathSync(resolve(folder)); } catch { return null; }
+  try { at = realpathSync(full); } catch { return null; }
   for (;;) {
     if (existsSync(join(at, ".toscanini", "flow.json"))) return at;
+    if (existsSync(join(at, ".git"))) return null;
     if (dirname(at) === at) return null;
     at = dirname(at);
   }

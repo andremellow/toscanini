@@ -1,5 +1,91 @@
 # Changelog
 
+## 0.10.9
+
+- History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
+- Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
+- History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
+- Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.
+- Studio fills the screen it is on. The flow grows until it fits the window, in width and in height, and on a big monitor the whole page is drawn larger. The buttons in the corner of the flow zoom in and out, and so does pinching on a trackpad, or scrolling with ⌘ or Ctrl held. Drag an empty part of the flow to move around, and press Fit to see all of it again.
+- A verdict that a subagent hands back with Claude Code's `SubagentHandback` tool, used in auto mode, is recorded as seen. Before, the task stayed in the same step. A report handed back without a verdict is asked for one. Projects get the new hook with `toscanini update`, or by themselves with the first task after the upgrade.
+- `toscanini task start` warns when Toscanini did not see the conversation start, for example when it is older than `toscanini init`: the agents of the project may not be loaded there. It says how to go on, and stops nothing.
+- When a task comes back, everybody who checks it reads who found what since they last looked, and which files the fix changed, with a command that shows the difference, new files too. Before, only who rejected read what was found, and nobody saw what the fix changed. Toscanini keeps the changed files of each step as loose objects in the project's Git folder, up to 2,000 files and 50 MB, and does not touch your branches or what you prepared for a commit.
+- What one step found stays in the brief until that step passes, also when another step rejects after it.
+- In a "Pick one" Build with an agent for each folder, each developer reads which findings are first for the others, and still fixes whatever they say about its own folders. A finding from an agent that checks none of their folders goes to all.
+- A task started with a `--session` that is not this conversation warns at once, with the command that solves it. When a task is open under another session, the refusal of an edit and of `toscanini task` names it.
+- `toscanini task take <id>` gives an open task to this conversation, with what was already done, and the report says so. It is only for the conversation's own work, started under a wrong session or before the conversation was cleared. `toscanini task list` shows the session of each task.
+- `toscanini task take <id>` also goes on with a task that this conversation left with `toscanini task skip`, and the flow applies again. After a skip, an open task that belongs to no session no longer brings the flow back by itself. The refusals and `toscanini task next` name the task that was left, with the command to take it, to use only if the person asks. A skip with an invented `--session`, one that is not this conversation and that Toscanini has not seen, is refused, because it had no effect. For another conversation that Toscanini has seen, the skip works and says which session it is for. After `take`, a task that waits for the person needs a new answer: what they said before does not count.
+- A planned folder with registered folders inside also calls the agent of the folder around it. With Node for the whole project and Swift in `packages/ios`, `toscanini task files packages` now brings both. Before, only Swift joined.
+- When product code changes in a step where no agent changes code, for example by a shell command, `toscanini task next` says which files, and the report keeps it with the step. It stops nothing and does not say who did it. Of a repository inside the project the report says that it is not known.
+- A task in the project that cannot be read no longer lets edits through or stops the other tasks. When it is the task of the conversation, the edit is refused with the reason.
+- Studio: History shows every task the projects on this computer ran. It has the path from agent to agent, each time the task went back and why, how long each step took and how long it waited for you. Pointing at a step lights the same path in the drawing of the flow, as the flow was when the task started. Tasks in other working copies of a project (Git worktrees) are there too.
+- The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
+- Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
+- Lessons written at the same moment keep the order they were written in.
+- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
+
+## 0.10.8
+
+- Studio on the web: a person can delete their account, in Account. Everything of it on the web goes, and their computers keep what they have.
+- The specialist follows the folders a task touches. In a "Pick one" step, a project with Laravel, Swift and Kotlin in different folders gets the agent for the folder of the files, and a task in two folders gets one for each, in turn when they change code. The brief of each one says which folders are theirs. When the task goes back to Build, the files that changed count beside the planned ones. Before, the first specialist of the list always joined. Studio shows the same.
+- A file outside the folders with a technology, such as `docs/protocol.md`, brings the general agents and not the specialists, unless a specialist has a file pattern that matches it. When a task touches only such files and nobody else could join a step, any technology counts there, so the step is not passed over.
+- When a step depends on technology and the files can change who joins, Toscanini asks first which files will change. This is so when the project has more than one technology, or has one that is not for the whole project and the step also has a general agent. It says the folders it knows, with their technology, and where to add one.
+- Toscanini also finds the technologies inside a folder that has one of its own, such as `odkey/ios` beside `odkey/package.json`. Flutter and React Native folders stay whole, and a module of a Kotlin project counts as Kotlin.
+- It looks three folders down, so `odkey/ios/App` and `odkey/sdk/laravel` are found. The third level counts only inside folders that have no technology of their own and are not samples.
+- A package made for Laravel, with `illuminate/*` or `orchestra/testbench` in `composer.json`, counts as Laravel and not as PHP.
+- `toscanini task files odkey/android` now matches a pattern like `odkey/android/**` without the last slash, also for a folder that does not exist yet. A full path, a path typed inside a folder of the project and a pattern like `odkey/**` work too, and a path outside the project is refused.
+- Studio can be a Mac app, made with Electron: `desktop/README.md`. It has its own window, and tells you when a task starts to wait for you. It is not part of what is installed on a computer.
+
+## 0.10.7
+
+- Ask your coding agent for a skill for an agent: it searches the community list with `toscanini skills search`, compares what each one does, its license and its scripts, and suggests one. You add it in Studio. `toscanini skills show` gives the text of one, and `toscanini skills list`, also at toscanini.dev/skills.txt, gives all.
+- An agent or a teammate can follow many skills. Each counts always, only for one technology, or where no skill for a technology fits. Upgrade every computer that uses the same account: an earlier version drops the additional skills when it saves.
+- Studio: every skill shows its text, its link on GitHub and who uses it, in a flow, in Team and in Skills.
+- Studio: the community list has 113 skills, with filters by technology and by subject, and a link to suggest one.
+- Studio: a button in Flows shows the drawing of a flow.
+- The ready-made flow gives a skill to every agent. A flow you already have stays as it is.
+- A project gets copies only of the skills that count for its technologies. `toscanini update` says again which skill could not be copied.
+- A skill copy changed by hand in a project stays, with its whole folder, also after more updates and when its technology leaves the project. Before, it could be deleted or given to another skill. `--force` names every skill file it replaces or removes. The automatic update before a task says which files stayed, which skills were removed and which could not be copied.
+- Two agents can follow different versions of the same skill.
+- Studio: picking a skill opens on the community list, a search shows first the skills with that name, and one that is already there is pointed out.
+- Two agents that change code in the same step now run one after the other, as Studio says. Before, the task told the coding agent to start them at the same time.
+
+## 0.10.6
+
+- Install from npm: `npm install -g maestro-toscanini`. The package has only what a computer needs, without the server on the web and the big picture.
+- `toscanini upgrade` uses npm when no other place was given, and says where the new version comes from. `--from npm` goes back from GitHub or a file, and installing again by hand counts more than a place chosen before. Earlier versions remembered GitHub after any upgrade: on those computers, run `toscanini upgrade --from npm` once, or install from npm by hand.
+- Publishing is refused when the versions disagree, a file is not committed, or Studio's page is not built from its source: `docs/releasing.md`.
+- Studio can run on a server, behind a WorkOS login: `docs/web.md`. Each person only sees what is theirs. What is there is kept in Firestore. The website can be on the same server, at its own address.
+- The website, with the list of skills, is in `site/`. It is not part of what is installed on a computer.
+- `toscanini login` keeps Studio on a computer equal to the one on the web, both ways. Without it nothing leaves the computer.
+- Studio: an answer that takes long no longer takes back what was typed meanwhile. When something was also changed elsewhere, the page asks which one stays.
+- An agent can have at most 40 skills.
+- Studio and the website answer soon, however long a link, an address, a name or a date is, however many agents are the same teammate, and however much comes back after it was deleted. In an account on the web, each agent and each step counts as 500 bytes more than its text. A link to GitHub can have at most 2,000 characters.
+- Studio works on a phone: the flow goes from top to bottom, an agent opens over the whole screen, and everything can be done by touch, without a mouse or dragging.
+- `toscanini remove`, `update` and `doctor` use the project named in `--target=PATH`. Before, only `--target PATH` worked, and the other form changed the project of the current folder.
+- The commands of the earlier version accept `--target=PATH` too.
+- An empty `--target` is refused in every command. Before, some commands used the current folder.
+- When `--target` is given twice, `remove`, `update` and `doctor` use the last one, like the other commands. Before, they used the first.
+- `toscanini remove`, `update`, `doctor` and `task` stop at the top of the Git repository they run in. A repository, worktree or submodule inside another project no longer uses the outer project's flow.
+- `toscanini remove` shows the folder it works on, and in a terminal it asks first. `--yes` skips the question.
+- When the project changes while `remove` or `init` waits for an answer, nothing is changed, and a message says to run it again. With `--force`, the files it shows are replaced as they are at that moment.
+- `toscanini update` in a folder without Toscanini says so. Before, it installed the earlier version there.
+- Files stay inside the project. The flow, the lock, the tasks and the earlier version's manifest that come with a repository are checked before they are used, and links that lead out of the project are refused with a message. A personal `CLAUDE.local.md` may still be a link.
+- `toscanini init` changes Studio only after the yes, and after the files are written. What it shows before the question, and with `--dry-run`, is what it writes, with what each teammate brings.
+- A task that is running keeps the agents it needs, with their skills, when the flow of the project changes. They go away with the next task or update after it ends. Before, they were deleted and the task could not go on. This counts also for a task that starts while another conversation updates the project.
+- A `CLAUDE.md` that is a link to `AGENTS.md`, or any other file you share with Toscanini that is a link inside the project, stays a link, and the file it leads to gets the text once. `remove` takes Toscanini's part out of that file too. When nothing is left, the link goes and the file it leads to stays, empty.
+- When `.claude/settings.json` and `.codex/hooks.json` are one file through a link, it stays so while one coding agent is used. With both, the link becomes a file of its own, so neither runs the hooks of the other. What you had in the file stays in both.
+- When a file of Toscanini's own, such as an agent, or the folder of a skill is a link, only the link is replaced or removed, never what it leads to. Where `.toscanini/skills` itself is a link, a skill that was already there stays yours.
+- When only the `SKILL.md` of a skill on this computer is a link, a project gets its text and the files of the skill's own folder, and nothing from the folder it leads to. References that are only there do not come. A skill folder that is a link still comes whole.
+- `toscanini task files` with a folder or `.` brings in every agent that is for files that can be in it. Before, agents that join by file patterns stayed out. A path that is not there yet is a file when its name ends like one, as `page.tsx`. With `/` at the end it is always a folder.
+- `toscanini task files` in a subfolder: a name that can be meant from there and from the top of the project counts both ways, so nobody who is for one of them stays out.
+- A file that had changes before a task and is put back or deleted during it counts as changed by the task. One that is only ignored by Git now does not.
+
+## 0.10.5
+
+- Studio: a slow search for skills in a repository no longer replaces the skill or the name you chose while waiting.
+
 ## 0.10.4
 
 - Studio: a skill found in a repository is picked at once when it is the only one, and the window always says which skill was picked. Adding without one is now said on the button.

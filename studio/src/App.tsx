@@ -1,23 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddAgent } from "./AddAgent";
 import { AgentPanel } from "./AgentPanel";
-import { api, type State } from "./api";
+import { api, Refused, saves, type State } from "./api";
 import { Canvas } from "./Canvas";
+import { Column } from "./Column";
 import { ApplyDialog, PublishDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, diff, dress, dressProject, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, TECHNOLOGIES, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { History, TextsNotice } from "./History";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
 import { StepDialog } from "./StepDialog";
 import { TypeDialog } from "./TypeDialog";
-import { Face, Icon, messageOf, SaveState, type Saving } from "./ui";
+import { Face, Icon, messageOf, SaveState, type Saving, usePhone } from "./ui";
 
-/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id> */
-type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project"; id: string };
+/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id>, #/history/<project>/<task> */
+type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; task: string };
 function readRoute(): Route {
-  const [, page, id = ""] = location.hash.split("/");
-  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" ? { page, id } : { page: "projects", id: "" };
+  const [, page, id = "", task = ""] = location.hash.split("/");
+  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" || page === "history" ? { page, id, task } : { page: "projects", id: "", task: "" };
 }
 /** A made-up task to try the flow with. Its parts are independent: a new screen can come with a database change. */
 type Sample = { type: string; technology: string; changes: string[] };
@@ -25,31 +27,90 @@ type Sample = { type: string; technology: string; changes: string[] };
 /** What is edited on screen and saved on its own, and where it is in the state. */
 const LISTS = { flow: "flows", project: "projects", member: "members" } as const;
 type Kind = keyof typeof LISTS;
+type Item = SavedFlow | Project | Member;
+/** What comes from Studio has each teammate once. On screen every agent shows who they are. */
+const withMembers = (now: State, members: Member[]): State => ({ ...now, members, flows: now.flows.map((flow) => dress(flow, members)), projects: now.projects.map((project) => dressProject(project, members)) });
+const send = (kind: Kind, item: Item) => (kind === "flow" ? api.saveFlow(item.id, item.rev, bare(item as SavedFlow)) : kind === "project" ? api.saveProject(item as Project) : api.saveMember(item as Member));
 
 const AUTO = "toscanini.autosave"; // each browser remembers its own choice
 
 export function App() {
   const [state, setState] = useState<State | null>(null);
   const [problem, setProblem] = useState("");
+  const [clash, setClash] = useState(false); // the problem is that it was also changed somewhere else
   const [route, setRoute] = useState(readRoute);
   const [status, setStatus] = useState<Saving["status"]>("");
   const [auto, setAutoState] = useState(() => localStorage.getItem(AUTO) !== "off");
   const autoNow = useRef(auto);
   const [version, setVersion] = useState(0); // a new number forgets the undo steps
   const latest = useRef<State | null>(null);
-  const queue = useRef({ dirty: new Set<string>(), busy: false, timer: 0, halted: false });
+  const queue = useRef({ dirty: new Set<string>(), sending: "", busy: false, timer: 0, halted: false, unsure: new Map<string, Item>() });
+  const touched = useRef(createTouched());
 
   const put = useCallback((change: (state: State) => State) => { if (latest.current) setState((latest.current = change(latest.current))); }, []);
   const load = useCallback(async () => {
+    const start = touched.current.now();
     try {
-      const fresh = await api.state(), old = latest.current, { dirty } = queue.current;
-      // What is not saved yet stays as it is on screen.
-      const keep = <T extends { id: string }>(kind: string, list: T[], mine: T[] = []) => list.map((item) => (dirty.has(`${kind}:${item.id}`) ? mine.find((other) => other.id === item.id) ?? item : item));
-      const next = { ...fresh, flows: keep("flow", fresh.flows, old?.flows), projects: keep("project", fresh.projects, old?.projects), members: keep("member", fresh.members, old?.members) };
-      latest.current = next; setState(next); setProblem(""); queue.current.halted = false;
+      const fresh = await api.state(), old = latest.current, { dirty, sending } = queue.current;
+      // An answer that left before the one on screen has nothing to add.
+      if (!touched.current.accept(start)) return;
+      // What was edited, made or deleted here since it was asked stays as it is on screen.
+      const keep = <T extends { id: string }>(kind: string, list: T[], mine: T[] = []) => merge(list, mine, (id) => { const key = `${kind}:${id}`; return dirty.has(key) || sending === key || touched.current.since(key, start); });
+      const members = keep("member", fresh.members, old?.members);
+      const next = withMembers({ ...fresh, flows: keep("flow", fresh.flows, old?.flows), projects: keep("project", fresh.projects, old?.projects), lessons: keep("lesson", fresh.lessons, old?.lessons) }, members);
+      latest.current = next; setState(next);
+      if (!queue.current.halted) setProblem("");
     } catch (error) { setProblem(messageOf(error)); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // Something may arrive from the web, or from the computer. What is being edited here is not touched by it.
+  const arrived = useRef<number | null>(null);
+  // What this page saved is on screen already. If anything else came in between, the numbers do not meet, and it looks again.
+  useEffect(() => { saves.heard = (before, now) => put((state) => (state.sync.changed === before ? { ...state, sync: { ...state.sync, changed: now } } : state)); }, [put]);
+  const showNews = useCallback(async () => {
+    const { dirty, busy } = queue.current;
+    if (arrived.current === null || dirty.size || busy) return;
+    const news = arrived.current !== latest.current?.sync.changed;
+    arrived.current = null;
+    if (!news) return;
+    const before = latest.current;
+    await load();
+    // Undo only knows what was on screen, so it would take back what just arrived. Windows and texts that are open stay.
+    if (!same([before?.flows, before?.projects], [latest.current?.flows, latest.current?.projects])) setVersion((now) => now + 1);
+  }, [load]);
+  const look = useCallback(async (seq?: number) => {
+    if (!latest.current) return;
+    const sync = await api.news(seq);
+    if (sync.changed !== latest.current.sync.changed) arrived.current = sync.changed;
+    put((now) => ({ ...now, sync: { ...sync, changed: now.sync.changed } }));
+    await showNews();
+  }, [put, showNews]);
+  // Firestore says when there is news, so nobody keeps asking. Without it, one look each time the person comes back.
+  const ready = !!state;
+  useEffect(() => {
+    if (!ready) return;
+    let stop: (() => void) | null = null, starting = false, gone = false, again = 0;
+    const later = () => { clearTimeout(again); again = window.setTimeout(start, 30_000); };
+    const start = async () => {
+      if (stop || starting || gone || document.hidden) return;
+      starting = true;
+      try {
+        await look();
+        const { on, kept } = latest.current!.sync, { pass } = on && kept !== false ? await api.pass() : { pass: null };
+        if (pass) {
+          const { listen } = await import("./listen"), end = await listen(pass, (seq) => { look(seq).catch(() => {}); }, () => { stop = null; later(); });
+          if (gone) end(); else stop = end;
+        }
+      } catch { later(); }
+      starting = false;
+    };
+    start();
+    document.addEventListener("visibilitychange", start); addEventListener("online", start);
+    return () => { gone = true; clearTimeout(again); stop?.(); document.removeEventListener("visibilitychange", start); removeEventListener("online", start); };
+  }, [ready, look]);
+  // What could not go up is tried again until it does.
+  const stuck = !!state?.sync.retry;
+  useEffect(() => { if (!stuck) return; const timer = setInterval(() => look().catch(() => {}), 30_000); return () => clearInterval(timer); }, [stuck, look]);
   useEffect(() => { const change = () => setRoute(readRoute()); addEventListener("hashchange", change); return () => removeEventListener("hashchange", change); }, []);
 
   // Every edit is saved on its own, one request at a time, always with the newest version of what changed.
@@ -60,20 +121,31 @@ export function App() {
     try {
       while (jobs.dirty.size) {
         const key = [...jobs.dirty][0], [kind, id] = key.split(":");
-        jobs.dirty.delete(key);
-        const list = LISTS[kind as Kind], item = latest.current![list].find((other) => other.id === id);
-        if (!item) continue;
+        jobs.dirty.delete(key); jobs.sending = key;
+        const list = LISTS[kind as Kind], find = () => latest.current![list].find((other) => other.id === id), saved = ({ rev }: { rev: number }) => { touched.current.touch(key); put((now) => ({ ...now, [list]: now[list].map((other) => (other.id === id ? { ...other, rev } : other)) })); };
         try {
-          const { rev } = kind === "flow" ? await api.saveFlow(id, item.rev, bare(item as SavedFlow)) : kind === "project" ? await api.saveProject(item as Project) : await api.saveMember(item as Member);
-          put((now) => ({ ...now, [list]: now[list].map((other) => (other.id === id ? { ...other, rev } : other)) }));
-        } catch (error) { jobs.dirty.add(key); jobs.halted = true; throw error; }
+          // The answer of the last one never came. The same again is taken as the same, and says its version now.
+          const unsure = jobs.unsure.get(key);
+          if (unsure) { saved(await send(kind as Kind, unsure)); jobs.unsure.delete(key); }
+          const item = find();
+          if (!item) continue;
+          jobs.unsure.set(key, item);
+          saved(await send(kind as Kind, item)); jobs.unsure.delete(key);
+        } catch (error) {
+          if (error instanceof Refused) jobs.unsure.delete(key);
+          jobs.dirty.add(key); jobs.halted = true; setClash(error instanceof Refused && error.status === 409);
+          throw error;
+        } finally { jobs.sending = ""; }
       }
       setStatus("saved");
+      // On a computer it goes up after it is saved, and the page only learns here if that failed.
+      if (latest.current!.sync.on && !latest.current!.web) look(0).catch(() => {});
     } catch (error) { setStatus("failed"); setProblem(messageOf(error)); }
     jobs.busy = false;
-  }, [put]);
+    showNews();
+  }, [put, look, showNews]);
   const save = useCallback((key: string) => {
-    queue.current.dirty.add(key);
+    queue.current.dirty.add(key); touched.current.touch(key);
     if (!autoNow.current) { setStatus("unsaved"); return; }
     setStatus("saving"); clearTimeout(queue.current.timer); queue.current.timer = window.setTimeout(flush, 350);
   }, [flush]);
@@ -84,20 +156,29 @@ export function App() {
   }, [flush]);
   const saveFlow = useCallback((id: string, flow: Flow) => { put((now) => ({ ...now, flows: now.flows.map((other) => (other.id === id ? { ...other, ...dress(flow, now.members) } : other)) })); save(`flow:${id}`); }, [put, save]);
   const saveProject = useCallback((project: Project) => { put((now) => ({ ...now, projects: now.projects.map((other) => (other.id === project.id ? { ...dressProject(project, now.members), rev: other.rev } : other)) })); save(`project:${project.id}`); }, [put, save]);
-  const withMembers = (now: State, members: Member[]): State => ({ ...now, members, flows: now.flows.map((flow) => dress(flow, members)), projects: now.projects.map((project) => dressProject(project, members)) });
-  const putLesson = (lesson: Lesson) => put((now) => ({ ...now, lessons: [...now.lessons.filter((other) => other.id !== lesson.id), lesson].sort((a, b) => a.addedAt.localeCompare(b.addedAt)) }));
+  const putLesson = (lesson: Lesson) => { touched.current.touch(`lesson:${lesson.id}`); put((now) => ({ ...now, lessons: [...now.lessons.filter((other) => other.id !== lesson.id), lesson].sort((a, b) => a.addedAt.localeCompare(b.addedAt)) })); };
   const team: TeamActions = {
     edit: (id, patch) => { put((now) => withMembers(now, now.members.map((member) => (member.id === id ? { ...member, ...patch } : member)))); save(`member:${id}`); },
-    add: async (given) => { const made = await api.createMember(given); put((now) => withMembers(now, [...now.members, made])); return made; },
+    add: async (given) => { const made = await api.createMember(given); touched.current.touch(`member:${made.id}`); put((now) => withMembers(now, [...now.members, made])); return made; },
     // Flows and projects change with it, so what is still on its way goes first.
-    remove: async (id) => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); if (queue.current.dirty.size) return; await api.removeMember(id); setVersion((now) => now + 1); await load(); },
+    remove: async (id) => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); if (queue.current.dirty.size) return; await api.removeMember(id); touched.current.touch(`member:${id}`); put((now) => withMembers(now, now.members.filter((member) => member.id !== id))); setVersion((now) => now + 1); await load(); },
     teach: async (member, text, project) => putLesson(await api.teach(member, text, project)),
     change: async (lesson) => putLesson(await api.saveLesson(lesson)),
-    forget: async (id) => { await api.forget(id); put((now) => ({ ...now, lessons: now.lessons.filter((lesson) => lesson.id !== id) })); },
+    forget: async (id) => { await api.forget(id); touched.current.touch(`lesson:${id}`); put((now) => ({ ...now, lessons: now.lessons.filter((lesson) => lesson.id !== id) })); },
   };
   const saveNow = () => { clearTimeout(queue.current.timer); setStatus("saving"); flush(); };
-  const retry = () => { queue.current.halted = false; setProblem(""); if (queue.current.dirty.size) saveNow(); else load(); };
-  const discard = () => { queue.current.dirty.clear(); setStatus(""); setVersion((now) => now + 1); load(); };
+  const retry = () => { queue.current.halted = false; setClash(false); setProblem(""); if (queue.current.dirty.size) saveNow(); else load(); };
+  // What is on screen goes over the other version, which is what the person just chose.
+  const keepMine = async () => {
+    try {
+      const fresh = await api.state(), { dirty } = queue.current;
+      put((now) => ({ ...now, ...Object.fromEntries(Object.entries(LISTS).map(([kind, list]) => [list, (now[list] as Item[]).map((item) => (dirty.has(`${kind}:${item.id}`) ? { ...item, rev: (fresh[list] as Item[]).find((other) => other.id === item.id)?.rev ?? item.rev } : item))])) }) as State);
+      retry();
+    } catch (error) { setProblem(messageOf(error)); }
+  };
+  const discard = () => { queue.current.dirty.clear(); queue.current.unsure.clear(); queue.current.halted = false; touched.current.clear(); setClash(false); setStatus(""); setVersion((now) => now + 1); load(); };
+  const choose = async (id: string, use: boolean) => { try { await api.settleKept(id, use); setVersion((now) => now + 1); await load(); } catch (error) { setProblem(messageOf(error)); } };
+  const tellTexts = async (on: boolean) => { try { await api.texts(on); await load(); } catch (error) { setProblem(messageOf(error)); } };
   const setAuto = (on: boolean) => { autoNow.current = on; setAutoState(on); localStorage.setItem(AUTO, on ? "on" : "off"); if (on && queue.current.dirty.size) saveNow(); };
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };
 
@@ -112,22 +193,28 @@ export function App() {
       <header className="top">
         <strong className="brand">Toscanini</strong>
         <nav aria-label="Main">
-          {(["projects", "flows", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", team: "Team", skills: "Skills" }[page]}</a>)}
+          {(["projects", "flows", "history", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
         </nav>
         <SaveState saving={saving} full />
+        {state.web && <><a className="link" href="/auth/computers">Account</a><a className="link" href="/auth/logout">Sign out</a></>}
       </header>
-      {problem && <div className="bar bad" role="alert"><span>{problem}</span><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></div>}
-      {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}. The file is still in {state.folder}.</span></div>)}
-      {onFlow && flow ? <FlowPage key={`${project?.id ?? flow.id} ${version}`} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+      {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
+      {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}
+      <TextsNotice state={state} choose={tellTexts} />
+      {problem && <div className="bar bad" role="alert"><span>{problem}</span>{clash ? <><button type="button" className="outline" onClick={keepMine}>Keep mine</button><button type="button" className="outline" onClick={discard}>Use the other one</button></> : <><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></>}</div>}
+      {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
+      {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
+      {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
+        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
   );
 }
 
-type PageProps = { team: TeamActions; saving: Saving; state: State; flow: SavedFlow; project: Project | null; onFlow: (id: string, flow: Flow) => void; onProject: (project: Project) => void; reload: () => Promise<void>; go: (hash: string) => void };
-function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject, reload, go }: PageProps) {
+type PageProps = { version: number; team: TeamActions; saving: Saving; state: State; flow: SavedFlow; project: Project | null; onFlow: (id: string, flow: Flow) => void; onProject: (project: Project) => void; reload: () => Promise<void>; go: (hash: string) => void };
+function FlowPage({ version, team, saving, state, flow, project: home, onFlow, onProject, reload, go }: PageProps) {
   // A flow made only for one project is edited as it is, so there is nothing to compare it with.
   const project = flow.project ? null : home;
+  const Drawing = usePhone() ? Column : Canvas;
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState<Place | null>(null);
   const [dialog, setDialog] = useState<"" | "settings" | "apply" | "publish">("");
@@ -138,6 +225,8 @@ function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject,
   const [running, setRunning] = useState(-1);
   const [past, setPast] = useState<(Flow | Project)[]>([]);
 
+  useEffect(() => { setPast([]); }, [version]);
+
   const doc = useMemo(() => (project ? applyChanges(project.base, project.changes) : bare(flow)), [project, flow]);
   const current = useRef({ doc, project });
   current.current = { doc, project };
@@ -146,9 +235,10 @@ function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject,
   const type = types.find((item) => item.id === typeId) ?? null;
   // Without a simulation, only the chosen type of work and the project's own technologies decide who is out.
   const known = home ? areas : null;
+  const sampled = sample && ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)];
   const task: Task = sample
-    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: ["src/other.txt", ...FILE_KINDS.filter((kind) => sample.changes.includes(kind.id)).map((kind) => kind.sample)] }
-    : { type: type?.id ?? null, technologies: known, files: null };
+    ? { type: doc.types.some((item) => item.id === sample.type) ? sample.type : null, technologies: sample.technology ? [sample.technology] : known, files: sampled, places: home && !sample.technology ? everywhere(home.areas, sampled) : undefined }
+    : { type: type?.id ?? null, technologies: known, files: null, places: home ? everywhere(home.areas, null) : undefined };
   const simulate = (on: boolean) => { setRunning(-1); setSample(on ? { type: type?.id ?? types[0]?.id ?? "", technology: home ? "" : state.projects[0]?.areas[0]?.technology ?? "laravel", changes: [] } : null); };
   const trySample = (part: Partial<Sample>) => { setRunning(-1); setSample((now) => now && { ...now, ...part }); };
   const chosen = findAgent(doc, selected) ?? null;
@@ -231,7 +321,7 @@ function FlowPage({ team, saving, state, flow, project: home, onFlow, onProject,
         </section>}
         {!project && behind.length > 0 && <div className="bar"><span>Your changes are in this flow, but not in {listed(behind.map((other) => other.name))} yet.</span><button type="button" className="blue" onClick={() => setDialog("apply")}>Apply to projects</button></div>}
         {project && late && <div className="bar"><span>The shared flow has changes: {listed(news(project.base, flow))}.{kept.length > 0 && ` This project keeps its own version of ${listed(kept)}.`}</span><button type="button" className="blue" onClick={() => store({ ...project, ...follow(project, flow) })}>Update this project</button></div>}
-        <Canvas flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
+        <Drawing zoomable flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
           onMove={(id, where) => edit((now) => { const agent = findAgent(now, id); return agent ? place(now, agent, where) : now; })}
           onMode={(item) => edit((now) => patchStep(now, item.id, { mode: item.mode === "together" ? "pick-one" : "together" }))}
           onStep={setStepId} onMoveStep={(id, gap) => edit((now) => moveStep(now, id, gap))} />
