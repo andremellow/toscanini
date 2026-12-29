@@ -25,6 +25,8 @@
 - A new computer that signs in to an account with flows takes those, and the ones it came with leave if nobody edited or used them. Before, only the Studio on the web did this with a flow of another name.
 - On the web, a flow made from a ready-made one and not edited is kept. Before, a copy of the Toscanini Flow could be gone on the next visit.
 - A task no longer asks which files will change for a step where only agents that are off for its type of work depend on it.
+- A new skill comes with Toscanini, Scenario review: a reviewer walks the situations a change must survive, such as a second run, another computer, an answer that arrives late, a limit that fills up and a fix that breaks something else.
+- This repository is developed with Toscanini itself. Its flow, "Toscanini on Toscanini", is in `.toscanini`, and `.toscanini/lessons.md` keeps what reached a pull request and what to look for next time.
 
 ## 0.10.9
 

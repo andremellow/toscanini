@@ -316,7 +316,7 @@ test("skills on this computer are listed and read, and nothing else is", async (
   const mine = skills.find((skill) => skill.source === "computer");
   assert.equal(mine.about, "Two lines");
   assert.equal(mine.file, undefined);
-  assert.equal(skills.filter((skill) => skill.source === "toscanini").length, 5);
+  assert.equal(skills.filter((skill) => skill.source === "toscanini").length, 6);
   assert.equal((await call("POST", "/api/skill-text", { skill: mine })).body.text, "Hello");
   assert.equal((await call("POST", "/api/skill-text", { skill: { id: "computer:../../etc", source: "computer" } })).status, 400);
 });
