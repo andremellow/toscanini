@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.9
 
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
 - Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
