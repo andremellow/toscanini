@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { keepAround } from "./flow.mjs";
 import { createLimit, sizeOf } from "./limits.mjs";
+import { sharedText } from "./runs.mjs";
 
 // Anyone can make an account, so each one has a size (sizeOf in limits.mjs). Nobody working normally gets near it.
 const MOST_THINGS = 2000, MOST_BYTES = 10 * 1024 * 1024;
@@ -48,7 +49,10 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
         on the version that is here (`base`): the others come back in the answer, for that place to settle. What does not fit
         comes back in `full`, and does not hold the others. With `whole`, all of it goes in or nothing does.
         `born` is when the visit or the computer that asks started. */
-    async exchange(account, since, changes, { whole = false, born } = {}) {
+    async exchange(account, since, given, { whole = false, born } = {}) {
+      // No text of a task is written without the yes of the person, also when a computer sends it. One from before is not given out.
+      const changes = given.map((change) => ({ ...change, body: sharedText(change.kind, change.body, account) }));
+      const giveOut = (item) => { try { return { ...item, body: sharedText(item.kind, item.body, account) }; } catch { return { ...item, body: "{}" }; } };
       const done = [], refused = [], full = [];
       let latest = null, copy, stored = false;
       for (let attempt = 0; changes.length; attempt += 1) {
@@ -89,7 +93,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
       const news = await drive.after(`${place(account)}/things`, since), known = new Set(news.map(({ kind, id }) => `${kind}:${id}`));
       mayRead(account, news.length);
       if (latest === null) { mayRead(account); const counter = (await drive.read([place(account)]))[0]; stillOpen(account, counter, born); latest = counter?.seq ?? 0; copy = counter?.copy; }
-      return { account, done, full, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))], ...(latest === null ? {} : { seq: latest, ...(copy ? { copy } : {}) }) };
+      return { account, done, full, things: [...news, ...refused.filter(({ kind, id }) => !known.has(`${kind}:${id}`))].map(giveOut), ...(latest === null ? {} : { seq: latest, ...(copy ? { copy } : {}) }) };
     },
     pass: (account) => drive.pass?.(account, place(account)) ?? null,
     /** Whoever comes with a secret nobody knows costs something too, and those are counted together. With `known`, this server

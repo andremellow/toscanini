@@ -267,10 +267,13 @@ test("a run whose computer went away starts again once, and leaves nothing behin
   const here = started(small({ after: { check: "node -e \"require('fs').appendFileSync(process.env.RAN,process.pid+' ');setTimeout(()=>{},process.env.SHORT?1:60000)\"" } }));
   here.begin(); here.hook("UserPromptSubmit", { prompt: "yes" });
   const pids = () => read(here.top, "ran").trim().split(" ").filter(Boolean).map(Number), lives = (pid) => /^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
-  const stop = (count) => {
+  // Asked again after it did its part, it kills nothing: that process can be gone.
+  const stopped = new Set(), stop = (count) => {
+    if (stopped.has(count)) return true;
     if (pids().length !== count) return false;
     const dir = join(here.root, ".toscanini/runtime/tasks", here.task().id);
     process.kill(JSON.parse(read(dir, `checks-${count}.json`)).pid, "SIGKILL");
+    stopped.add(count);
     return true;
   };
   const going = here.beside(["task", "answer", "yes", "--go-on", "--session", "s1"], () => stop(1));

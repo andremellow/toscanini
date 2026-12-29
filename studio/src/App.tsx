@@ -7,7 +7,7 @@ import { Column } from "./Column";
 import { ApplyDialog, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
 import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
-import { History } from "./History";
+import { History, TextsNotice } from "./History";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
@@ -178,6 +178,7 @@ export function App() {
   };
   const discard = () => { queue.current.dirty.clear(); queue.current.unsure.clear(); queue.current.halted = false; touched.current.clear(); setClash(false); setStatus(""); setVersion((now) => now + 1); load(); };
   const choose = async (id: string, use: boolean) => { try { await api.settleKept(id, use); setVersion((now) => now + 1); await load(); } catch (error) { setProblem(messageOf(error)); } };
+  const tellTexts = async (on: boolean) => { try { await api.texts(on); await load(); } catch (error) { setProblem(messageOf(error)); } };
   const setAuto = (on: boolean) => { autoNow.current = on; setAutoState(on); localStorage.setItem(AUTO, on ? "on" : "off"); if (on && queue.current.dirty.size) saveNow(); };
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };
 
@@ -199,11 +200,12 @@ export function App() {
       </header>
       {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
       {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}
+      <TextsNotice state={state} choose={tellTexts} />
       {problem && <div className="bar bad" role="alert"><span>{problem}</span>{clash ? <><button type="button" className="outline" onClick={keepMine}>Keep mine</button><button type="button" className="outline" onClick={discard}>Use the other one</button></> : <><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></>}</div>}
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
   );
 }
