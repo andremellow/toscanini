@@ -127,6 +127,8 @@ Change flows in Studio. The next task brings the change into the project, and `t
 
 "Validate my flow", above the flow in Studio, writes a request for your own coding agent. Copy it and paste it in a conversation in the project's folder. It carries the steps, who joins when and the skills, and asks the agent to read the instructions, the skills and the reports of the last tasks. The agent then says who joined for nothing, who is missing, which skills do not fit and what makes the flow slow, with at most five changes.
 
+What you change in Studio reaches the project with the next task or `toscanini update`. So the request asks the agent to run `toscanini update --dry-run` first, which writes nothing in the project. When the project does not have this flow yet, the agent says so and does not judge the old texts: run `toscanini update` and ask again. A change made on the web or on another computer counts after it reached Studio on this one.
+
 Toscanini calls no AI for this, and nothing changes by itself: you change what you want in Studio. The request leaves out your instructions and commands, and the folder of the project on your computer.
 
 ## Finding a skill

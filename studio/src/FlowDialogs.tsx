@@ -30,7 +30,7 @@ export function ValidateDialog({ flow, home, name, onClose }: { flow: Flow; home
   };
   return (
     <Dialog title={`Validate ${name}`} wide onClose={onClose}>
-      <p>Your own Codex or Claude Code judges this flow: who joins for nothing, who is missing, skills that do not fit. Paste this request {home ? <>in a conversation in the folder of <strong>{home.name}</strong></> : "in a conversation with it"}. It only advises, and you change what you want here.</p>
+      <p>Your own Codex or Claude Code judges this flow: who joins for nothing, who is missing, skills that do not fit. Paste this request {home ? <>in a conversation in the folder of <strong>{home.name}</strong></> : "in a conversation with it"}. It only advises, and you change what you want here.{home && <> If you changed something since the last task, run <code>toscanini update</code> in that folder first.</>}</p>
       <textarea ref={box} className="mono request" aria-label="The request for your coding agent" readOnly rows={14} value={text} />
       <div className="row foot"><button type="button" className="solid" onClick={copy}>Copy the request</button><span className="quiet" role="status">{copied}</span></div>
     </Dialog>

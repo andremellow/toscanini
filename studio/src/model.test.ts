@@ -471,6 +471,10 @@ describe("the request to validate a flow", () => {
     expect(text).toContain("do not change files, flows or settings");
     expect(text).toContain("Technologies, by folder: api/ gleam.");
     expect(text).toContain(".toscanini/runtime/tasks/*/report.md");
+    // The files of the project can be older than the flow in Studio, so the agent checks before it reads them.
+    expect(text.indexOf("toscanini update --dry-run")).toBeGreaterThan(0);
+    expect(text.indexOf("toscanini update --dry-run")).toBeLessThan(text.indexOf("Then look at"));
+    expect(text).toContain("do not judge those texts");
     // It can be pasted anywhere, so it has no folder of this computer.
     expect(text).not.toContain("/Users/ana");
     const checked = validationRequest({ ...flow, steps: flow.steps.map((step, at) => (at ? step : { ...step, after: { tests: true, check: "KEY=abc run" } })) }, home);
@@ -479,5 +483,7 @@ describe("the request to validate a flow", () => {
     const alone = validationRequest({ ...flow, name: "One\nTwo" }, null);
     expect(alone).toContain('flow "One Two".');
     expect(alone).not.toContain("runtime/tasks");
+    expect(alone).not.toContain("toscanini update");
+    expect(alone).toContain("The instructions of the agents are not here");
   });
 });

@@ -320,11 +320,16 @@ ${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.lengt
 
 ${areas.length ? `Technologies, by folder: ${areas.map((area) => `${insideOf(home?.path ?? "", area.dir)} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins, except in a step where only the one that fits best runs.
 
-${home ? `Look at, in the project's folder:
+${home ? `First, see if the project has this flow already. A change in Studio reaches its files only with the next task or \`toscanini update\`. In the project's folder, run \`toscanini update --dry-run\`, which writes nothing there, and compare the steps and agents above with \`.toscanini/flow.json\`.
+- If the command lists files to create, update or remove, says that the repository has a different flow, or fails, or if the steps or agents are not the same, the files are not the flow above. Start your answer with that and with what the command said, and tell me to bring the project up to date and ask you again. Until then, judge only what is written here. Name the agents whose instructions or skills are old or missing in the project, and do not judge those texts.
+- A file that it "kept" was changed by hand, and is what runs.
+- The command knows only what reached Studio on this computer. Say in your answer that a change made on the web or on another computer may not be here yet.
+
+Then look at, in the same folder:
 - \`.toscanini/flow.json\` for the instructions and rules of each agent, and \`.toscanini/skills\` for the text of their skills
 - \`.toscanini/runtime/tasks/*/report.md\`, the newest 10, for who joined, why, who rejected and what came back
 - \`toscanini history\` for what got through and was found later
-- the code itself, to check that the technologies and the folders above are right` : "This flow is not of one project, so judge it for any project that would follow it. Read the skills at their links."}
+- the code itself, to check that the technologies and the folders above are right` : "This flow is not of one project, so judge it for any project that would follow it. Read the skills at their links. The instructions of the agents are not here, so do not judge them."}
 
 Then tell me, with the evidence of each point (the task, the file or the line of the skill):
 1. Who joins for nothing, and who is missing. Compare why each one joined with what the task changed.
