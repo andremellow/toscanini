@@ -39,7 +39,7 @@ textarea { display: block; width: 100%; padding: 9px 11px; resize: vertical; }
 .chip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
 .chip.agent { height: 34px; padding: 0 13px 0 7px; border-radius: 17px; }
 .chip.dashed { border-style: dashed; cursor: grab; }
-select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
+select.chip.add, input.chip.add { height: 28px; max-width: 190px; border-style: dashed; } input.chip.add { width: 150px; padding: 0 10px; border-radius: 14px; }
 .badge { flex: none; height: 20px; padding: 0 8px; border-radius: 10px; background: #ffe9a8; font-size: 12px; line-height: 20px; }
 .face { flex: none; display: block; }
 .faces { display: flex; flex-wrap: wrap; gap: 3px 10px; } .faces > span { display: flex; gap: 2px; }
@@ -145,9 +145,10 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .title-link { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; } .title-link:hover { text-decoration: underline; } .from { font-size: 12px; color: var(--quiet); overflow-wrap: anywhere; } .from a { color: inherit; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; } .acts > :first-child { margin-right: auto; } .acts button, .acts select { height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: #ededf0; color: var(--ink); font-size: 12px; font-weight: 500; } .acts select { width: auto; max-width: 172px; }
 .add-skill { display: inline-flex; align-items: center; gap: 7px; height: 30px; margin-top: 8px; padding: 0 12px; border: 1px dashed #fff; border-radius: 15px; background: none; color: #fff; font-size: 13px; }
-.hero select.chip.add { border: 1px dashed #fff !important; background: transparent; color: #fff; } .hero select.chip.add option { color: var(--ink); }
+.hero :is(select, input).chip.add { border: 1px dashed #fff !important; background: transparent; color: #fff; } .hero select.chip.add option { color: var(--ink); } .hero input.chip.add::placeholder { color: #fff; opacity: 1; }
 .on-color { background: #fff; color: var(--ink); border-color: #fff; }
 .fields { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 6px 10px; align-items: center; margin-top: 14px; } .fields > select, .fields > input { width: 100%; }
+.skill-row { grid-template-columns: minmax(0, 1fr); } .fields .chips { min-width: 0; } .fields .chip svg { flex: none; } .fields .chip { max-width: 100%; height: auto; min-height: 28px; padding-block: 3px; overflow-wrap: anywhere; text-align: left; } .fields input.chip.add { height: 28px; }
 .fields .wide { grid-column: 1 / -1; margin-top: 6px; font-size: 13px; } .fields .chips > span { margin-right: 4px; }
 .on-hero-chip { border-color: #fff; background: transparent; color: #fff; } .on-hero-chip[aria-pressed="false"] { border-style: dashed; opacity: 0.85; text-decoration: line-through; } .on-hero-chip[aria-pressed="true"] { border-color: #fff; background: #fff; color: var(--ink); }
 .moves { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; } .moves button { height: 32px; padding: 0 12px; border: 1px solid #fff; border-radius: 16px; background: none; color: #fff; font-size: 13px; }
@@ -164,7 +165,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .teammate { align-self: start; overflow: hidden; border-radius: 16px; } .teammate .hero { padding: 22px 24px; } .teammate .below { min-height: 340px; padding: 18px 24px 26px; } .teammate .panel-foot { position: static; }
 .grow { flex: 1; } .hero input.about-line { width: 100%; height: 28px; margin-left: -6px; padding: 2px 6px; background: transparent; color: #fff; } .hero input.about-line::placeholder { color: #fff; } .hero input.about-line:hover, .hero input.about-line:focus { background: rgb(0 0 0 / 0.16); }
 .works { margin-top: 16px; } .works > p:first-child { margin-bottom: 4px; } .works ul { list-style: none; } .works li a, .works span a { font-weight: 600; }
-.memory { margin-top: 12px; } .memory textarea { margin-bottom: 8px; } .memory ul { display: grid; gap: 6px; list-style: none; } .memory li { padding: 10px 14px; border-radius: 12px; background: #fff; } .memory li p { white-space: pre-wrap; overflow-wrap: anywhere; } .memory li .row { gap: 4px 14px; margin-top: 4px; } .memory > .quiet { margin-top: 14px; }
+.request { margin-top: 12px; } .memory { margin-top: 12px; } .memory textarea { margin-bottom: 8px; } .memory ul { display: grid; gap: 6px; list-style: none; } .memory li { padding: 10px 14px; border-radius: 12px; background: #fff; } .memory li p { white-space: pre-wrap; overflow-wrap: anywhere; } .memory li .row { gap: 4px 14px; margin-top: 4px; } .memory > .quiet { margin-top: 14px; }
 .theirs { margin: 0 0 8px; padding: 10px 14px; border-radius: 12px; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--mono); } .rule .level { flex: none; padding-right: 8px; font-size: 13px; font-weight: 600; } .below .theirs ~ .tall { height: 200px; }
 
 .dialog { margin-top: calc(5 * var(--vh)); width: min(580px, calc(100 * var(--vw) - 32px)); max-height: calc(90 * var(--vh)); padding: 20px; border: 0; border-radius: 18px; color: var(--ink); box-shadow: 0 18px 50px rgb(0 0 0 / 0.22); overflow-y: auto; } .dialog.wide { width: min(680px, calc(100 * var(--vw) - 32px)); } .dialog::backdrop { background: rgb(20 20 22 / 0.28); }
@@ -254,7 +255,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 @media (max-width: 700px) {
   input:not([type="checkbox"], [type="file"]), select, textarea, .mono { font-size: 16px !important; } /* below 16px, an iPhone zooms in on every field */
   input:not([type="checkbox"], [type="file"]), select, .solid, .outline, .blue, .danger, .pill, .on-hero { height: 44px; } .pill, .solid, .outline, .blue { border-radius: 22px; }
-  .chip, .chip.agent, select.chip.add { height: 40px; border-radius: 20px; } .link { display: inline-flex; align-items: center; min-height: 40px; } .hero input.name { height: 44px; font-size: 20px !important; } .hero input.about-line { height: 40px; } .examples .chip { min-height: 40px; } select.chip.add { max-width: 240px; } .round { width: 44px; height: 44px; border-radius: 22px; }
+  .fields .chip, .fields input.chip.add { min-height: 40px; } .chip, .chip.agent, select.chip.add, input.chip.add { height: 40px; border-radius: 20px; } .link { display: inline-flex; align-items: center; min-height: 40px; } .hero input.name { height: 44px; font-size: 20px !important; } .hero input.about-line { height: 40px; } .examples .chip { min-height: 40px; } select.chip.add { max-width: 240px; } .round { width: 44px; height: 44px; border-radius: 22px; }
   .switch { min-height: 44px; } .switch input { width: 46px; height: 28px; border-radius: 14px; } .switch input::after { width: 24px; height: 24px; border-radius: 12px; } .switch input:checked::after { left: 20px; }
   .check input { flex: none; width: 24px; height: 24px; }
   .box .mode { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 13px; } .box .your-ok { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 13px; } .box .fill { height: 44px; }
@@ -268,7 +269,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
   .clear { position: fixed; z-index: 1; background: rgb(0 0 0 / 0.35); color: #fff; } .who { padding-right: 44px; }
   .picker :is(.choices, .chips) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .picker :is(.choices, .chips) > * { flex: none; } .find { flex-wrap: wrap; } .find label:first-child { flex: 1 0 100%; } .find label { flex: 1 1 40%; } .in-page .chip { height: 40px; border-radius: 20px; }
   .picker:not(.in-page) { grid-template-columns: minmax(0, 1fr); height: calc(60 * var(--dvh)); } .picker:not(.in-page) .browse-top { grid-template-columns: minmax(0, 1fr); gap: 8px; } .browse-one, .reading > :is(.browse-top, .browse-list, .problem) { display: none; } .reading > .browse-one { display: block; padding: 12px; } .to-list { display: inline-flex; } .reads { padding: 14px 16px; }
-  .skill-row .off { width: 40px; height: 40px; } .skill-row > div:first-of-type { padding-right: 44px; } .title-link { min-height: 40px; font-size: 16px; } .acts button, .acts select { height: 40px; padding: 0 12px; font-size: 13px; } .acts > :first-child:is(select) { flex: 1 0 100%; max-width: none; } .add-skill { height: 44px; padding: 0 18px; border-radius: 22px; } .moves button { height: 44px; padding: 0 16px; border-radius: 22px; }
+  .skill-row .off { width: 40px; height: 40px; } .skill-row > div:first-of-type { padding-right: 44px; } .title-link { min-height: 40px; font-size: 16px; } .acts button, .acts select { height: 40px; padding: 0 12px; font-size: 13px; } .acts > :first-child:is(select) { flex: 1 1 100%; max-width: none; } .add-skill { height: 44px; padding: 0 18px; border-radius: 22px; } .moves button { height: 44px; padding: 0 16px; border-radius: 22px; }
   .rule { flex-wrap: wrap; } .rule select { width: 112px; height: 40px; border-radius: 20px; } .face-button small { padding: 4px 0; }
   .history > section { min-height: calc(100 * var(--dvh)); } .length { display: none; } .who-ran :is(th, td) { padding-right: 10px; white-space: normal; }
   .teammate .hero { padding: 20px 16px; } .teammate .below { padding: 16px; }

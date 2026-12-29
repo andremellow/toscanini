@@ -250,6 +250,17 @@ test("an answer that came with a pull is known on both sides, so the next change
   assert.equal(known(saved(here))[0]["/"], "make all");
 });
 
+test("a dry run shows that an instruction in Studio is newer, which \"Validate my flow\" relies on", () => {
+  const here = started(small(), PLACES), flow = () => read(here.root, ".toscanini/flow.json"), before = flow();
+  assert.match(here.ok("update", "--dry-run"), /This project is up to date/);
+  inStudio(here, (project) => ({ changes: { ...project.changes, agents: { ...project.changes.agents, dev: { instructions: "Use tabs." } } } }));
+  assert.match(here.ok("update", "--dry-run"), /update \.toscanini\/flow\.json/);
+  assert.equal(flow(), before);
+  here.ok("update");
+  assert.match(flow(), /Use tabs\./);
+  assert.match(here.ok("update", "--dry-run"), /This project is up to date/);
+});
+
 test("a dry run writes nothing in Studio, and init keeps the command of Studio", () => {
   const here = started(small(), PLACES);
   inFiles(here, (flow) => { flow.tests.push({ dir: "web/", command: "web-tests" }); });

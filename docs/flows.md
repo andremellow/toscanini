@@ -123,6 +123,14 @@ Still up to the coding agent, or the person:
 
 Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps its steps and who joins them. Its agents always read their newest text, and an agent that the flow does not have anymore stays in the project, with its skill, until no open task needs it: the next task or update after that removes it. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
 
+## Validate my flow
+
+"Validate my flow", above the flow in Studio, writes a request for your own coding agent. Copy it and paste it in a conversation in the project's folder. It carries the steps, who joins when and the skills, and asks the agent to read the instructions, the skills and the reports of the last tasks. The agent then says who joined for nothing, who is missing, which skills do not fit and what makes the flow slow, with at most five changes.
+
+What you change in Studio reaches the project with the next task or `toscanini update`. So the request asks the agent to run `toscanini update --dry-run` first, which writes nothing in the project. When the project does not have this flow yet, the agent says so and does not judge the old texts: run `toscanini update` and ask again. A change made on the web or on another computer counts after it reached Studio on this one.
+
+Toscanini calls no AI for this, and nothing changes by itself: you change what you want in Studio. The request leaves out your instructions and commands, and the folder of the project on your computer.
+
 ## Finding a skill
 
 Ask your coding agent for a skill for one of the agents, like "is there a skill for our Swift tests?". It runs `toscanini skills search`, compares what each skill of the community list does, its license and its scripts, and suggests one with a reason. Nothing is added until you do it in Studio: open the agent, press "Pick a skill" or "Add another skill", find it in Community and press "Use this skill". It reaches the project with the next task or `toscanini update`.

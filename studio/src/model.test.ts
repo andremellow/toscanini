@@ -5,7 +5,7 @@ import complete from "../data/default-flow.json";
 import small from "../data/small-team-flow.json";
 import community from "../data/community-flows.json";
 import { labelsOf } from "./labels";
-import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -428,5 +428,62 @@ describe("before and after", () => {
   it("joins two steps with what both had", () => {
     const twice = patchStep(flow, "qa", { name: "Build", before: { text: "b" }, after: { tests: true, check: "x" } }), one = find(joinSteps(twice, "Build"), "build");
     expect([one.before, one.after]).toEqual([{ text: "b" }, { tests: true, check: "x" }]);
+  });
+});
+
+describe("technologies by any name", () => {
+  it("keeps what somebody types, and knows the ready ones by name", () => {
+    expect(["Go", " next.js ", ".NET", "Gleam", "C#", "C++", "F#", "COBOL 85", "Ação", "--", "react-native", "React Native"].map(techId)).toEqual(["go", "nextjs", "dotnet", "gleam", "c-sharp", "c-plus-plus", "f-sharp", "cobol-85", "acao", "", "react-native", "react-native"]);
+    expect(["Node.js", "NodeJS", "Vue.js", "React.js", "reactnative", "Next JS", "next", "Golang", "Angular.js", "constructor", "REST"].map(techId)).toEqual(["node", "node", "vue", "react", "react-native", "nextjs", "nextjs", "go", "angular", "constructor", "rest-api"]);
+    expect(techName("constructor")).toBe("constructor");
+    expect(["/a/shop/api/", "/a/shop", "/a/shopping", "api/", " "].map((dir) => insideOf("/a/shop/", dir))).toEqual(["api/", "/", "/a/shopping", "api/", "/"]);
+    expect(techChoices([{ areas: [{ dir: "/", technology: "gleam" }, { dir: "a/", technology: "other" }, { dir: "b/", technology: "go" }] }]).slice(0, 3)).toEqual(["gleam", "go", "laravel"]);
+    expect(techChoices([])).not.toContain("other");
+    expect(whenChoices([], { skill: { id: "a", title: "A", source: "github" }, for: "" }, ["gleam"])).toEqual(["", "gleam"]);
+  });
+  it("says when a skill is for one technology and the agent joins for any, and when nobody is for one the project has", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const }), catalog = [{ id: "swift", technologies: ["swift"] }, { id: "any", technologies: [] }];
+    const flow = (agent: Partial<ReturnType<typeof newAgent>>) => ({ ...starter as unknown as Flow, bench: [], steps: [{ id: "review", name: "Review", kind: "review" as const, mode: "together" as const, agents: [{ ...newAgent(starter as unknown as Flow, "Ana", {}), ...agent }] }] });
+    const texts = (agent: Partial<ReturnType<typeof newAgent>>, technologies: string[] | null) => techNotes(flow(agent), technologies, catalog).map(({ text }) => text);
+    expect(texts({ skill: skill("swift") }, null)).toEqual(["Ana follows only skills for Swift, and joins for any technology"]);
+    expect(texts({ skill: skill("swift") }, ["swift", "gleam"])).toEqual(["Ana follows only skills for Swift, and joins for any technology"]);
+    expect(texts({ skill: skill("swift") }, ["swift"])).toEqual([]);
+    expect(texts({ skill: skill("swift"), when: { technologies: ["swift"] } }, ["swift", "gleam", "other"])).toEqual(["Nobody in this flow is for gleam, which this project has"]);
+    // A skill for one it was set to, away from the project, and one that never counts because its agent stays out.
+    expect(texts({ skills: { vue: skill("any") } }, ["react"])).toEqual(["Ana follows only skills for Vue, and joins for any technology", "Nobody in this flow is for React, which this project has"]);
+    expect(texts({ when: { technologies: ["react"] }, skills: { gleam: skill("any") } }, ["gleam"])).toEqual(["Nobody in this flow is for gleam, which this project has"]);
+    // What the catalog says of a skill counts, so one for Swift covers Swift.
+    expect(techNotes({ ...flow({ skill: skill("swift") }), steps: [...flow({ skill: skill("swift") }).steps, ...flow({ when: { technologies: ["go"] } }).steps] }, ["swift", "go"], catalog).map(({ text }) => text)).toEqual(["Ana follows only skills for Swift, and joins for any technology"]);
+    for (const fine of [{ skill: skill("any") }, { skill: skill("unknown") }, {}, { skill: skill("any"), skills: { gleam: skill("swift") } }]) expect(texts(fine, ["gleam"])).toEqual([]);
+  });
+});
+
+describe("the request to validate a flow", () => {
+  it("says every step and agent as it is, asks to change nothing, and points to the project only when there is one", () => {
+    const home = { name: "Shop", path: "/Users/ana/shop", areas: [{ dir: "api/", technology: "gleam" }, { dir: "/", technology: "other" }] }, text = validationRequest(flow, home);
+    for (const step of flow.steps) for (const agent of step.agents) expect(text).toContain(`   - ${agent.name}`);
+    expect(text).toMatch(/Designer\. Joins: if screens change/);
+    expect(text).toMatch(/Developer, changes code\. Joins: always/);
+    const one = flow.steps[0].agents[0], picking = validationRequest({ ...flow, steps: [{ ...flow.steps[0], mode: "pick-one", agents: [{ ...one, name: "Any", when: {} }, { ...one, name: "Swifty", when: { technologies: ["swift"] } }] }] }, { ...home, areas: [{ dir: "/Users/ana/shop/api", technology: "go" }] });
+    expect(picking).toMatch(/Any.*Joins: where nobody more specific fits/);
+    expect(picking).toMatch(/Swifty.*Joins: if Swift\./);
+    expect(picking).toContain("by folder: api Go.");
+    expect(text).toContain("do not change files, flows or settings");
+    expect(text).toContain("Technologies, by folder: api/ gleam.");
+    expect(text).toContain(".toscanini/runtime/tasks/*/report.md");
+    // The files of the project can be older than the flow in Studio, so the agent checks before it reads them.
+    expect(text.indexOf("toscanini update --dry-run")).toBeGreaterThan(0);
+    expect(text.indexOf("toscanini update --dry-run")).toBeLessThan(text.indexOf("Then look at"));
+    expect(text).toContain("do not judge those texts");
+    // It can be pasted anywhere, so it has no folder of this computer.
+    expect(text).not.toContain("/Users/ana");
+    const checked = validationRequest({ ...flow, steps: flow.steps.map((step, at) => (at ? step : { ...step, after: { tests: true, check: "KEY=abc run" } })) }, home);
+    expect(checked).toContain("after it, the project's tests and a command");
+    expect(checked).not.toContain("KEY=abc");
+    const alone = validationRequest({ ...flow, name: "One\nTwo" }, null);
+    expect(alone).toContain('flow "One Two".');
+    expect(alone).not.toContain("runtime/tasks");
+    expect(alone).not.toContain("toscanini update");
+    expect(alone).toContain("The instructions of the agents are not here");
   });
 });
