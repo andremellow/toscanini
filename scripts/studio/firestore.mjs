@@ -8,6 +8,9 @@ const VERSION = Symbol("when Firestore last wrote it");
 const encode = (value) => ({ fields: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, item === null ? { nullValue: null } : Number.isInteger(item) ? { integerValue: String(item) } : { stringValue: item }])) });
 const decode = ({ fields = {}, updateTime }) => ({ ...Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, "nullValue" in item ? null : "integerValue" in item ? Number(item.integerValue) : item.stringValue])), [VERSION]: updateTime });
 
+/** A folder at the top, or one in a document. */
+const partsOf = (folder) => { const at = folder.lastIndexOf("/"); return { parent: at < 0 ? "" : `/${folder.slice(0, at)}`, collectionId: folder.slice(at + 1) }; };
+
 /** The JSON of a service account, in base64 as it is kept in the environment. The message never repeats what was in it. */
 export function readCredentials(text) {
   let given;
@@ -68,13 +71,12 @@ export function firestoreDrive({ project, email, key, apiKey = "", emulator = ""
       return answer !== null;
     },
     async after(folder, since) {
-      const [parent, collectionId] = [folder.slice(0, folder.lastIndexOf("/")), folder.slice(folder.lastIndexOf("/") + 1)];
-      const rows = await ask(`/${parent}:runQuery`, { structuredQuery: { from: [{ collectionId }], where: { fieldFilter: { field: { fieldPath: "seq" }, op: "GREATER_THAN", value: { integerValue: String(since) } } }, orderBy: [{ field: { fieldPath: "seq" } }] } });
+      const { parent, collectionId } = partsOf(folder), rows = await ask(`${parent}:runQuery`, { structuredQuery: { from: [{ collectionId }], where: { fieldFilter: { field: { fieldPath: "seq" }, op: "GREATER_THAN", value: { integerValue: String(since) } } }, orderBy: [{ field: { fieldPath: "seq" } }] } });
       return rows.flatMap((row) => (row.document ? [decode(row.document)] : []));
     },
-    /** The documents of a folder at the top where a text is this one, each with its `id`. */
+    /** The documents of a folder where a text is this one, each with its `id`. */
     async where(folder, field, value) {
-      const rows = await ask(":runQuery", { structuredQuery: { from: [{ collectionId: folder }], where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } } } });
+      const { parent, collectionId } = partsOf(folder), rows = await ask(`${parent}:runQuery`, { structuredQuery: { from: [{ collectionId }], where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } } } });
       return rows.flatMap((row) => (row.document ? [{ ...decode(row.document), id: row.document.name.split("/").at(-1) }] : []));
     },
   };

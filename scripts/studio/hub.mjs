@@ -3,9 +3,9 @@
 // A page can listen to the number of its own account, and nothing else: that is how it knows, without asking, that there is news.
 
 import { randomBytes } from "node:crypto";
-import { keepAround } from "./flow.mjs";
+import { isId, keepAround } from "./flow.mjs";
 import { createLimit, sizeOf } from "./limits.mjs";
-import { sharedText } from "./runs.mjs";
+import { LARGEST, RECORDS, sharedText } from "./runs.mjs";
 
 // Anyone can make an account, so each one has a size (sizeOf in limits.mjs). Nobody working normally gets near it.
 const MOST_THINGS = 2000, MOST_BYTES = 10 * 1024 * 1024;
@@ -13,7 +13,10 @@ const MOST_THINGS = 2000, MOST_BYTES = 10 * 1024 * 1024;
 const MARKS_PER_THING = 10;
 // Everyone shares what Firebase gives in a day, so one account cannot use it all.
 const DAY = 24 * 60 * 60_000, READS = 15_000, WRITES = 5000, STRANGERS = 10_000;
-const MOST_COMPUTERS = 20;
+const MOST_COMPUTERS = 20, MOST_KEYS = 5;
+// A key only adds to the history, and nobody would take out what is too much of it. So each one keeps this many, none larger
+// than LARGEST: 1.7 MB at most, and five of them leave 1.5 MB to the person. They also have a day of their own, so the person can always go on.
+const KEPT = { run: 60, miss: 100 }, KEYS = 5000;
 // A little more than a page may listen with one pass.
 const PASS = 65 * 60_000;
 /** A version that does not know what comes before and after a step saves without it. Here is the last one that had it, so here it goes back. */
@@ -21,12 +24,25 @@ function keptWhole(kind, saved, body) {
   if (!body || !/"around":true|"tests":\[|"out":\{/.test(saved ?? "")) return body;
   try { const given = JSON.parse(body), kept = keepAround(kind, JSON.parse(saved), given); return kept === given ? body : JSON.stringify(kept); } catch { return body; }
 }
+/** Whether a record only got another mark of a no to the texts (`taken` in runs.mjs), and everything else in it is as it was. */
+function onlyMarked(kind, saved, body) {
+  if (!Object.hasOwn(RECORDS, kind) || !saved || !body) return false;
+  const rest = (text) => JSON.stringify({ ...JSON.parse(text), taken: undefined });
+  try { return rest(saved) === rest(body); } catch { return false; }
+}
+/** The body a key writes in place of `saved`, with the mark that is there: some computer may still have to hear it. */
+function withMark(saved, body) {
+  const { taken } = JSON.parse(saved);
+  return taken ? JSON.stringify({ ...JSON.parse(body), taken }) : body;
+}
+/** The number a record got when what it says was written. A mark that came later changes `seq`, and `wrote` still has this one. */
+const writtenAt = ({ seq, wrote }) => wrote ?? seq;
 const alive = (thing) => !!thing && thing.body !== null;
 
 /** One number per account orders everything. `drive` reads and writes documents, all of a write or none of it. */
-export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BYTES, reads = READS, writes: writesADay = WRITES, strangersADay = STRANGERS } = {}) {
+export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BYTES, reads = READS, writes: writesADay = WRITES, strangersADay = STRANGERS, keysADay = KEYS } = {}) {
   const place = (account) => `accounts/${account}`, thing = (account, { kind, id }) => `${place(account)}/things/${kind}:${id}`;
-  const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), strangers = createLimit(strangersADay, DAY);
+  const mayRead = createLimit(reads, DAY), mayWrite = createLimit(writesADay, DAY), mayAdd = createLimit(keysADay, DAY), strangers = createLimit(strangersADay, DAY);
   // The page with the computers always opens, also when one of them used up the day.
   const own = createLimit(300, DAY);
   const closings = createLimit(5, DAY);
@@ -44,6 +60,25 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
   /** What was asked by a visit or a computer from before the account was deleted does not count for the one that starts after it. */
   function stillOpen(account, counter, born) { if (seen(account, counter)?.closed >= born) throw Object.assign(new Error("This account was deleted"), { stale: true }); }
   const bornOf = ({ born, at }) => born ?? Date.parse(at);
+  /** The numbers of an account while things go in, one after the other. `things` counts every document, and `gone` the ones that are only
+      the mark of something deleted. `copy` tells this shared copy from another one that starts over with the same numbers. */
+  function countingFrom(counter) {
+    let { seq = 0, things = 0, gone = 0, bytes = 0 } = counter ?? {};
+    const copy = counter?.copy ?? randomBytes(9).toString("base64url");
+    return {
+      now: () => ({ seq, things, gone, bytes, copy }),
+      /** The document to write in place of `saved`, so many numbers further, or nothing when it does not fit. */
+      put({ kind, id, body, at }, saved, further = 1) {
+        const change = { body }, more = sizeOf(kind, body) - sizeOf(kind, saved?.body), isNew = alive(change) && !alive(saved);
+        // Making room always works, also in an account that is already over.
+        if ((more > 0 && bytes + more > mostBytes) || (isNew && things - gone >= mostThings) || (!saved && things >= mostThings * MARKS_PER_THING)) return null;
+        // What was saved before agents and steps counted took less than it gives back now.
+        seq += further; bytes = Math.max(0, bytes + more); things += saved ? 0 : 1;
+        gone = Math.max(0, gone + (alive(change) ? 0 : 1) - (saved && !alive(saved) ? 1 : 0));
+        return { kind, id, seq, body, ...(body === null && at ? { at } : {}) };
+      },
+    };
+  }
   return {
     /** Takes what changed in one place and answers with all that came after `since`. A change is only taken when it was made
         on the version that is here (`base`): the others come back in the answer, for that place to settle. What does not fit
@@ -52,7 +87,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
     async exchange(account, since, given, { whole = false, born } = {}) {
       // No text of a task is written without the yes of the person, also when a computer sends it. One from before is not given out.
       const changes = given.map((change) => ({ ...change, body: sharedText(change.kind, change.body, account) }));
-      const giveOut = (item) => { try { return { ...item, body: sharedText(item.kind, item.body, account) }; } catch { return { ...item, body: "{}" }; } };
+      const giveOut = ({ wrote, ...item }) => { try { return { ...item, body: sharedText(item.kind, item.body, account) }; } catch { return { ...item, body: "{}" }; } };
       const done = [], refused = [], full = [];
       let latest = null, copy, stored = false;
       for (let attempt = 0; changes.length; attempt += 1) {
@@ -60,32 +95,25 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
         if (!mayRead(account, 1 + changes.length)) throw enough();
         const [counter, ...now] = await drive.read([place(account), ...changes.map((change) => thing(account, change))]);
         stillOpen(account, counter, born);
-        const writes = [];
-        // `things` counts every document, and `gone` the ones that are only the mark of something deleted.
-        // `copy` tells this shared copy from another one that starts over with the same numbers.
-        let { seq = 0, things = 0, gone = 0, bytes = 0 } = counter ?? {};
-        copy = counter?.copy ?? randomBytes(9).toString("base64url");
+        const writes = [], counting = countingFrom(counter);
+        copy = counting.now().copy;
         changes.forEach((change, at) => {
-          const { kind, id, base, body, at: when } = change, saved = now[at];
+          const { kind, id, base, body } = change, saved = now[at];
           if (saved && saved.body === body) { done.push({ kind, id, seq: saved.seq }); return; }
           if ((saved?.seq ?? 0) !== base) { refused.push(saved ?? { kind, id, seq: 0, body: null }); return; }
-          const kept = keptWhole(kind, saved?.body, body), more = sizeOf(kind, kept) - sizeOf(kind, saved?.body), isNew = alive(change) && !alive(saved);
-          // Making room always works, also in an account that is already over.
-          if ((more > 0 && bytes + more > mostBytes) || (isNew && things - gone >= mostThings) || (!saved && things >= mostThings * MARKS_PER_THING)) { full.push({ kind, id }); return; }
-          // What was saved before agents and steps counted took less than it gives back now.
-          seq += 1; bytes = Math.max(0, bytes + more); things += saved ? 0 : 1;
-          gone = Math.max(0, gone + (alive(change) ? 0 : 1) - (saved && !alive(saved) ? 1 : 0));
-          done.push({ kind, id, seq });
-          // Whoever sent it does not have this one yet, so it is the next.
-          if (kept !== body) seq += 1;
-          writes.push([thing(account, change), { kind, id, seq, body: kept, ...(body === null && when ? { at: when } : {}) }]);
+          const kept = keptWhole(kind, saved?.body, body), item = counting.put({ ...change, body: kept }, saved, kept === body ? 1 : 2);
+          if (!item) { full.push({ kind, id }); return; }
+          // Taking the texts out marks every record, and the ones a key added stay its own.
+          if (onlyMarked(kind, saved?.body, kept)) item.wrote = writtenAt(saved);
+          // Whoever sent it does not have the one that goes back in, so that one is the next.
+          writes.push([thing(account, change), item]); done.push({ kind, id, seq: kept === body ? item.seq : item.seq - 1 });
         });
-        if (whole && (refused.length || full.length)) { done.length = writes.length = 0; seq = counter?.seq ?? 0; }
-        latest = seq; stored = !!counter?.copy || !!writes.length;
+        if (whole && (refused.length || full.length)) done.length = writes.length = 0;
+        latest = writes.length ? counting.now().seq : counter?.seq ?? 0; stored = !!counter?.copy || !!writes.length;
         if (!writes.length) break;
         if (!mayWrite(account, 1 + writes.length)) throw enough();
         // The counter is written with the rest, and only if nobody else wrote it meanwhile. So two places never get the same number.
-        if (await drive.write([[place(account), { ...counter, seq, things, gone, bytes, copy }, counter], ...writes])) break;
+        if (await drive.write([[place(account), { ...counter, ...counting.now() }, counter], ...writes])) break;
         if (attempt === 5) throw new Error("Too many changes at the same time. Try again");
       }
       if (latest !== null && copy !== undefined && !stored) copy = undefined;
@@ -101,20 +129,95 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
     async computer(mark, known = false) {
       if (!known && !strangers("")) throw new Error("Too many computers are knocking today. Try again later");
       const found = (await drive.read([`computers/${mark}`]))[0];
-      if (found?.account) { mayRead(found.account); if (!known) strangers("", -1); }
+      // What a key costs is never taken from the day of the person.
+      if (found?.account) { (found.project === undefined ? mayRead : mayAdd)(found.account); if (!known) strangers("", -1); }
       return found?.account ? found : null;
     },
+    /** Whether the keys of an account may still ask today. */
+    keysOpen: (account) => mayAdd(account, 0),
+    /** The projects of an account, for the person to choose one. Nothing when the reads of the day are used up. */
+    async projects(account) {
+      if (!mayRead(account)) return null;
+      const found = await drive.where(`${place(account)}/things`, "kind", "project");
+      mayRead(account, found.length);
+      return found.filter(alive).map(({ id, body }) => ({ id: id.slice("project:".length), name: JSON.parse(body).name })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    /** One of them, `{ id, name }`, or nothing when it is not there. */
+    async project(account, id) {
+      if (!isId(id)) return null;
+      if (!mayRead(account)) throw enough();
+      const [found] = await drive.read([thing(account, { kind: "project", id })]);
+      return alive(found) ? { id, name: JSON.parse(found.body).name } : null;
+    },
+    /** Adds what a key sent, each `{ kind, name, date, body }`, and answers with one word for each: `kept`, `left` when it will never go in as
+        it is, or `later` when there is no room now. The record of the key says what it added (`kept`), with the number each one got. When what
+        is there was written with another number (`writtenAt`), somebody else wrote it, and the key does not touch it anymore. A mark of a no
+        to the texts does not count as that, and stays on whatever the key writes there.
+        When it has all it may keep, a new one takes the place of its oldest. Nothing is deleted for it: a computer would keep what was
+        deleted, and bring it back. */
+    async add(mark, account, given) {
+      const no = (status, message) => Object.assign(new Error(message), { status }), path = `computers/${mark}`, spend = (cost) => { if (!mayAdd(account, cost)) throw no(429, "The keys of this account did too much today. It goes on by itself in a while"); };
+      // The newest first, so none takes the place of another one that came with it.
+      const order = given.map((item, at) => ({ ...item, at })).sort((a, b) => b.date - a.date);
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        spend(2);
+        const [counter, key] = await drive.read([place(account), path]);
+        if (key?.account !== account) throw no(401, "This key was cancelled");
+        stillOpen(account, counter, bornOf(key));
+        let list = JSON.parse(key.kept);
+        const find = ({ kind, name }) => list.find((entry) => entry.kind === kind && entry.name === name);
+        const reading = [...new Set(order.flatMap((item) => find(item) ?? []))];
+        spend(1 + reading.length);
+        // Read after the counter: whatever changes from here on changes the counter too, and then nothing is written.
+        const [project, ...documents] = await drive.read([{ kind: "project", id: key.project }, ...reading].map((item) => thing(account, item)));
+        if (!alive(project)) throw no(410, "The project of this key is not in the account anymore");
+        const now = new Map(reading.map((entry, at) => [entry, documents[at]])), mine = async (entry) => {
+          if (!now.has(entry)) { spend(1); now.set(entry, (await drive.read([thing(account, entry)]))[0]); }
+          const saved = now.get(entry); return alive(saved) && writtenAt(saved) === entry.seq ? saved : null;
+        };
+        const counting = countingFrom(counter), writes = new Map(), words = [];
+        for (const { kind, name, date, body, at } of order) {
+          const before = find({ kind, name });
+          let entry = before, saved = before && await mine(before);
+          if (sizeOf(kind, body) > LARGEST[kind]) { words[at] = "left"; continue; }
+          if (saved && saved.body === withMark(saved.body, body)) { words[at] = "kept"; continue; }
+          if (before && (!saved || RECORDS[kind].ahead(JSON.parse(saved.body), JSON.parse(body)))) { words[at] = "left"; continue; }
+          while (!before && !saved) {
+            const all = list.filter((other) => other.kind === kind).sort((a, b) => a.date - b.date);
+            if (all.length < KEPT[kind]) break;
+            [entry] = all;
+            if (entry.date >= date) { words[at] = "left"; break; }
+            saved = await mine(entry);
+            // Somebody else has that record now, so its place is free.
+            if (!saved) list = list.filter((other) => other !== entry);
+          }
+          if (words[at]) continue;
+          const id = saved ? entry.id : `${kind}-${randomBytes(6).toString("hex")}`, item = counting.put({ kind, id, body: saved ? withMark(saved.body, body) : body }, saved), to = thing(account, { kind, id });
+          if (!item) { words[at] = "later"; continue; }
+          const next = { kind, name, id, seq: item.seq, date };
+          list = [...list.filter((other) => other !== entry), next]; now.set(next, item); words[at] = "kept";
+          writes.set(to, [to, item, writes.has(to) ? writes.get(to)[2] : saved]);
+        }
+        if (!writes.size) return words;
+        spend(2 + writes.size);
+        if (await drive.write([[place(account), { ...counter, ...counting.now() }, counter], [path, { ...key, kept: JSON.stringify(list) }, key], ...writes.values()])) return words;
+      }
+      throw no(429, "Too many changes at the same time. Try again");
+    },
     /** Only once: a link that was used never works again, also after its computer was disconnected. Returns what went wrong. */
-    async addComputer(mark, given, born) {
-      const tooMany = "Your account has too many computers. Disconnect one first.", { account } = given, value = { ...given, ...(born ? { born } : {}) };
-      if ((await this.computers(account)).length >= MOST_COMPUTERS) return tooMany;
-      if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark, true))?.account === account ? "" : "This link was already used. Run toscanini login again.";
+    async addComputer(mark, given, born, used = "This link was already used. Run toscanini login again.") {
+      const { account } = given, value = { ...given, ...(born ? { born } : {}) }, isKey = ({ project }) => project !== undefined;
+      const tooMany = (all, more = 0) => (all.length > MOST_COMPUTERS - more ? "Your account has too many computers and keys. Disconnect one first." : isKey(given) && all.filter(isKey).length > MOST_KEYS - more ? `Your account has ${MOST_KEYS} keys already. Disconnect one first.` : "");
+      // One that is already there, as when the button was pressed twice, needs no other place.
+      const all = await this.computers(account), before = tooMany(all, all.some(({ id }) => id === mark) ? 0 : 1);
+      if (before) return before;
+      if (!await drive.write([[`computers/${mark}`, value, null]])) return (await this.computer(mark, true))?.account === account ? "" : used;
       // The account may have been deleted meanwhile, too late for it to see this computer.
       if ((await this.closed(account)) >= born) { await this.removeComputer(mark, account); return "This account was deleted."; }
       // Several at the same moment may all have seen the last free place.
-      if ((await this.computers(account)).length <= MOST_COMPUTERS) return "";
-      await this.removeComputer(mark, account);
-      return tooMany;
+      const after = tooMany(await this.computers(account));
+      if (after) await this.removeComputer(mark, account);
+      return after;
     },
     async computers(account) {
       if (!own(account)) throw enough();
