@@ -10,6 +10,7 @@
 - A click on a ✗, or on any step of a task in History, brings what was said there into sight, also on a wide screen.
 - When several agents recorded exactly the same words, History shows them once, under all their names.
 - Tasks that run in the cloud go to your history by themselves. On the web, in Account, choose a project, press "Make a key" and paste the line in the cloud environment. The key only adds to the history of that project, without titles or texts, and you cancel it like a computer. `docs/web.md` has the details.
+- The community list has one more skill, OpenSpec check: it checks that the finished code matches its OpenSpec change. It needs `openspec` 2.5.0 or later and a project set up with it, and it only advises, so say in the agent's instructions when to reject. OpenSpec proposal, already there, points to the same version of OpenSpec, with the same text as before.
 
 ## 0.11.0
 

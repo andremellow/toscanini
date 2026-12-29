@@ -19,6 +19,8 @@ Use the product, do not review the code. Make a temporary folder with its own Gi
 
 For the command line: do what the task is about, run it again, then run the next command a person would. For the page: open Studio on a free port with that data and use it in a real browser, also with a slow answer. For what is saved or synchronized, open the same account in two windows, change one and look at the other, and try with about a thousand of each thing. If there is no browser here, say so and test the server and the logic instead.
 
+Try everything before you answer, also after something went wrong, and give one list with all of it, so that Build fixes it in one go. Say what you could not try, and why. When the task comes back after you tried it, first try what the person asked for since then, as the first time, also when no file changed. For the rest, check only what you found and what the fix changed, or everything the task changed when your brief says that is not known.
+
 Write what you did and what you saw. Close what you started.
 
 ## Rules that block

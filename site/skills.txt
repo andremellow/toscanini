@@ -50,7 +50,12 @@ CI/CD and automation (ci-cd-and-automation): Sets up build, test and deploy pipe
 OpenSpec proposal (openspec-proposal): Turns an idea into a proposal, a design and a task list that live in the repository.
   for any technology; about OpenSpec; MIT license; no scripts; 73300 stars; by OpenSpec
   Note: Needs the openspec command and a project set up with it.
-  https://github.com/Fission-AI/OpenSpec/blob/148663aed0b3554335c262215d280b2dbbed292d/skills/openspec-propose/SKILL.md
+  https://github.com/Fission-AI/OpenSpec/blob/304d005d68563cf024f029aa65efb3d788fa3a10/skills/openspec-propose/SKILL.md
+
+OpenSpec check (openspec-check): Checks that the finished code matches its OpenSpec change: the tasks, the requirements, the scenarios and the design.
+  for any technology; about OpenSpec; MIT license; no scripts; 73300 stars; by OpenSpec
+  Note: Needs openspec 2.5.0 or later and a project set up with it. It only advises, so say in the agent's instructions when to reject.
+  https://github.com/Fission-AI/OpenSpec/blob/304d005d68563cf024f029aa65efb3d788fa3a10/skills/openspec-verify-change/SKILL.md
 
 Conversation to spec (conversation-to-spec): Turns what you already discussed into a complete spec, with user stories and what is out of scope.
   for any technology; MIT license; no scripts; 358609 stars; by Matt Pocock
