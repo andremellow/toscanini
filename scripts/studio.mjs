@@ -22,7 +22,7 @@ const DEFAULT_PORT = 4400;
 // Where the page waits for news, once the person has an account.
 const LISTENING = "https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com";
 const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
-const STORED = ["flows", "projects", "members", "lessons", "kept", "texts"];
+const STORED = ["flows", "projects", "members", "lessons", "kept", "texts", "suggestions"];
 
 const NOT_SAVED = "This is too large to save";
 /** What went wrong inside is for the log of the server, not for whoever asked. */
@@ -99,9 +99,10 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/lessons": ({ input }) => store.addLesson(input.lesson),
       "PUT /api/lessons/:id": ({ id, input }) => store.saveLesson(id, input.lesson, input.rev),
       "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
+      "PUT /api/suggestions/:id": ({ id, input }) => store.decide(id, input),
     };
 
-    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects", "PUT /api/suggestions/:id"]) delete routes[route];
     // Tasks that run while Studio is open are kept, and go to the account with the rest.
     const keep = () => { try { if (collect(store)) { sync.touch(); sync.now().catch(() => {}); } } catch { /* the next time */ } };
     const timer = web ? null : setInterval(keep, every).unref();

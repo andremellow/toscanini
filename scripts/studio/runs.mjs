@@ -15,6 +15,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
 
+/** What `plain` writes in the place of what it takes out. */
+export const TAKEN_OUT = /\[(?:code(?: left out)?|secret|email|number)\]/g;
 const LEFT_OUT = "[code left out]", BIGGEST = 40_000;
 const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
 
@@ -195,14 +197,27 @@ export function sharedText(kind, text, account) {
   const body = JSON.parse(text);
   return body.texts === markFor(account) ? text : JSON.stringify(bare(kind, body));
 }
+/** The lessons of a problem as this computer knows them. What another place counts as in use is known by its words when they came, and never
+    by its place in the list: two computers may have told other lessons of the same problem. What came without words is only counted, up to what the record says: `counted` has its lessons. */
+function knownLessons(own, other, counted = other) {
+  const all = own.filter(({ text }) => text).map((lesson) => ({ ...lesson })), used = (list, of = () => true) => list.filter((lesson) => lesson.done && of(lesson)).length;
+  for (const { text, done } of other) {
+    const alike = (lesson) => lesson.text === text;
+    if (!done || !text || used(all, alike) >= used(other, alike)) continue;
+    const same = all.find((lesson) => alike(lesson) && !lesson.done);
+    if (same) same.done = true; else all.push({ text, done });
+  }
+  while (used(all) < used(counted)) all.push({ text: "", done: true });
+  return all.slice(0, 40);
+}
 /** A record together with the words this computer has of it. The numbers are the ones of the record, unless the words went further: with
     its own numbers in a tie, each of two computers would answer the other for ever. */
 export function withWords(kind, body, words) {
   if (!words) return body;
   if (RECORDS[kind].ahead(words, body)) return words;
-  if (!body.bare && RECORDS[kind].ahead(body, words)) return body;
+  if (!body.bare && RECORDS[kind].ahead(body, words)) return kind === "miss" ? { ...body, learned: knownLessons(body.learned, words.learned, body.learned) } : body;
   const { bare: _, taken, texts, from, ...numbers } = body, textOf = (list, id) => list.find((one) => one.id === id);
-  if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: body.learned.map(({ done }, at) => ({ text: words.learned[at]?.text ?? "", done })) };
+  if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: knownLessons(words.learned, body.learned) };
   return {
     ...numbers, task: words.task, title: words.title, notes: words.notes, reason: words.reason,
     visits: body.visits.map((visit, at) => {

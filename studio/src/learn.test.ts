@@ -1,0 +1,255 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import starter from "../data/default-flow.json";
+import type { Decision, PastTaskDetail, State, Suggestion, Visit } from "./api";
+import { applyChanges, asMember, clashes, diff, dressProject, findAgent, follow, patchAgent, removeAgent, type Flow, type Member, type Project, type SavedFlow } from "./model";
+
+vi.stubGlobal("matchMedia", () => ({ matches: false }));
+/** There is no browser here. `given` is what the server would have answered, for the states that start as null or as an empty list, in their
+    order. `play` keeps the state of one component between its drawings, so a test can press its buttons. */
+const given = { nulls: [] as unknown[], lists: [] as unknown[] }, play = { on: false, at: 0, kept: [] as unknown[] };
+vi.mock("react", async (original) => {
+  const real = await original<typeof import("react")>();
+  const kept = (first: unknown) => { const at = play.at++; if (!(at in play.kept)) play.kept[at] = first; return at; };
+  return {
+    ...real,
+    useSyncExternalStore: (hear: () => () => void, read: () => unknown) => real.useSyncExternalStore(hear, read, read),
+    useRef: (first: unknown) => { if (!play.on) return real.useRef(first); const at = kept({ current: first }); return play.kept[at]; },
+    useState: (first: unknown) => {
+      if (play.on) { const at = kept(typeof first === "function" ? first() : first); return [play.kept[at], (next: unknown) => { play.kept[at] = typeof next === "function" ? next(play.kept[at]) : next; }]; }
+      const seed = first === null ? given.nulls : Array.isArray(first) && !first.length ? given.lists : [];
+      return real.useState(seed.length ? seed.shift() : first);
+    },
+  };
+});
+const { createLook, decided, decideInOrder, Learn, learner, One, ToDecide, whatToLearn } = await import("./Learn");
+const { History } = await import("./History");
+beforeEach(() => { Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [] }); });
+
+const flow = starter as unknown as Flow, NONE = { agents: {}, added: [] };
+const visit = (verdict: "approve" | "reject"): Visit => ({ step: "review", state: "passed", worked: 0, waited: 0, out: [], answers: [], agents: [{ id: "code-review", verdict, accepted: false, seen: true, text: "", took: 0 }] });
+const detail = (more: Partial<PastTaskDetail> = {}): PastTaskDetail => ({ id: "t-1", project: "shop", title: "Login", type: "", status: "finished", started: "2026-12-28", finished: "2026-12-28", marks: [], flow, visits: [visit("reject")], notes: [], reason: "", learn: "ask", ...more });
+const item = (id: string, more: Partial<Suggestion> = {}): Suggestion => ({ id, project: "shop", task: "t-1", title: "Login", agent: "code-review", name: "Code review", face: "cat", color: "#112233", text: `Lesson ${id}`, why: "It happened", at: "2026-12-28", state: "waiting", used: "", now: null, problem: false, ...more });
+const project = (more: Partial<Project> = {}): Project => ({ id: "shop", rev: 1, name: "Shop", path: "", areas: [], types: null, flow: "f", base: flow, changes: NONE, ...more });
+const state = (more: Partial<State> = {}) => ({ projects: [project()], flows: [] as SavedFlow[], members: [] as Member[], sync: { on: false, changed: 0, problem: "", retry: false }, ...more }) as State;
+const onDecide = async () => {};
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("a task whose texts stayed where it ran", () => {
+  it("still says where the suggestions are, and is told by its type in the list with what waits", () => {
+    const { flow: _, visits, notes, reason, learn, ...task } = detail({ title: "Task", type: "Bug fix", started: "2026-12-28T16:15:33", bare: true, learn: undefined });
+    expect(whatToLearn(detail({ bare: true, learn: undefined }), [])?.text).toMatch(/They stay on the computer where they were made/);
+    given.lists = [[], [item("a", { title: "" })]]; given.nulls = [[task]];
+    const drawn = text(renderToStaticMarkup(createElement(History, { state: state(), project: "all", task: "eval", go: () => {}, reload: async () => {}, decide: async () => {} })));
+    expect(drawn).toMatch(/Bug fix, Dec 28.*1 to decide/); expect(drawn).toMatch(/To decide.*See the task/);
+  });
+});
+
+describe("what to learn from a task", () => {
+  it("shows what waits first, then what was decided, and never another task", () => {
+    const all = [item("a", { state: "discarded" }), item("b"), item("e"), item("c", { task: "t-2" }), item("d", { project: "other" }), item("n", { state: "nothing", why: "x" })];
+    expect(whatToLearn(detail(), all)?.items.map(({ id }) => id)).toEqual(["e", "b", "a"]);
+  });
+  it("says in one sentence why there is no suggestion", () => {
+    expect(whatToLearn(detail(), [item("n", { state: "nothing", why: "A typo" })])?.text).toBe("Nothing to learn: A typo");
+    expect(whatToLearn(detail(), [])?.text).toBe("Nobody looked at this yet. Ask your coding agent: “Suggest what to learn from the task t-1 in Toscanini.”");
+    expect(whatToLearn(detail({ learn: undefined }), [])?.text).toBe("No suggestions here. They stay on the computer where they were made, and can be made while its record is still there.");
+    expect(whatToLearn(detail({ learn: undefined, status: "cancelled" }), [])?.text).toMatch(/^No suggestions here/);
+  });
+  it("shows nothing for a task without rejections, still open, or already looked at", () => {
+    for (const more of [{ learn: undefined, visits: [visit("approve")] }, { learn: undefined, status: "open" as const }, { learn: "none" as const }, { learn: "done" as const }]) expect(whatToLearn(detail(more), [])).toBeNull();
+  });
+  it("asks to look at a task where only a check failed", () => {
+    expect(whatToLearn(detail({ visits: [visit("approve")], failedChecks: 1 }), [])?.text).toMatch(/^Nobody looked at this yet/);
+  });
+  it("copes with a task that came from another computer without its title and texts", () => {
+    const bare = detail({ id: "20261228-120000-r-ab12", title: undefined as unknown as string, learn: undefined }), all = [item("a", { task: bare.id, title: "", why: "" })];
+    expect(whatToLearn(bare, [])?.text).toMatch(/^No suggestions here/);
+    const html = renderToStaticMarkup(createElement(ToDecide, { state: state(), onDecide, all, tasks: [bare] }));
+    expect(html).toContain('<a href="#/history/shop/shop.20261228-120000-r-ab12">See the task</a>');
+    expect(text(html)).not.toMatch(/undefined|null|What happened/);
+  });
+  it("says that an accepted lesson goes to the account, only when there is one and something waits", () => {
+    const on = state({ sync: { on: true, email: "me@example.com", changed: 0, problem: "", retry: false } }), notice = /A lesson you accept goes to your account \(me@example\.com\), also one for only this project\. Take out names and private details first\./;
+    const learn = (more: State, all: Suggestion[]) => text(renderToStaticMarkup(createElement(Learn, { state: more, onDecide, detail: detail(), all }))), list = (more: State, all: Suggestion[]) => text(renderToStaticMarkup(createElement(ToDecide, { state: more, onDecide, all, tasks: [] })));
+    for (const draw of [learn, list]) {
+      expect(draw(on, [item("a"), item("b")]).match(new RegExp(notice, "g"))).toHaveLength(1);
+      expect(draw(state(), [item("a")])).not.toMatch(/your account/);
+    }
+    expect(learn(on, [item("a", { state: "discarded" })])).not.toMatch(/your account/);
+    expect(learn(on, [])).not.toMatch(/your account/);
+    // Nobody can accept this one, so nothing would go.
+    expect(learn({ ...on, projects: [project({ base: removeAgent(flow, "code-review") })] }, [item("a")])).not.toMatch(/your account/);
+  });
+  it("knows who would learn it, in the flow the project runs now", () => {
+    const ana = { id: "ana" } as Member, joined = patchAgent(flow, "code-review", { member: "ana" });
+    expect(learner(state(), item("a"))).toBe("joins");
+    expect(learner(state({ members: [ana], projects: [project({ base: joined })] }), item("a"))).toBe("teammate");
+    expect(learner(state({ projects: [project({ base: joined })] }), item("a"))).toBe("joins");
+    expect(learner(state({ projects: [project({ base: removeAgent(flow, "code-review") })] }), item("a"))).toBe("gone");
+    expect(learner(state({ members: [ana], flows: [{ ...joined, id: "f", rev: 1, project: "shop" }] }), item("a"))).toBe("teammate");
+  });
+  it("says where a lesson counts now, also when it was moved or forgotten in Team", () => {
+    const all = [{ id: "shop", name: "Shop" }, { id: "blog", name: "Blog" }], used = (project: string | null, works = true) => decided(item("a", { state: "used", now: project === null ? null : { text: "x", project, works } }), all);
+    expect([used("shop"), used(""), used("blog"), used(null), decided(item("a", { state: "discarded" }), all)]).toEqual(["in use: only here", "in use: wherever this teammate works", "in use: only in Blog", "forgotten since", "discarded"]);
+    expect([used("shop", false), used("", false), used("blog", false)]).toEqual(Array(3).fill("not in use now"));
+  });
+  it("draws each one with its choices", () => {
+    const draw = (all: Suggestion[], more = state()) => text(renderToStaticMarkup(createElement(Learn, { state: more, onDecide, detail: detail(), all })));
+    expect(draw([item("a")])).toBe(" What to learn Code review Lesson a What happened: It happened Code review is not in your team yet, and joins it if you accept. It works as before, and remembers this. Only this project Everywhere Edit Discard ");
+    expect(draw([item("a", { state: "discarded" })])).toBe(" What to learn Code review discarded Lesson a What happened: It happened Put back ");
+    expect(draw([item("a", { state: "used", used: "Said better" })])).toMatch(/forgotten since Said better/);
+    expect(draw([item("a", { state: "used", used: "x", now: { text: "As it is now", project: "", works: true } })])).toMatch(/in use: wherever this teammate works As it is now/);
+    const gone = renderToStaticMarkup(createElement(Learn, { state: state({ projects: [project({ base: removeAgent(flow, "code-review") })] }), onDecide, detail: detail(), all: [item("a")] }));
+    expect(text(gone)).toMatch(/not in the flow of Shop anymore, so it cannot learn this/);
+    expect(gone.match(/disabled=""/g)).toHaveLength(2);
+  });
+  it("lists in Eval only what waits, with a link when the task is there", () => {
+    const draw = (all: Suggestion[]) => renderToStaticMarkup(createElement(ToDecide, { state: state(), onDecide, all, tasks: [detail()] }));
+    const html = draw([item("a"), item("b", { task: "t-9" }), item("c", { state: "discarded" })]);
+    expect(html.match(/<li>/g)).toHaveLength(2);
+    expect(html.match(/href="[^"]+"/g)).toEqual(['href="#/history/shop/shop.t-1"']);
+    expect(draw([item("c", { state: "discarded" })])).toBe("");
+    // Two copies of a folder can have a task with the same id.
+    expect(draw([item("d", { project: "copy" })])).not.toMatch(/href=/);
+  });
+  it("says when nobody reads an accepted lesson anymore", () => {
+    const draw = (project: string, works: boolean) => text(renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", { state: "used", used: "x", now: { text: "x", project, works } })] })));
+    expect(draw("shop", false)).toMatch(/not in use now x .*No step of Shop has this teammate now, so nobody reads it there\. The lesson is still in Team \./);
+    expect(draw("", false)).toMatch(/not in use now x .*No step of your projects has this teammate now, so nobody reads it\. The lesson is still in Team \./);
+    expect(draw("shop", true)).not.toMatch(/nobody reads/);
+    const look = (more: Partial<Suggestion>) => renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", more)] })).match(/class="(learned[^"]*)"/)?.[1], now = (works: boolean) => ({ state: "used" as const, now: { text: "x", project: "shop", works } });
+    expect([look(now(true)), look(now(false)), look({ state: "used" }), look({ state: "discarded" })]).toEqual(["learned", "learned past-one", "learned past-one", "learned past-one"]);
+  });
+  it("tells the name the agent has now", () => {
+    const named = state({ projects: [project({ base: patchAgent(flow, "code-review", { name: "Database writer" }) })] }), draw = (more: State) => text(renderToStaticMarkup(createElement(Learn, { state: more, onDecide, detail: detail(), all: [item("a")] })));
+    expect(draw(named)).toMatch(/Code review now Database writer .*Database writer is not in your team yet, and joins it if you accept/);
+    expect(draw(state())).not.toMatch(/now Code review/);
+    // What was decided belongs to the agent as it was then.
+    expect(text(renderToStaticMarkup(createElement(Learn, { state: named, onDecide, detail: detail(), all: [item("a", { state: "discarded" })] })))).not.toMatch(/Database writer/);
+    const team = state({ members: [{ id: "ana", name: "Ana" } as Member], projects: [project({ base: patchAgent(flow, "code-review", { member: "ana", name: "Ana" }) })] });
+    expect(draw(team)).toMatch(/Code review now Ana Lesson a/);
+  });
+  it("says that the words of a problem go with its texts, before they are accepted", () => {
+    const draw = (more: Partial<Suggestion>) => text(renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", more)] }))), said = /also part of the texts of the problem that got through\. They go to your account only when you turned on titles and texts/;
+    expect(draw({ problem: true })).toMatch(said);
+    expect(draw({})).not.toMatch(said); expect(draw({ problem: true, state: "discarded" })).not.toMatch(said);
+  });
+});
+
+type Part = { type: unknown; props: { children?: unknown; onClick?: () => void; onChange?: (event: unknown) => void; disabled?: boolean } };
+/** One suggestion on the page, with what its buttons do. */
+function open(more: Partial<Suggestion> = {}, now = state(), refuse = "") {
+  const sent: Decision[] = [], props = { state: now, item: item("a", more), onDecide: async (_id: string, decision: Decision) => { sent.push(decision); if (refuse) throw new Error(refuse); } };
+  const draw = () => { play.on = true; play.at = 0; try { return One(props) as unknown as Part; } finally { play.on = false; } };
+  const parts = (from: unknown): Part[] => (Array.isArray(from) ? from.flatMap(parts) : from && typeof from === "object" && "props" in from ? [from as Part, ...parts((from as Part).props.children)] : []);
+  const words = (from: unknown): string => (Array.isArray(from) ? from.map(words).join("") : from && typeof from === "object" && "props" in from ? words((from as Part).props.children) : typeof from === "string" || typeof from === "number" ? String(from) : "");
+  const find = (type: string, name = "") => parts(draw()).find((part) => part.type === type && (!name || words(part) === name));
+  return { sent, words: () => words(draw()), buttons: () => parts(draw()).filter(({ type }) => type === "button").map(words), press: async (name: string) => { const button = find("button", name)!; expect(button.props.disabled).toBeFalsy(); button.props.onClick!(); await new Promise((done) => setTimeout(done)); }, text: () => find("textarea") && (find("textarea")!.props as { value: string }).value, write: (value: string) => find("textarea")!.props.onChange!({ target: { value } }) };
+}
+describe("choosing", () => {
+  it("shows the text to edit before a lesson counts everywhere, and says where that is", async () => {
+    const one = open();
+    expect(one.text()).toBeUndefined(); expect(one.words()).toMatch(/not in your team yet, and joins it if you accept/);
+    await one.press("Everywhere"); expect(one.words()).not.toMatch(/not in your team yet/);
+    expect([one.sent, one.text(), one.buttons()]).toEqual([[], "Lesson a", ["Use it everywhere", "Cancel"]]);
+    expect(one.words()).toMatch(/It will count in every project where this teammate works\. Take out names and details that belong only to Shop\./);
+    expect(one.words()).toMatch(/Code review joins your team only in Shop now\. A project where it is still an ordinary agent does not get this lesson\./);
+    one.write(" Said for all "); await one.press("Use it everywhere");
+    expect(one.sent).toEqual([{ action: "use", text: "Said for all", project: "" }]);
+  });
+  it("does not speak of joining when the agent is in the team already", async () => {
+    const one = open({}, state({ members: [{ id: "ana" } as Member], projects: [project({ base: patchAgent(flow, "code-review", { member: "ana" }) })] }));
+    await one.press("Everywhere");
+    expect(one.words()).toMatch(/every project where this teammate works/); expect(one.words()).not.toMatch(/ordinary agent|joins/);
+  });
+  it("goes back from everywhere to what was there, with nothing sent", async () => {
+    const one = open(); await one.press("Edit"); one.write("Mine"); await one.press("Everywhere"); one.write("Other"); await one.press("Cancel");
+    expect([one.text(), one.sent]).toEqual(["Mine", []]);
+    await one.press("Only this project");
+    expect(one.sent).toEqual([{ action: "use", text: "Mine", project: "shop" }]);
+  });
+  it("sends the project of the suggestion, a discard, or a way back, and keeps the text when it was refused", async () => {
+    for (const [press, more, wanted] of [["Only this project", {}, { action: "use", text: "Lesson a", project: "shop" }], ["Discard", {}, { action: "discard" }], ["Put back", { state: "discarded" }, { action: "back" }]] as const) { Object.assign(play, { kept: [] }); const one = open(more); await one.press(press); expect(one.sent).toEqual([wanted]); }
+    Object.assign(play, { kept: [] });
+    const one = open({}, state(), "Save first"); await one.press("Edit"); one.write("Mine"); await one.press("Only this project");
+    expect([one.text(), one.words()]).toEqual(["Mine", expect.stringMatching(/Save first/)]);
+  });
+});
+
+describe("accepting while something is edited", () => {
+  const use: Decision = { action: "use", text: "x", project: "shop" };
+  /** A page with one edit that was not sent, and maybe one on its way. */
+  const page = ({ auto = true, unsaved = true, busy = 0, fails = false, refused = false } = {}) => {
+    const done: string[] = [], now = { unsaved, busy };
+    const steps = { auto: () => auto, unsaved: () => now.unsaved, busy: () => { if (now.busy) now.busy -= 1; return now.busy > 0; }, stop: () => done.push("stop"), flush: async () => { done.push(`flush ${now.busy}`); if (!fails) now.unsaved = false; }, send: async () => { done.push("send"); if (refused) throw new Error("409"); }, reload: async () => { done.push("reload"); } };
+    return { done, go: (decision: Decision = use) => decideInOrder(decision, steps) };
+  };
+  it("sends the edit first, and reads again after", async () => {
+    const one = page({ busy: 3 }); await one.go(); expect(one.done).toEqual(["stop", "flush 0", "send", "reload"]);
+    const clean = page({ unsaved: false }); await clean.go(); expect(clean.done).toEqual(["stop", "send", "reload"]);
+  });
+  it("accepts nothing while the edit is not saved", async () => {
+    const off = page({ auto: false }); await expect(off.go()).rejects.toThrow("Save or discard your changes first"); expect(off.done).toEqual([]);
+    const bad = page({ fails: true }); await expect(bad.go()).rejects.toThrow(/could not be saved, so this was not accepted/); expect(bad.done).toEqual(["stop", "flush 0"]);
+  });
+  it("reads again also when another window decided before", async () => {
+    const one = page({ unsaved: false, refused: true }); await expect(one.go()).rejects.toThrow("409"); expect(one.done).toEqual(["stop", "send", "reload"]);
+  });
+  it("discards and puts back without touching what is edited", async () => {
+    for (const action of ["discard", "back"] as const) { const one = page({ auto: false }); await one.go({ action }); expect(one.done).toEqual(["send"]); }
+  });
+});
+
+describe("an agent that joined the team with a lesson", () => {
+  it("leaves the project as Add to team does, so what is new in the flow still arrives", async () => {
+    // The part of Studio that writes has no types.
+    const load = (name: string) => import(/* @vite-ignore */ name), { mkdtempSync, rmSync } = await load("node:fs"), { tmpdir } = await load("node:os"), { openStore } = await load(new URL("../../scripts/studio/store.mjs", import.meta.url).href);
+    const homes = [0, 1].map(() => mkdtempSync(`${tmpdir()}/learn-`)), store = openStore(homes[0]);
+    try {
+      const mine = store.createFlow(patchAgent(flow, "code-review", { instructions: "", rules: [] })), { id } = store.useProject({ path: homes[1], name: "Shop", flow: mine.id }), saved = (): Project => store.projects([]).items[0];
+      const { base } = saved(), agent = findAgent(base, "code-review")!;
+      const waiting = store.propose({ project: id, task: "t-1", title: "Login", agent: agent.id, name: agent.name, face: agent.face, color: agent.color, text: "Ask", why: "x", at: "2026-12-28" });
+      store.decide(waiting, { action: "use", text: "Ask", project: id });
+      const [member] = store.team().items as Member[], { changes } = saved();
+      expect(changes).toEqual(diff(base, patchAgent(base, "code-review", asMember(member))));
+      const newer = patchAgent(base, "code-review", { instructions: "Look twice", rules: [{ level: "block", text: "New rule" }] }), now = dressProject(saved(), [member]);
+      expect(clashes(now, newer)).toEqual([]);
+      const next = follow(now, newer), got = findAgent(applyChanges(next.base, next.changes), "code-review")!;
+      expect([got.member, got.instructions, got.rules]).toEqual([member.id, "Look twice", [{ level: "block", text: "New rule" }]]);
+      // Who the agent is comes from the teammate, so a new name, words about it or skill in the flow change nothing here.
+      const other = patchAgent(base, "code-review", { name: "Other", about: "Other", skill: null }), after = follow(saved(), other);
+      expect(clashes(saved(), other)).toEqual([]);
+      expect(findAgent(applyChanges(dressProject({ ...saved(), ...after }, [member]).base, dressProject({ ...saved(), ...after }, [member]).changes), "code-review")).toMatchObject({ name: agent.name, about: agent.about, skill: agent.skill });
+    } finally { store.close(); for (const home of homes) rmSync(home, { recursive: true }); }
+  });
+});
+
+describe("in History", () => {
+  const draw = (task: string, tasks: PastTaskDetail[], suggestions: Suggestion[], chosen = "all") => { Object.assign(given, { nulls: [tasks, ...(task && task !== "eval" ? [tasks[0]] : [])], lists: [[], suggestions] }); return renderToStaticMarkup(createElement(History, { state: state({ projects: [project(), project({ id: "blog", name: "Blog" })] }), project: chosen, task, go: () => {}, reload: async () => {}, decide: onDecide })); };
+  const all = [item("a"), item("b"), item("c", { state: "discarded" }), item("d", { project: "blog" }), item("e", { task: "t-2" })];
+  it("counts in the list what waits in each task", () => {
+    const html = draw("", [detail(), detail({ project: "blog" }), detail({ id: "t-3" })], all);
+    expect(html.match(/\d+ to decide/g)).toEqual(["2 to decide", "1 to decide"]);
+  });
+  it("shows in a task what it can teach", () => {
+    const html = text(draw("shop.t-1", [detail()], all));
+    expect(html).toMatch(/What to learn Code review Lesson b/); expect(html).not.toMatch(/Lesson [de]/);
+  });
+  it("lists in Eval what waits, of the project that was chosen, also when its task is gone", () => {
+    expect(text(draw("eval", [detail()], all)).match(/Lesson \w/g)).toEqual(["Lesson a", "Lesson b", "Lesson d", "Lesson e"]);
+    expect(text(draw("eval", [detail()], all, "blog")).match(/Lesson \w/g)).toEqual(["Lesson d"]);
+    expect(draw("eval", [], all, "blog")).toMatch(/href="#\/history\/blog\/eval"/);
+  });
+  it("does not let an answer that left before a decision show it as waiting again", async () => {
+    const answers: ((value: string) => void)[] = [], shown: string[] = [], failed: string[] = [], { look, after } = createLook(() => new Promise<string>((done, fail) => { answers.push((value) => (value === "x" ? fail(new Error(value)) : done(value))); }), (found) => { shown.push(found); }, (error) => { failed.push((error as Error).message); });
+    const slow = look(), broken = look(), choice = after(async () => {}); await Promise.resolve();
+    answers[0]("waiting"); answers[1]("x"); await slow; await broken; expect([shown, failed]).toEqual([[], []]);
+    answers[2]("used"); await choice; expect(shown).toEqual(["used"]);
+    // Also when it was refused, and of two that crossed only the newer counts.
+    const refused = after(async () => { throw new Error("409"); }).catch(({ message }) => message); await new Promise((done) => setTimeout(done)); answers[3]("fresh"); expect(await refused).toBe("409");
+    const first = look(), second = look(); answers[5]("new"); await second; answers[4]("old"); await first; expect(shown).toEqual(["used", "fresh", "new"]);
+    const last = look(); answers[6]("x"); await last; expect(failed).toEqual(["x"]);
+  });
+});

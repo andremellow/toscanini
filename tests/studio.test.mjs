@@ -496,7 +496,7 @@ test("history tells the way a task took, also in another working copy, and keeps
   const copy = `${path}-copy`;
   git("worktree", "add", "-q", copy);
   const made = (await call("POST", "/api/projects", { project: { name: "P", path, areas: [] } })).body.id;
-  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [], shared: 0 });
+  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [], shared: 0, suggestions: [] });
 
   let task = start(copy, { title: "Login", type: "feature" });
   const say = (id, verdict, text = "Fine") => record(copy, task, id, { verdict, text: `${text}\nVERDICT: ${verdict.toUpperCase()}`, witnessed: true });
