@@ -75,3 +75,9 @@ From pull request 41. A test that depended on the variables of Claude Code passe
 When something reads the files of a project to judge, count or explain, ask whether they can be older than what the person sees in Studio. A change saved there reaches the files only at the next update. Compare the two first, and when they differ, say so or stop. Test with a flow that was just changed in Studio and that the project has not taken yet.
 
 From pull request 42, P2. The request to validate a flow could judge old files of the project, different from the flow that Studio shows.
+
+## "Nothing broke" is not "it is right"
+
+Before you run a situation, write what should come out: which words, who is named, in what order, with which numbers. Take it from the request and the documentation, not from the code. Then compare the whole output with it. Without this, a wrong name or a wrong order is seen on the screen and still passes.
+
+From the task that makes the agents of the flow really run, before its pull request, P2 and P3. Two problems were run and called right: the work left to the main agent came last, though the flow had it first, and a rejection was said to come from an agent that never ran.
