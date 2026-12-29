@@ -1,22 +1,29 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createSafeServer } from "node:https";
+import { connect as connectTo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { keyFor, proxyFor, repositoryName } from "../scripts/flow/key.mjs";
 import { answer, cancel, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
+import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { bare, cleanMiss, cleanRun, plain, runFrom, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf } from "../scripts/studio/link.mjs";
 import { faultIn, markOf } from "../scripts/studio/sync.mjs";
+import { createWeb } from "../scripts/web.mjs";
 
+// The tests may run on a machine that has a key of its own.
+delete process.env.TOSCANINI_HISTORY_KEY;
 const temporary = (name) => realpathSync(mkdtempSync(join(tmpdir(), `toscanini-${name}-`)));
 const closing = [];
 after(() => closing.forEach((close) => close()));
@@ -107,6 +114,104 @@ test("the oldest task gives its place to a new one, so nothing is deleted and th
   const again = store.misses()[0];
   store.keepMiss({ ...miss({ id: "t-204", title: "x" }), project: project.id, title: "Said better", at: day(300) });
   assert.deepEqual([store.misses().length, store.misses()[0].id, store.misses()[0].title], [200, again.id, "Said better"], "the same address is the same problem");
+});
+
+test("copies of the same task make room before any other task does", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), task = mac.run("Login", "No"); collect(mac.store);
+  const [first] = mac.store.runs(), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`, bareAt = (n, more = {}) => bare("run", { ...first, task: id(n), started: day(n), ...more });
+  const send = (from, bodies) => hub.exchange("me", 0, bodies.map((body, at) => ({ kind: "run", id: `${from}-${at}`, base: 0, body: JSON.stringify(body) }))), here = () => mac.store.runs().map((run) => run.task), cloud = Array.from({ length: 60 }, (_, n) => 100 + n);
+  for (let n = 1; n < 58; n += 1) mac.store.keepRun({ ...first, task: id(n), title: `Own ${n}`, started: day(n) });
+  await mac.sync.now();
+  // The same tasks of the cloud, with one key and then with another.
+  for (const key of ["one", "two"]) await send(key, cloud.map((n) => bareAt(n))); await mac.sync.now();
+  mac.store.keepRun({ ...first, task: id(300), title: "New", started: day(300) }); await mac.sync.now(); await mac.sync.now();
+  assert.deepEqual([here().length, new Set(here()).size, here().includes(task.id), cloud.every((n) => here().includes(id(n)))], [119, 119, true, true], "58 from here, 60 from the cloud and the new one");
+  const other = place(hub, { texts: false }); await other.sync.now(); assert.equal(other.store.runs().length, 119);
+  // From here on each task counts once, and the oldest gives its place as always.
+  for (let n = 301; n < 304; n += 1) mac.store.keepRun({ ...first, task: id(n), started: day(n) });
+  assert.deepEqual([here().length, here().includes(id(1)), here().includes(id(3)), here().includes(id(303))], [120, false, true, true]);
+});
+
+test("the copy that makes room is never the one with the words, or with a no that others did not hear", async () => {
+  for (const [first, second] of [["a", "b"], ["b", "a"]]) for (const no of [false, true]) {
+    const hub = createHub(memoryDrive()), far = computer(hub), mac = place(hub), old = far.run("Login", "No"); collect(far.store); await far.sync.now();
+    const [sent] = (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run"), body = JSON.parse(sent.body), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), put = (id, value) => hub.exchange("me", 0, [{ kind: "run", id, base: 0, body: JSON.stringify(value) }]);
+    // Its own record goes, so that the order of the ids is the one of this test.
+    await hub.exchange("me", 0, [{ kind: "run", id: sent.id, base: sent.seq, body: null }]);
+    await put(first, no ? { ...bare("run", body), taken: "t-1" } : body); await put(second, bare("run", body));
+    await mac.sync.now(); const [run] = mac.store.runs();
+    for (let n = 0; n < 119; n += 1) mac.store.keepRun({ ...run, texts: undefined, from: undefined, bare: undefined, task: `t-${n}`, started: day(n) });
+    await mac.sync.now();
+    const left = (await hub.exchange("me", 0, [])).things.filter(({ kind, body: text }) => kind === "run" && text && JSON.parse(text).started === body.started).map(({ body: text }) => JSON.parse(text));
+    assert.deepEqual([left.length, left[0].title, left[0].taken, mac.store.runs().length], [1, no ? "Task" : "Login", no ? "t-1" : undefined, 120], `${first} ${no}`);
+    assert.ok(old.id);
+  }
+});
+
+test("two copies of a task that still runs both stay, so each key can write how it ended", async () => {
+  for (const [first, second] of [["a", "b"], ["b", "a"]]) for (const status of ["open", "waiting"]) {
+    const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }); mac.run("Login", "No"); collect(mac.store); await mac.sync.now();
+    const [run] = mac.store.runs(), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`, now = (state) => JSON.stringify(bare("run", { ...run, task: id(500), started: day(500), status: state, finished: state === "finished" ? day(501) : null }));
+    for (const name of [first, second]) {
+      const { done: [{ seq }] } = await hub.exchange("me", 0, [{ kind: "run", id: name, base: 0, body: now(status) }]);
+      assert.equal(await hub.addComputer(`key-${name}`, { account: "me", email: "", name: "Shop", at: day(0), project: run.project, kept: JSON.stringify([{ kind: "run", name: id(500), id: name, seq, date: Date.parse(day(500)) }]) }), "");
+    }
+    await mac.sync.now();
+    for (let n = 0; n < 125; n += 1) mac.store.keepRun({ ...run, task: id(n), started: day(n) });
+    await mac.sync.now();
+    for (const name of [first, second]) assert.deepEqual(await hub.add(`key-${name}`, "me", [{ kind: "run", name: id(500), date: Date.parse(day(500)), body: now("finished") }]), ["kept"], `${first} ${status} ${name}`);
+    await mac.sync.now(); assert.deepEqual(allTasks(mac.store).tasks.filter(({ id: task }) => task === id(500)).map((task) => task.status), ["finished"]);
+    // Now that both ended, one of them is spare and makes room.
+    mac.store.keepRun({ ...run, task: id(200), started: day(200) }); assert.equal(mac.store.runs().filter(({ task }) => task === id(500)).length, 1);
+  }
+});
+
+/** A computer whose account has two copies of the task of hour 500, "a" and "b", each as it says. `others(from, to)` adds a task for each hour. */
+async function twoCopies(a, b) {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`;
+  mac.run("Login", "No"); collect(mac.store); await mac.sync.now();
+  const [run] = mac.store.runs(), [first] = (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run"), base = { ...run, status: "finished", finished: day(501) };
+  // The task they are made from goes, so that only the two and the others count.
+  await hub.exchange("me", 0, [{ kind: "run", id: first.id, base: first.seq, body: null }, ...Object.entries({ a, b }).map(([name, more]) => ({ kind: "run", id: name, base: 0, body: JSON.stringify(bare("run", { ...base, task: id(500), started: day(500), ...more })) }))]);
+  await mac.sync.now();
+  const keep = (n) => mac.store.keepRun({ ...base, task: id(n), started: day(n) });
+  return { mac, id, keep, others: (from, to) => { for (let n = from; n <= to; n += 1) keep(n); }, left: async () => { await mac.sync.now(); return (await hub.exchange("me", 0, [])).things.filter(({ kind, id: name, body }) => kind === "run" && ["a", "b"].includes(name) && body && JSON.parse(body).task === id(500)).map(({ id: name }) => name).sort(); } };
+}
+
+test("of a finished copy and an open one of the oldest task the open one goes first", async () => {
+  const open = { status: "open", finished: null };
+  for (const [a, b, stays] of [[{}, open, "a"], [open, {}, "b"]]) {
+    const { others, left, mac, id } = await twoCopies(a, b); others(501, 619);
+    assert.deepEqual([mac.store.runs().length, mac.store.runs().filter(({ task }) => task === id(500)).map(({ status }) => status), await left()], [120, ["finished"], [stays]]);
+  }
+});
+
+test("a copy that says the texts were taken out is not spare, also when the other one went further", async () => {
+  const visit = { step: "build", state: "passed", worked: 1, waited: 0, agents: [], out: [], answers: [] };
+  const { others, left } = await twoCopies({ taken: "t-1", visits: [visit] }, { visits: [visit, visit] });
+  assert.deepEqual(await left(), ["a", "b"]); others(1, 125);
+  assert.deepEqual(await left(), ["a", "b"]);
+});
+
+test("a spare copy gives its place also to a task that is older than all the others", async () => {
+  const { others, keep, mac, id } = await twoCopies({}, {}); others(2, 119);
+  assert.equal(mac.store.runs().length, 120); keep(1);
+  const tasks = mac.store.runs().map(({ task }) => task); assert.deepEqual([tasks.length, tasks.includes(id(1)), tasks.filter((task) => task === id(500)).length], [120, true, 1]);
+});
+
+test("a spare copy makes room without the last no on the web getting lost, also when marked tasks leave with it", async () => {
+  // Two copies of the task of hour 500, two marked tasks that are the oldest, and enough others to be over the limit or just at it.
+  for (const [many, left, marked] of [[119, 0, "t-2-bb"], [116, 2, undefined]]) {
+    const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`;
+    const far = computer(createHub(memoryDrive())); far.run("Login", "No"); collect(far.store);
+    const at = (n, more = {}) => JSON.stringify({ ...bare("run", { ...far.store.runs()[0], project: mac.project.id, task: id(n), started: day(n), finished: day(n) }), ...more });
+    await mac.sync.now(); const bodies = [at(500), at(500), at(1, { taken: "t-2-bb" }), at(2, { taken: "t-1-aa" }), ...Array.from({ length: many }, (_, n) => at(10 + n))];
+    await hub.exchange("me", 0, bodies.map((body, n) => ({ kind: "run", id: `r-${n}`, base: 0, body }))); await mac.sync.now();
+    mac.store.keepRun({ ...JSON.parse(at(600)), bare: undefined, title: "New" });
+    assert.equal(mac.store.runs().length, 120);
+    await mac.sync.now(); const runs = (await hub.exchange("me", 0, [])).things.filter(({ kind, body }) => kind === "run" && body).map(({ body }) => JSON.parse(body)), of = (n) => runs.filter(({ task }) => task === id(n));
+    assert.deepEqual([runs.length, of(500).length, of(1).length + of(2).length, of(600)[0].taken], [120, 1, left, marked], `${many}`);
+  }
 });
 
 test("the same task changed in two places asks nobody, and one deleted with its project does not come back alone", async () => {
@@ -1146,4 +1251,368 @@ test("a second no on the web is a new one, also when the task went on meanwhile"
   await out(); await settled(mac, away); for (const { sync } of [mac, away]) sync.texts(true); await settled(mac, away);
   await out(); mac.store.keepRun({ ...mac.store.runs()[0], status: "cancelled", finished: new Date().toISOString() }); await mac.sync.now(); await mac.sync.now(); await away.sync.now();
   assert.deepEqual([mac.sync.status().texts, away.sync.status().texts], [false, false]);
+});
+
+// ---- a machine in the cloud, with a key and no login
+
+const inGit = (root, ...args) => { const done = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" }); assert.equal(done.status, 0, done.stderr); return done.stdout; };
+/** Studio on the web on this computer, for the account "me" with some projects. `trouble` answers in place of it. */
+async function online(names = ["Shop"], tls) {
+  const drive = memoryDrive(), hub = createHub(drive), asked = [], store = openStore(temporary("mac")), sync = store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => hub.exchange("me", since, changes) }) });
+  const projects = names.map((name) => store.useProject({ path: temporary("project"), name })); await sync.now();
+  const site = { trouble: null, asked, hub, store, sync, drive }; let web;
+  const front = (tls ? createSafeServer : createServer)(...(tls ? [tls] : []), (request, response) => { asked.push(`${request.method} ${request.url}`); if (site.trouble?.(request, response) !== undefined) return; web.emit("request", request, response); });
+  await new Promise((done) => front.listen(0, "127.0.0.1", done));
+  site.port = front.address().port; site.url = tls ? `https://studio.test:${site.port}` : `http://127.0.0.1:${site.port}`;
+  web = createWeb({ url: site.url, clientId: "c", secret: "s".repeat(32), drive });
+  closing.push(() => { front.closeAllConnections(); front.close(); web.close(); store.close(); });
+  site.key = async (name, letter = "k") => { const secret = letter.repeat(43), project = projects[names.indexOf(name)]; await hub.addComputer(`key-${fingerprint(secret)}`, { account: "me", email: "me@example.com", name, at: new Date().toISOString(), project: project.id, kept: "[]" }); return `${name.toLowerCase()}:${secret}`; };
+  site.things = async (kind = "run") => (await drive.after("accounts/me/things", 0)).filter((item) => item.kind === kind && item.body !== null).map(({ id, body }) => ({ id, ...JSON.parse(body) }));
+  return site;
+}
+/** A fresh machine with a checkout and an empty Studio, whose commands are real ones. */
+function machine(url, key, { origin = "https://git@github.com/acme/shop.git", env: more = {} } = {}) {
+  const home = temporary("cloud"), root = temporary("checkout"), env = { ...process.env, HTTPS_PROXY: "", https_proxy: "", NO_PROXY: "", no_proxy: "", TOSCANINI_HOME: home, TOSCANINI_URL: url, TOSCANINI_HISTORY_KEY: key, CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", ...more };
+  inGit(root, "init", "-q"); if (origin) inGit(root, "remote", "add", "origin", origin);
+  mkdirSync(join(root, ".toscanini")); writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: FLOW, areas: [], types: null }));
+  const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), outputs = [];
+  const run = (...args) => new Promise((done) => { const child = spawn(process.execPath, [cli, ...args], { cwd: root, env }); let text = ""; for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => (text += part)); child.on("close", (status) => { outputs.push(text); done({ status, text }); }); });
+  const task = async (...args) => { const { status, text } = await run("task", ...args); assert.equal(status, 0, text); return text; };
+  return { home, root, env, run, task, outputs };
+}
+const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((item) => item.isFile()).map((item) => join(item.parentPath, item.name));
+const NOTE = /Note: .*/g;
+
+test("a task on a new machine in the cloud reaches the account with only a key, which is written nowhere", async () => {
+  const site = await online(), key = await site.key("Shop"), { root, home, task, outputs } = machine(site.url, key, { env: { CLAUDE_CODE_SESSION_ID: "cloud-1" } });
+  await task("start", "Login of Maria", "--type", "feature");
+  await task("next");
+  assert.deepEqual((await site.things()).map(({ status }) => status), ["open"]);
+  await task("done", "dev", "approve", "Maria is done"); await task("next");
+  await task("done", "reviewer", "approve", "Fine"); assert.match(await task("next"), /finished/);
+  const [run, ...rest] = await site.things();
+  assert.deepEqual([rest.length, run.status, run.visits.length, run.title, run.bare], [0, "finished", 2, "Task", true]);
+  const { length } = site.asked, last = outputs.at(-1);
+  assert.equal(await task("next"), last);
+  assert.equal(site.asked.length, length, "nothing is new");
+  assert.doesNotMatch(outputs.join(""), /Note:/);
+  assert.doesNotMatch(JSON.stringify(await site.drive.after("accounts/me/things", 0)), /Maria/);
+  const secret = key.split(":")[1], all = [...filesIn(root), ...filesIn(home)];
+  assert.ok(all.some((file) => file.endsWith("runtime/history.json")));
+  for (const text of [...outputs, ...all.map((file) => readFileSync(file, "latin1"))]) assert.ok(!text.includes(secret) && !text.includes(fingerprint(secret)));
+  // The computer of the person has it too, and a folder copied from there is the same task, now with its texts.
+  await site.sync.now();
+  const [project] = site.store.projects().items, { runs } = recordsIn(join(root, ".toscanini/runtime/tasks"), project.id);
+  assert.equal(allTasks(site.store).tasks.length, 1); site.store.keepRun(runs[0]);
+  assert.deepEqual(allTasks(site.store).tasks.map(({ title }) => title), ["Login of Maria"]);
+});
+
+test("the answer of the person goes to the account at once, without waiting for the next command", async () => {
+  const site = await online(), { root, task } = machine(site.url, await site.key("Shop")), [build, review] = FLOW.steps;
+  writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: { ...FLOW, steps: [build, { ...review, agents: [agent("reviewer", { onReject: "ask" })] }] }, areas: [], types: null }));
+  const status = async () => (await site.things()).map((run) => run.status);
+  await task("start", "One", "--type", "feature"); await task("next"); await task("done", "dev", "approve", "Fine"); await task("next");
+  await task("done", "reviewer", "reject", "No"); await task("next"); assert.deepEqual(await status(), ["waiting"]);
+  const { length } = site.asked; await task("answer", "Again", "--back", "build");
+  assert.deepEqual([site.asked.slice(length), await status()], [["POST /api/history"], ["open"]]);
+});
+
+test("without an answer the work goes on the same, one line says so once, and all of it goes later", async () => {
+  const site = await online(), key = await site.key("Shop"), { task } = machine(site.url, key), host = new URL(site.url).host;
+  const plainText = async () => { const { root, task: quiet } = machine(site.url, ""); await quiet("start", "One", "--type", "feature"); return { root, text: await quiet("next") }; }, { text: usual } = await plainText();
+  await task("start", "One", "--type", "feature");
+  site.trouble = () => true;
+  const start = Date.now(), first = await task("next"), [note] = first.match(NOTE), same = (text) => text.replace(/\d{8}-\d{6}/g, "");
+  assert.ok(Date.now() - start < 9000, `${Date.now() - start} ms`);
+  assert.ok(note.includes(host) && first.match(NOTE).length === 1);
+  assert.equal(same(first.replace(`\nNote: ${note.slice(6)}\n`, "")), same(usual));
+  assert.doesNotMatch(await task("next"), /Note:/, "said once");
+  // The server kept it, and its answer got lost.
+  site.trouble = (request, response) => { response.writeHead = () => response.destroy(); };
+  await task("cancel", "Later");
+  assert.equal((await site.things()).length, 1);
+  site.trouble = null;
+  await task("start", "Two", "--type", "feature"); assert.doesNotMatch(await task("next"), /Note:/);
+  assert.deepEqual((await site.things()).map(({ status }) => status).sort(), ["cancelled", "open"]);
+  // After it worked, the same trouble is news again. A busy server is not.
+  site.trouble = (request, response) => { response.writeHead(503).end("busy"); return true; };
+  await task("done", "dev", "approve", "Fine"); const { length } = site.asked;
+  assert.doesNotMatch(await task("next"), /Note:/); assert.equal(site.asked.length, length + 1);
+  site.trouble = (request, response) => { response.writeHead(200).end("<html>Sign in to this network"); return true; };
+  assert.match(await task("next"), new RegExp(`Note: ${host.replaceAll(".", "\\.")} could not`));
+});
+
+test("a key that is cancelled, not whole or for another repository says one line, without any of it, and the task goes on", async () => {
+  const site = await online(["Shop", "Other"]), key = await site.key("Shop"), secret = key.split(":")[1], other = await site.key("Other", "o");
+  for (const [value, wanted] of [[secret, /not a whole key/], [`${key.slice(0, -3)}`, /not a whole key/], [other, /"shop"/], [`shop:${"x".repeat(43)}`, /cancelled or is not right/]]) {
+    const { task } = machine(site.url, value); await task("start", "One", "--type", "feature");
+    const text = await task("next"), notes = text.match(NOTE);
+    assert.equal(notes?.length, 1, text); assert.match(notes[0], wanted);
+    assert.ok(!text.includes(value.slice(-20)) && !/\bother\b/.test(text), text);
+    assert.doesNotMatch(await task("cancel", "No"), /Note:/, "not said again");
+  }
+  assert.equal((await site.things()).length, 0);
+  // Two keys, one line pasted whole, and the same name twice.
+  const { root, task } = machine(site.url, `shop:${"x".repeat(43)} ${other}  TOSCANINI_HISTORY_KEY=${key}`); await task("start", "One", "--type", "feature"); await task("next");
+  assert.equal((await site.things())[0].project, site.store.projects().items.find(({ name }) => name === "Shop").id);
+  // Another key in the same checkout: its tasks go again, and count once.
+  const { env } = machine(site.url, await site.key("Shop", "n")), cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url));
+  await new Promise((done) => spawn(process.execPath, [cli, "task", "next"], { cwd: root, env, stdio: "ignore" }).on("close", done));
+  await site.sync.now();
+  assert.deepEqual([(await site.things()).length, allTasks(site.store).tasks.length], [2, 1]);
+  const shop = (await site.drive.after("accounts/me/things", 0)).find(({ kind, body }) => kind === "project" && JSON.parse(body).name === "Shop");
+  await site.hub.exchange("me", 0, [{ kind: "project", id: shop.id, base: shop.seq, body: null }]);
+  const last = machine(site.url, key); await last.task("start", "One", "--type", "feature");
+  assert.match(await last.task("next"), /Note: the project of the key/);
+});
+
+test("a computer that is signed in uses only its login, also with a key", async () => {
+  const site = await online(), { home, task } = machine(site.url, await site.key("Shop"));
+  writeFileSync(join(home, "account.json"), JSON.stringify({ url: site.url, secret: "c".repeat(43), account: "me", email: "me@example.com" }));
+  await task("start", "One", "--type", "feature"); await task("next");
+  assert.ok(!site.asked.includes("POST /api/history"), site.asked.join());
+});
+
+test("the name of a repository comes from its origin, or its main folder, or the folder of the project in it", () => {
+  const root = temporary("Main-Folder"), name = (origin) => { inGit(root, "config", "remote.origin.url", origin); return repositoryName(root); };
+  assert.equal(repositoryName(temporary("No-Git")).startsWith("toscanini-no-git-"), true);
+  inGit(root, "init", "-q"); inGit(root, "commit", "-q", "--allow-empty", "-m", "One");
+  const folder = repositoryName(root); assert.match(folder, /^toscanini-main-folder-/);
+  const tree = join(temporary("trees"), "other"); inGit(root, "worktree", "add", "-q", tree);
+  assert.equal(repositoryName(tree), folder);
+  for (const origin of ["https://ana@github.com/acme/My.Shop.git", "https://github.com/acme/My.Shop", "git@github.com:acme/My.Shop.git", "git@github.com:My.Shop.git", "ssh://git@host:22/acme/My.Shop/", "http://proxy@127.0.0.1:99/git/acme/My.Shop"]) assert.equal(name(origin), "my-shop", origin);
+  assert.equal(repositoryName(tree), "my-shop");
+  mkdirSync(join(root, "Web App")); assert.equal(repositoryName(join(root, "Web App")), "web-app");
+  const before = process.env.TOSCANINI_HOME; process.env.TOSCANINI_HOME = temporary("home");
+  try { assert.deepEqual(keyFor(root, { TOSCANINI_HISTORY_KEY: `My Shop:${"k".repeat(43)}`.replace(" ", "-") }), { name: "my-shop", secret: "k".repeat(43) }); assert.equal(keyFor(root, {}), null); } finally { if (before === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = before; }
+});
+
+test("the proxy of the machine is used, unless the address is one that goes direct", () => {
+  const via = (env, url = "https://studio.example") => proxyFor(url, env)?.host ?? null;
+  assert.deepEqual([via({}), via({ https_proxy: "http://p:1" }), via({ HTTPS_PROXY: "p:1" }), via({ ALL_PROXY: "http://p:1" }), via({ HTTP_PROXY: "http://p:1" }), via({ HTTPS_PROXY: "http://p:1" }, "http://127.0.0.1:4")], [null, "p:1", "p:1", "p:1", null, null]);
+  for (const [list, direct] of [["*", true], ["studio.example", true], [".example", true], ["*.example", true], ["a.b, Studio.Example:443", true], ["studio.example:8443", false], ["dio.example", false], ["other.example", false], ["10.0.0.0/8,::1", false], ["", false]]) for (const name of ["NO_PROXY", "no_proxy"]) assert.equal(via({ HTTPS_PROXY: "http://p:1", [name]: list }), direct ? null : "p:1", list);
+});
+
+test("through the proxy of the machine the history arrives, and the certificate is checked", { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" }, async () => {
+  const folder = temporary("tls"), file = (name) => join(folder, name);
+  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=studio.test", "-addext", "subjectAltName=DNS:studio.test", "-keyout", file("key.pem"), "-out", file("cert.pem")]); assert.equal(made.status, 0, String(made.stderr));
+  const site = await online(["Shop"], { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }), key = await site.key("Shop"), lines = [];
+  const proxy = createServer().on("connect", (request, socket) => { lines.push([request.url, request.headers["proxy-authorization"]]); const line = connectTo(site.port, "127.0.0.1", () => { socket.write("HTTP/1.1 200 OK\r\n\r\n"); line.pipe(socket).pipe(line); }); for (const end of [line, socket]) end.on("error", () => { line.destroy(); socket.destroy(); }); });
+  await new Promise((done) => proxy.listen(0, "127.0.0.1", done)); closing.push(() => { proxy.closeAllConnections(); proxy.close(); });
+  const HTTPS_PROXY = `http://ana:p%40ss@127.0.0.1:${proxy.address().port}`, NODE_EXTRA_CA_CERTS = file("cert.pem");
+  const go = async (env) => { const { task } = machine(site.url, key, { env }); await task("start", "One", "--type", "feature"); return task("next"); };
+  assert.doesNotMatch(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS }), /Note:/);
+  assert.deepEqual([(await site.things()).length, lines], [1, [[`studio.test:${site.port}`, `Basic ${Buffer.from("ana:p@ss").toString("base64")}`]]]);
+  assert.match(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS: "" }), /studio\.test:\d+ could not be reached/);
+  assert.equal((await site.things()).length, 1);
+  const { length } = lines; assert.match(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS, NO_PROXY: "studio.test" }), /could not be reached/); assert.equal(lines.length, length, "it went direct");
+});
+
+test("a task with checks, answers and reasons of today's engine arrives finished, without a text, and no computer writes over it", async () => {
+  const site = await online(), { root, task, run, outputs } = machine(site.url, await site.key("Shop"));
+  const flow = cleanFlow({ ...FLOW, steps: [
+    { ...FLOW.steps[0], before: { text: "PRIVATE words" }, after: { check: "echo PRIVATE; test ! -e bad" } }, { ...FLOW.steps[1], agents: [agent("reviewer", { onReject: "ask", after: { text: "PRIVATE too" } })] },
+  ] });
+  writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow, areas: [], types: null })); inGit(root, "add", "."); inGit(root, "commit", "-qm", "first");
+  const items = async () => (await site.drive.after("accounts/me/things", 0)).filter(({ kind }) => kind === "run").map(({ id, seq }) => [id, seq]);
+  /** A computer hears of it and answers nothing, or the key could not go on with it. */
+  const heard = async () => { const before = await items(); await site.sync.now(); await site.sync.now(); assert.deepEqual(await items(), before); };
+  await task("start", "PRIVATE login", "--type", "feature"); await task("answer", "PRIVATE yes", "--go-on"); await heard();
+  writeFileSync(join(root, "bad"), "x"); await task("done", "dev", "approve", "PRIVATE"); await task("next"); await heard();
+  rmSync(join(root, "bad")); await task("done", "dev", "approve", "PRIVATE"); await task("next");
+  await task("done", "reviewer", "reject", "PRIVATE"); await task("next"); await heard(); await task("answer", "PRIVATE again", "--back", "build"); await heard();
+  await task("done", "dev", "approve", "PRIVATE"); await task("next"); await task("done", "reviewer", "approve", "PRIVATE"); assert.match(await task("next"), /finished/);
+  const [saved, ...rest] = await site.things(), { id, ...body } = saved; assert.equal(rest.length, 0, id);
+  assert.deepEqual([body.status, body.bare, body.visits.map(({ step, state, checked }) => [step, state, checked === true])], ["finished", true, [["build", "back", true], ["build", "passed", false], ["review", "back", false], ["build", "passed", false], ["review", "passed", false]]]);
+  assert.deepEqual(body.visits.flatMap(({ answers }) => answers), [{ words: "", go: "build", heard: false }], "a yes to a command is no answer to an agent");
+  assert.doesNotMatch(JSON.stringify(body), /PRIVATE|always|"why":"[^"]/); assert.equal(JSON.stringify(bare("run", body)), JSON.stringify(body)); assert.equal(faultIn("run", JSON.stringify(body)), "");
+  assert.doesNotMatch(outputs.join(""), /Note: (?:this task|the key|127)/);
+  // A lesson for an agent has no Studio to wait in here, and that is said.
+  const told = (...more) => run("history", "missed", readdirSync(join(root, ".toscanini/runtime/tasks"))[0], "--title", "Seen", "--why", "Nobody looked", ...more);
+  assert.doesNotMatch((await told("--proposed", "PRIVATE for all")).text, /Note:/);
+  const lesson = await told("--proposed", "dev=PRIVATE lesson"); assert.equal(lesson.status, 0, lesson.text); assert.match(lesson.text, /Note: Studio on this machine does not have this project/);
+  const problems = await site.things("miss"); assert.deepEqual(problems.map(({ learned, bare }) => [learned, bare]), [[[{ text: "", done: false }], true]]);
+});
+
+test("where Studio does not know the project, the history and what got through come from the checkout", async () => {
+  const site = await online(), key = await site.key("Shop"), { root, run, task } = machine(site.url, key);
+  await task("start", "Login of Maria", "--type", "feature"); await task("next");
+  const [id] = readdirSync(join(root, ".toscanini/runtime/tasks"));
+  assert.match((await run("history")).text, new RegExp(`${id}  open  Login of Maria`));
+  const told = (...more) => run("history", "missed", id, "--title", "Maria saw it", "--why", "Maria", "--agent", "dev=Maria", ...more), link = ["--link", "https://github.com/a/b/pull/1#maria"];
+  site.trouble = () => true;
+  const offline = await told(...link); assert.deepEqual([offline.status, /Kept in/.test(offline.text), offline.text.match(NOTE).length], [0, true, 1]);
+  site.trouble = null; await task("next");
+  assert.deepEqual((await site.things("miss")).map(({ level, title }) => [level, title]), [["P2", "Problem"]]);
+  await told(...link, "--level", "P1"); await told(); await told("--level", "P3");
+  assert.deepEqual((await site.things("miss")).map(({ level }) => level), ["P1", "P3"], "the same address, and the same title without one");
+  assert.match((await run("history")).text, /Login of Maria\n    got through: P[13]\n    got through: P[13]/);
+  for (const text of [readFileSync(join(root, ".toscanini/runtime/history.json"), "utf8").replaceAll(id, ""), JSON.stringify(await site.things("miss"))]) assert.doesNotMatch(text, /maria/i);
+  const nothing = await run("history", "missed", "nothing", "--title", "x", "--why", "y"); assert.notEqual(nothing.status, 0);
+  // Two commands at the same moment lose nothing.
+  site.trouble = (request, response) => { response.writeHead(503).end(); return true; };
+  const both = await Promise.all([told("--title", "A"), told("--title", "B"), run("task", "next"), run("task", "next")]); assert.deepEqual(both.map(({ status }) => status), [0, 0, 0, 0]);
+  site.trouble = null; await Promise.all([run("task", "next"), run("task", "next")]);
+  assert.equal((await site.things("miss")).length, 4);
+  assert.ok(existsSync(join(root, ".toscanini/runtime/history.json")) && !existsSync(join(root, ".toscanini/runtime/.lock")));
+});
+
+test("the command ends when the time is over, also when the name of the server or of the proxy is not answered", async () => {
+  // A lookup that stays, as when a name server takes the question and never answers. Nothing in the process can stop it. The process that
+  // looks up gets no options, so there the program itself is one that stays.
+  const folder = temporary("stuck"), stuck = join(folder, "stuck.mjs"), sleeper = join(folder, "sleeper"); writeFileSync(sleeper, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  writeFileSync(stuck, `process.execPath = ${JSON.stringify(sleeper)};\n` + 'import dns from "node:dns";\nimport { pbkdf2 } from "node:crypto";\ndns.lookup = () => { pbkdf2("a", "b", 60_000_000, 64, "sha512", () => {}); };\n');
+  const NODE_OPTIONS = `--import ${pathToFileURL(stuck)}`, key = `shop:${"k".repeat(43)}`;
+  for (const env of [{}, { HTTPS_PROXY: "http://proxy.invalid:3128" }]) {
+    const { task } = machine("https://studio.invalid", key, { env: { ...env, NODE_OPTIONS } }); await task("start", "One", "--type", "feature");
+    const start = Date.now(), text = await task("next"), took = Date.now() - start;
+    assert.deepEqual([text.match(NOTE)?.length, text.includes("studio.invalid could not be reached")], [1, true], text);
+    assert.ok(took > 3500 && took < 7500, `${took} ms`);
+  }
+});
+
+test("options that the machine gives to Node do not break the lookup of the name", async () => {
+  const site = await online(), { heard, answer } = listening(), loud = join(temporary("loud"), "loud.cjs"); site.trouble = answer;
+  writeFileSync(loud, 'console.log("Loaded");\n');
+  const { task } = machine(`http://localhost:${site.port}`, await site.key("Shop"), { env: { NODE_OPTIONS: `--require ${loud}` } }); await task("start", "One", "--type", "feature");
+  assert.doesNotMatch(await task("next"), /Note:/); assert.equal(heard.length, 1);
+});
+
+test("an address that is not one, or not safe, says one line without it, and nothing goes there", async () => {
+  const site = await online(), key = await site.key("Shop");
+  // The last one is this computer too, and would answer.
+  for (const url of ["studio.wrong", "http://studio.wrong", `http://0.0.0.0:${site.port}`]) {
+    const { task } = machine(url, key); await task("start", "One", "--type", "feature");
+    const text = await task("next"); assert.deepEqual(text.match(NOTE)?.length, 1, text);
+    assert.match(text, /Note: TOSCANINI_URL .*https:\/\//); assert.ok(!text.includes("wrong") && !text.includes("0.0.0.0"), text);
+    assert.doesNotMatch(await task("next"), /Note:/, "said once");
+  }
+  assert.deepEqual(site.asked, []);
+});
+
+test("the history says why a key does not count here", async () => {
+  const site = await online(["Shop", "Other"]), other = await site.key("Other");
+  for (const [value, wanted] of [[other, /no key in TOSCANINI_HISTORY_KEY is for this repository, "shop"/], ["shop:half", /not a whole key/]]) {
+    const { run } = machine(site.url, value);
+    for (const args of [["history"], ["history", "missed", "x", "--title", "x", "--why", "y"]]) { const { status, text } = await run(...args); assert.equal(status, 1); assert.match(text, wanted); assert.ok(!text.includes(value), text); }
+  }
+  const { run } = machine(site.url, ""), { text } = await run("history"); assert.match(text, /not a project in Studio/); assert.doesNotMatch(text, /KEY/);
+});
+
+/** What a server hears, when it answers in place of Studio. `words` says something for each record. */
+const listening = (words = () => "kept") => { const heard = []; return { heard, answer: (request, response) => { let text = ""; request.on("data", (part) => (text += part)).on("end", () => { const sent = JSON.parse(text); heard.push(sent); response.writeHead(200).end(JSON.stringify({ runs: sent.runs.map(words), misses: sent.misses.map(words) })); }); return true; } }; };
+
+test("only the bare record leaves the machine, and what was left is not sent again while what waits is", async () => {
+  const site = await online(), key = await site.key("Shop"), { root, run, task } = machine(site.url, `"${key}"`);
+  let word = "later"; const { heard, answer } = listening(() => word); site.trouble = answer;
+  await task("start", "Login of Maria", "--type", "feature");
+  await task("done", "dev", "approve", "Maria is done"); await task("next"); await task("next");
+  assert.equal(heard.length, 2, "it waits, so it goes again");
+  word = "left"; await task("next"); await task("next");
+  assert.equal(heard.length, 3);
+  const [id] = readdirSync(join(root, ".toscanini/runtime/tasks"));
+  await run("history", "missed", id, "--title", "Maria saw it", "--why", "Maria", "--by", "Maria", "--agent", "dev=Maria", "--learned", "Maria", "--link", "https://github.com/maria/b");
+  await task("cancel", "Maria said no");
+  assert.deepEqual([heard.at(-1).runs[0].status, heard.flatMap(({ misses }) => misses).length], ["cancelled", 1]);
+  assert.doesNotMatch(JSON.stringify(heard), /maria|login/i);
+  for (const { runs, misses } of heard) for (const one of [...runs, ...misses]) assert.equal(one.bare, true);
+});
+
+test("an open task goes at most once a minute while only its time changed", async () => {
+  const site = await online(), { root, task } = machine(site.url, await site.key("Shop")), { heard, answer } = listening(); site.trouble = answer;
+  await task("start", "One", "--type", "feature"); await task("next");
+  const [id] = readdirSync(join(root, ".toscanini/runtime/tasks")), file = join(root, ".toscanini/runtime/tasks", id, "task.json"), memory = join(root, ".toscanini/runtime/history.json");
+  const later = () => { const at = new Date(statSync(file).mtimeMs + 5000); utimesSync(file, at, at); };
+  later(); await task("next"); assert.equal(heard.length, 1);
+  // A minute ago, as the file remembers it.
+  writeFileSync(memory, readFileSync(memory, "utf8").replace(/"at": (\d+)/, (_, at) => `"at": ${at - 61_000}`)); await task("next");
+  assert.deepEqual([heard.length, heard[1].runs[0].visits[0].worked > heard[0].runs[0].visits[0].worked], [2, true]);
+  later(); await task("done", "dev", "approve", "Done"); await task("next"); assert.equal(heard.length, 3, "a step that ended goes at once");
+});
+
+test("a task that is too long does not go and says so once, and what the machine lets through always gets in", async () => {
+  const site = await online(), [key, next] = ["k", "n"].map((letter) => `shop:${letter.repeat(43)}`), { root, env, task } = machine(site.url, key), LONG = "Note: this task is too long for a history key. Add it later on a computer: toscanini history add <folder>";
+  // The id of the project in the account is as long as one can be, and the machine only knows the name of the repository.
+  const [{ id: before, ...project }] = await site.things("project"), long = "p".repeat(64); await site.hub.exchange("me", 0, [{ kind: "project", id: long, base: 0, body: JSON.stringify(project) }]);
+  for (const given of [key, next]) assert.equal(await site.hub.addComputer(`key-${fingerprint(given.split(":")[1])}`, { account: "me", email: "me@example.com", name: "Shop", at: new Date().toISOString(), project: long, kept: "[]" }), "");
+  await task("start", "One", "--type", "feature"); await task("done", "dev", "approve", "Fine"); await task("next");
+  const folder = join(root, ".toscanini/runtime/tasks"), [own] = readdirSync(folder), read = () => JSON.parse(readFileSync(join(folder, own, "task.json"), "utf8")), saved = read();
+  const sized = (path) => sizeOf("run", JSON.stringify({ ...bare("run", recordsIn(path, "shop").runs[0]), project: long }));
+  /** Writes the task with so many rounds, and names so long, that it takes exactly this much in the account. */
+  const exact = (name, size, more = {}) => {
+    const path = join(folder, name), write = (rounds, fill) => { const flow = structuredClone(saved.flow); let left = fill; for (const named of [flow, ...flow.steps, ...flow.steps.flatMap(({ agents }) => agents)]) { const part = Math.min(left, 39); named.name = "N" + "n".repeat(part); left -= part; } mkdirSync(path, { recursive: true }); writeFileSync(join(path, "task.json"), JSON.stringify({ ...saved, id: name, status: "cancelled", ...more, flow, history: Array(rounds).fill(saved.history[0]) })); return sized(path); };
+    let rounds = 1; while (write(rounds + 1, 0) <= size) rounds += 1;
+    assert.equal(write(rounds, size - write(rounds, 0)), size, `${name} ${rounds}`);
+  };
+  exact("20260101-100000-fits", 25_000, { started: "2026-01-01T10:00:00.000Z" }); exact("20260101-110000-over", 25_001, { started: "2026-01-01T11:00:00.000Z" });
+  const text = await task("next"); assert.deepEqual(text.match(NOTE), [LONG]);
+  assert.deepEqual((await site.things()).map(({ task, project }) => [task.slice(0, 15), project]).sort(), [["20260101-100000", long], [own.slice(0, 15), long]].sort());
+  assert.doesNotMatch(await task("next"), /Note:/, "said once");
+  // The open one grows too long while the server does not answer: both are told, once, and it stays as it was.
+  const open = (await site.things()).find(({ task }) => task.startsWith(own.slice(0, 15))), grow = (many) => writeFileSync(join(folder, own, "task.json"), JSON.stringify({ ...read(), history: Array(many).fill(saved.history[0]) }));
+  site.trouble = (request, response) => { response.destroy(); return true; }; exact("20260101-120000-other", 20_000, { started: "2026-01-01T12:00:00.000Z" }); grow(150);
+  const both = (await task("next")).match(NOTE); assert.equal(both.length, 2); assert.equal(both[0], LONG); assert.match(both[1], /could not be reached/);
+  grow(151); assert.doesNotMatch(await task("next"), /Note:/, "neither is said again");
+  site.trouble = null; env.TOSCANINI_HISTORY_KEY = next; grow(152); assert.doesNotMatch(await task("next"), /Note:/, "also not with another key");
+  env.TOSCANINI_HISTORY_KEY = key; assert.doesNotMatch(await task("cancel", "Enough"), /Note:/);
+  const all = await site.things(); assert.deepEqual(all.find(({ id }) => id === open.id), open);
+  assert.ok(all.some(({ task }) => task.startsWith("20260101-120000")), "the others go");
+});
+
+/** More tasks in a checkout, copied from the one that is there, each a minute newer. */
+function copies(root, many) {
+  const folder = join(root, ".toscanini/runtime/tasks"), [id] = readdirSync(folder), saved = JSON.parse(readFileSync(join(folder, id, "task.json"), "utf8"));
+  for (let at = 1; at <= many; at += 1) { const started = new Date(Date.UTC(2026, 0, 1) + at * 60_000).toISOString(), name = `${started.slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-copy`; mkdirSync(join(folder, name)); writeFileSync(join(folder, name, "task.json"), JSON.stringify({ ...saved, id: name, started })); }
+  return folder;
+}
+test("more tasks than go at once go in parts, the newest first, in the time of one command", async () => {
+  const site = await online(), key = await site.key("Shop"), { root, task } = machine(site.url, key); await task("start", "One", "--type", "feature"); await task("cancel", "No");
+  const folder = copies(root, 45), fresh = () => writeFileSync(join(root, ".toscanini/runtime/history.json"), "{}"), [own] = readdirSync(folder).filter((name) => !name.endsWith("-copy"));
+  await task("start", "Two", "--type", "feature"); fresh();
+  const { heard, answer } = listening(); site.trouble = answer; await task("next");
+  assert.deepEqual(heard.map(({ runs }) => runs.length), [20, 20, 7]);
+  const order = heard.flatMap(({ runs }) => runs.map(({ started }) => started)); assert.deepEqual(order, [...order].sort().reverse());
+  // Slow answers: what fits in four seconds, all together. The rest is not the fault of the address.
+  fresh(); site.trouble = (request, response) => { setTimeout(() => { site.trouble && answer(request, response); }, 1500); return true; }; heard.length = 0;
+  const start = Date.now(), text = await task("next"); assert.ok(Date.now() - start < 6500, `${Date.now() - start} ms`);
+  assert.equal(heard.length, 2); assert.doesNotMatch(text, /Note:/);
+  site.trouble = answer; heard.length = 0; await task("next"); assert.deepEqual(heard.map(({ runs }) => runs.length), [7]);
+  // What is gone from the checkout is forgotten.
+  rmSync(join(folder, own), { recursive: true }); await task("cancel", "No");
+  const memory = readFileSync(join(root, ".toscanini/runtime/history.json"), "utf8"); assert.ok(!memory.includes(own) && memory.includes("-copy"));
+});
+
+test("a task that did not change goes again with another key, one with too large a flow does not go, and neither does a problem that is too large, which says so once", async () => {
+  const site = await online(), key = await site.key("Shop"), next = await site.key("Shop", "n"), here = machine(site.url, key, { env: { CLAUDE_CODE_SESSION_ID: "cloud-1" } }); await here.task("start", "One", "--type", "feature");
+  await here.task("done", "dev", "approve", "Fine"); await here.task("next"); await here.task("done", "reviewer", "approve", "Fine"); await here.task("next");
+  const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), other = () => new Promise((done) => spawn(process.execPath, [cli, "task", "next"], { cwd: here.root, env: { ...here.env, TOSCANINI_HISTORY_KEY: next }, stdio: "ignore" }).on("close", done));
+  const { length } = site.asked; await other(); assert.deepEqual([site.asked.length, (await site.things()).length], [length + 1, 2]);
+  await other(); assert.equal(site.asked.length, length + 1);
+  const folder = join(here.root, ".toscanini/runtime/tasks"), [id] = readdirSync(folder), saved = JSON.parse(readFileSync(join(folder, id, "task.json"), "utf8"));
+  const [step] = saved.flow.steps, steps = Array.from({ length: 40 }, (_, at) => ({ ...step, id: `more-${at}`, agents: step.agents.map((agent) => ({ ...agent, id: `${agent.id}-${at}`, name: "A name that is long" })) }));
+  writeFileSync(join(folder, id, "task.json"), JSON.stringify({ ...saved, flow: { ...saved.flow, steps: [...saved.flow.steps, ...steps] } }));
+  assert.equal(recordsIn(join(folder, id), "shop").runs[0].flow.steps.length, saved.flow.steps.length + 40);
+  assert.match((await here.run("task", "next")).text, /Note: this task is too long/); assert.equal(site.asked.length, length + 1);
+  const { status, text } = await here.run("history", "missed", id, "--title", "Seen", "--why", "Nobody looked", ...steps.flatMap(({ agents }) => ["--agent", `${agents[0].id}=No`])); assert.equal(status, 0, text);
+  assert.deepEqual(text.match(NOTE), ["Note: this problem names too many agents for a history key, so it does not go to your account."]); assert.equal(site.asked.length, length + 1);
+  assert.doesNotMatch(await here.task("next"), /Note:/, "said once"); assert.equal(site.asked.length, length + 1);
+  here.env.TOSCANINI_HISTORY_KEY = await site.key("Shop", "o"); assert.doesNotMatch(await here.task("next"), /Note:/, "also not with another key");
+});
+
+test("a problem told where Studio knows the project is kept there and goes to the account too", async () => {
+  const site = await online(), { home, root, run, task } = machine(site.url, await site.key("Shop")), store = openStore(home); store.useProject({ path: root, name: "Here" }); store.close();
+  await task("start", "Login of Maria", "--type", "feature"); const [id] = readdirSync(join(root, ".toscanini/runtime/tasks"));
+  const { status, text } = await run("history", "missed", id, "--title", "Maria saw it", "--why", "Nobody looked", "--level", "P1"); assert.equal(status, 0, text);
+  const again = openStore(home); assert.deepEqual(again.misses().map(({ title }) => title), ["Maria saw it"]); again.close();
+  assert.deepEqual((await site.things("miss")).map(({ title, level }) => [title, level]), [["Problem", "P1"]]);
+});
+
+test("a busy server says nothing, trouble with the memory changes nothing, and two commands take turns with it", async () => {
+  const site = await online(), key = await site.key("Shop"), { root, run, task } = machine(site.url, key); await task("start", "One", "--type", "feature");
+  site.trouble = (request, response) => { response.writeHead(429).end("{}"); return true; }; assert.doesNotMatch(await task("next"), /Note:/); site.trouble = null;
+  const [id] = readdirSync(join(root, ".toscanini/runtime/tasks")), lock = join(root, ".toscanini/runtime/.lock"), memory = join(root, ".toscanini/runtime/history.json");
+  mkdirSync(lock); let over = false; const told = run("history", "missed", id, "--title", "x", "--why", "y").then((answer) => { over = true; return answer; });
+  await new Promise((done) => setTimeout(done, 1500)); assert.deepEqual([over, existsSync(memory) && /problem /.test(readFileSync(memory, "utf8"))], [false, false]);
+  rmSync(lock, { recursive: true }); assert.equal((await told).status, 0); assert.equal((await site.things("miss")).length, 1);
+  const usual = await task("next"); rmSync(memory); mkdirSync(memory); assert.equal(await task("next"), usual);
 });

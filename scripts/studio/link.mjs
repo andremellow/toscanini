@@ -12,6 +12,13 @@ const homeOf = (home) => resolve(home || process.env.TOSCANINI_HOME || join(home
 const fileIn = (home) => join(homeOf(home), "account.json");
 const usual = () => process.env.TOSCANINI_URL || JSON.parse(readFileSync(new URL("../web.json", import.meta.url), "utf8")).studio;
 
+/** The server on the web. A secret only goes there over https. */
+export function serverAt(url = usual()) {
+  const { protocol, hostname: host, origin } = new URL(url);
+  if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(host)) throw new Error("The address needs https");
+  return origin;
+}
+
 async function ask(link, method, path, body, { fetcher = fetch, timeout = 20_000 } = {}) {
   let response;
   try {
@@ -33,10 +40,8 @@ export const connectWith = (home, options) => () => {
   } };
 };
 
-export async function login(home, { url = usual(), show = () => {}, note = () => {}, wait = 2000, tries = 300, ...options } = {}) {
-  const { protocol, hostname: host, origin } = new URL(url);
-  if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(host)) throw new Error("The address needs https");
-  const secret = randomBytes(32).toString("base64url"), mark = fingerprint(secret), link = { url: origin, secret };
+export async function login(home, { url, show = () => {}, note = () => {}, wait = 2000, tries = 300, ...options } = {}) {
+  const origin = serverAt(url), secret = randomBytes(32).toString("base64url"), mark = fingerprint(secret), link = { url: origin, secret };
   show(`${origin}/auth/link?${new URLSearchParams({ id: mark, name: hostname().replace(/\.local$/, "") })}`, wordsOf(mark));
   let trouble = "", failures = 0;
   for (let turn = 0; turn < tries; turn += 1) {

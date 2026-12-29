@@ -146,6 +146,11 @@ export function cleanMiss(value) {
   };
 }
 
+/** What a key of the history may send at once: so many records, in so many bytes. */
+export const AT_ONCE = { many: 20, all: 1_000_000 };
+/** The most one record of a key may take of the account (sizeOf). */
+export const LARGEST = { run: 25_000, miss: 2000 };
+
 const short = (text, length) => createHash("sha256").update(text).digest("hex").slice(0, length);
 /** The id of a task has its title in it. This one says only when it started, and it is the same everywhere. */
 export const refOf = (task) => (/^(?:\d{8}-\d{6}|task)-r-[0-9a-f]{4,8}$/.test(task) ? task : /^\d{8}-\d{6}-/.test(task) ? `${task.slice(0, 15)}-r-${short(task, 4)}` : `task-r-${short(task, 8)}`);

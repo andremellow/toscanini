@@ -8,6 +8,8 @@ import { after } from "node:test";
 import { pathToFileURL } from "node:url";
 import { openStore } from "../scripts/studio/store.mjs";
 
+// The tests may run on a machine that has a key of its own.
+delete process.env.TOSCANINI_HISTORY_KEY;
 const tops = [];
 after(() => tops.forEach((top) => rmSync(top, { recursive: true, force: true, maxRetries: 5 })));
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;

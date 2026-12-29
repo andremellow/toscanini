@@ -7,6 +7,7 @@
 - A task without its texts says where they are and how to read them here. Every task says which flow it ran, and whether Studio has a flow with that name.
 - A click on a ✗, or on any step of a task in History, brings what was said there into sight, also on a wide screen.
 - When several agents recorded exactly the same words, History shows them once, under all their names.
+- Tasks that run in the cloud go to your history by themselves. On the web, in Account, choose a project, press "Make a key" and paste the line in the cloud environment. The key only adds to the history of that project, without titles or texts, and you cancel it like a computer. `docs/web.md` has the details.
 
 ## 0.11.0
 
