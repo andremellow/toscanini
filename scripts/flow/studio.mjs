@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
-import { saysOf } from "../studio/flow.mjs";
+import { markOfCommand, saysOf } from "../studio/flow.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { learned, parseAnswers } from "./learn.mjs";
@@ -65,11 +65,13 @@ const holds = (there, was, now) => ["areas", "tests"].every((kind) => [...(was[k
     opened when they were given. What was taken out in Studio stays out, until somebody says something else of that folder. Where both have an
     answer and they differ, each keeps its own, as with the rest of the flow. Gives null when there is nothing to take. */
 export function withAnswers(root, project) {
-  const here = readFlow(root), last = lastApplied(root), out = (kind, dir) => has(project.out?.[kind], dir) && says(project.out[kind], dir) === says(here[kind], dir);
-  const tests = project.tests ? (here.tests ?? []).filter(({ dir }) => !has(project.tests, dir) && !out("tests", dir)) : here.tests;
+  const here = readFlow(root), last = lastApplied(root), marks = { areas: here.areas, tests: here.tests?.map(({ dir, command }) => ({ dir, command: markOfCommand(command) })) };
+  // By folder: when either its technologies or its command are new, both are taken.
+  const out = (dir) => ["areas", "tests"].some((kind) => has(project.out?.[kind], dir)) && ["areas", "tests"].every((kind) => !has(here[kind], dir) || has(project[kind], dir) || says(project.out?.[kind], dir) === says(marks[kind], dir));
+  const tests = project.tests ? (here.tests ?? []).filter(({ dir }) => !has(project.tests, dir) && !out(dir)) : here.tests;
   // An earlier version did not say what was taken out, so there only the technologies that came with an answer are surely new.
   const sure = ({ dir }) => !last || last.was || (!project.tests && has(here.tests, dir));
-  const areas = here.areas.filter((area) => area.technology !== "other" && !has(project.areas, area.dir) && !out("areas", area.dir) && sure(area));
+  const areas = here.areas.filter((area) => area.technology !== "other" && !has(project.areas, area.dir) && !out(area.dir) && sure(area));
   if (!areas.length && !(project.tests ? tests.length : tests)) return null;
   const around = ({ dir }) => !areas.some((area) => folder(area.dir) === folder(dir));
   return { areas: [...project.areas.filter(around), ...areas], ...(tests || project.tests ? { tests: [...(project.tests ?? []), ...(tests ?? [])] } : {}) };
@@ -113,7 +115,7 @@ export async function learn(root, texts) {
     if (error.final) throw error;
     // Codex keeps commands away from the home folder. The repository has it then, and Studio takes it when it can.
     if (!here) { const flow = readFlow(root); said = learned(flow, parseAnswers(root, texts, flow.tests)); putFlow(root, { ...flow, areas: said.areas, tests: said.tests }); }
-    said.kept.push(there ? `Toscanini could not write all its files (${error.message}), so the person repairs that and runs toscanini update` : `it is only in this repository for now, because Studio did not take it (${error.message})`);
+    said.kept.push(there ? `Toscanini could not write all its files (${error.message}), so the person repairs that and runs toscanini update` : `it is only in this repository for now, because Studio did not take it (${error.message}). A folder that the person took out in Studio comes back only when they put it back there`);
   }
   return said;
 }

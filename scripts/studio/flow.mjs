@@ -1,5 +1,7 @@
 // The shape of a flow on disk, and the checks every flow passes before it is written.
 
+import { createHash } from "node:crypto";
+
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
 const SOURCES = ["toscanini", "computer", "project", "catalog", "github"];
@@ -73,17 +75,19 @@ export function cleanCommand(value) {
   if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(command)) throw new Error("A command is one line, without hidden characters");
   return command;
 }
-/** The command that runs the tests of each folder of a project, as somebody said. An empty one says that there are no tests. */
 const placeName = (dir) => dir.replace(/^(\.?\/+)+|\/+$/g, "").replace(/^\.$/, "");
 /** What a list of folders says of one of them. "other" says nothing. */
 export const saysOf = (list, dir) => (list ?? []).filter((one) => placeName(one.dir) === placeName(dir) && one.technology !== "other");
 /** The folders that were in the project before and are not now, with what was said of them. The repository can still have them, in another
-    branch or computer, and this tells an answer that was taken out from one that Studio never had. */
+    branch or computer, and this tells an answer that was taken out from one that Studio never had. Of a command only a mark is kept, for the
+    person can have taken it out because of what was in it. Once here it is always sent, also empty: an earlier version leaves it out. */
+export const markOfCommand = (command) => createHash("sha256").update(command).digest("hex").slice(0, 16);
 export function takenOut(before, now) {
-  const out = (kind) => { const all = [...(before[kind] ?? []), ...(before.out?.[kind] ?? [])]; return all.filter((one, at) => one.technology !== "other" && !saysOf(now[kind], one.dir).length && (at < (before[kind] ?? []).length || !saysOf(before[kind], one.dir).length)).slice(0, 200); };
+  const out = (kind) => { const all = [...(before[kind] ?? []).map((one) => (kind === "tests" ? { ...one, command: markOfCommand(one.command) } : one)), ...(before.out?.[kind] ?? [])]; return all.filter((one, at) => one.technology !== "other" && !saysOf(now[kind], one.dir).length && (at < (before[kind] ?? []).length || !saysOf(before[kind], one.dir).length)).slice(0, 200); };
   const areas = out("areas"), tests = out("tests");
-  return areas.length || tests.length ? { areas, tests } : undefined;
+  return before.out || areas.length || tests.length ? { areas, tests } : undefined;
 }
+/** The command that runs the tests of each folder of a project, as somebody said. An empty one says that there are no tests. */
 export function cleanTests(value) {
   const tests = list(value, "test commands", 200).map((test) => ({ dir: text(String(test?.dir ?? ""), "folder", 1000), command: cleanCommand(test.command) }));
   if (tests.some(({ dir }) => dir.split(/[\\/]/).includes(".."))) throw new Error("A folder of the tests is outside the project");
@@ -227,7 +231,8 @@ export function keepAround(kind, mine, arrived) {
   const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
   if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
   // Who knows about tests always sends them, also when none is left.
-  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests, ...(mine.out ? { out: mine.out } : {}) };
+  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests };
+  if (kind === "project" && mine.out && !arrived.out) arrived = { ...arrived, out: mine.out };
   // In another flow, a step or an agent with the same id is not the same one.
   if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.

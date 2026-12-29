@@ -38,8 +38,11 @@ export function parseAnswers(root, texts, known = []) {
     }
     const named = NOTHING.test(technologies) ? [] : technologies.split(/[\s,]+/).filter(Boolean).map((name) => name.toLowerCase());
     for (const name of named) if (!isId(name)) throw new Error(`"${name}" is not a name for a technology: use lowercase letters, digits and "-", such as c-sharp`);
-    // The name of a variable is not a secret: PASSWORD=$PASSWORD, --token "$(cat file)". What it uses instead, or a command that only says it, can be.
-    const bare = command.replace(/[\w-]+[=:\s]["']?\$(?:\w+|\{\w+(?::?[-=+])?\}|\((?!\s*(?:echo|printf)\b)([^()]*)\))["']?/g, " $1 ");
+    // The name of a variable is not a secret: PASSWORD=$PASSWORD, --token "$(cat file)". What a command only says can be one.
+    const bare = command.replace(/([\w-]+[=:\s])["']?\$(?:\w+|\{\w+(?::?[-=+](?:\$\w+)?|:?\?[^}]*)?\}|\(([^()]*)\))["']?/g, (_, name, inside = "") => {
+      const [, word] = /(?:\b(?:echo|printf)|<<<)\s+(?:-\w+\s+)*["']?([^\s"'$]+)/.exec(inside) ?? [];
+      return word ? `${name}${word} ` : ` ${inside.replace(/=(?=[\s"']|$)/g, " ")} `;
+    });
     if (withoutSecrets(bare) !== bare) throw new Error(`This command seems to have a password or a key in it${((part) => (part ? `, in "${part}"` : ""))(bare.split(/\s+/).find((part) => withoutSecrets(part) !== part))}, and it goes into the repository. Use the name of a variable instead. If it is not a secret, the person can write the command in Studio, in the project's settings`);
     return { dir: path || "/", technologies: named, command: NOTHING.test(command) ? "" : cleanCommand(command) };
   });

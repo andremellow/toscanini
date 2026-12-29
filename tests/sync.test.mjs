@@ -822,4 +822,7 @@ test("an earlier version that saves a project does not take away how its tests r
   const send = (seq, value) => hub.exchange("a", seq, [{ kind: "project", id: "shop", base: seq, body: JSON.stringify(value) }]);
   const out = { areas: [], tests: [{ dir: "web", command: "x" }] }, { done: [{ seq }] } = await send(0, { ...old, tests, out }), back = JSON.parse((await send(seq, { ...old, name: "Other" })).things[0].body);
   assert.deepEqual([back.name, back.tests, back.out], ["Other", tests, out]);
+  // Also in a project where nobody said how the tests run.
+  const { done: [{ seq: next }] } = await hub.exchange("a", seq + 5, [{ kind: "project", id: "two", base: 0, body: JSON.stringify({ ...old, out }) }]), again = await hub.exchange("a", next, [{ kind: "project", id: "two", base: next, body: JSON.stringify(old) }]);
+  assert.deepEqual(JSON.parse(again.things[0].body).out, out);
 });

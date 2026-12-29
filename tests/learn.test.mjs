@@ -310,7 +310,7 @@ test("what was taken out in Studio stays out, on every branch and computer, unti
   // A new answer, where Studio cannot be opened.
   alone(here, "web | gleam | web-new"); here.ok("update"); inStudio(here, () => ({ types: ["feature"] })); here.ok("update");
   assert.deepEqual(both(here), Array(2).fill({ "/": "npm test", "web/": "web-new" }));
-  assert.equal(studio(here, (_, project) => project.out), undefined);
+  assert.deepEqual(studio(here, (_, project) => project.out), { areas: [], tests: [] });
 });
 
 test("taken out stays out when the same answer had come to both sides", () => {
@@ -385,6 +385,20 @@ test("folders without tests ask for no files", () => {
 
 test("a secret in place of a variable is still a secret", () => {
   const { root } = started();
-  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-hunter2secret} npm test", "DB_PASSWORD=$(echo Sup3rS3cret9) npm test", "TOKEN=$(vault --token ghp_abcdefghij0123456789) make"]) assert.throws(() => parseAnswers(root, [`/ | - | ${command}`]), /password or a key/, command);
-  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-} npm test", "npm test -- --port ${PORT:-3000}"]) assert.equal(parseAnswers(root, [`/ | - | ${command}`])[0].command, command);
+  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-hunter2secret} npm test", "DB_PASSWORD=$(echo Sup3rS3cret9) npm test", "DB_PASSWORD=$( /bin/echo -n Sup3rS3cret9) t", "DB_PASSWORD=$(cat .pw || echo hunter2secret) t", "DB_PASSWORD=$(cat <<< hunter2secret) t", "TOKEN=$(vault --token ghp_abcdefghij0123456789) make"]) assert.throws(() => parseAnswers(root, [`/ | - | ${command}`]), /password or a key/, command);
+  for (const command of ["DB_PASSWORD=${DB_PASSWORD:-} npm test", "DB_PASSWORD=${DB_PASSWORD:?set it first} npm test", "DB_PASSWORD=${DB_PASSWORD:-$PW} t", "PASSWORD=$(grep PASSWORD= .env | cut -d= -f2) npm test", "npm test -- --port ${PORT:-3000}"]) assert.equal(parseAnswers(root, [`/ | - | ${command}`])[0].command, command);
+});
+
+test("when only half of an answer about a folder taken out is new, both halves come back", () => {
+  for (const [text, all] of [["web | react | web-new", ["web-new", "react"]], ["web | vue | web-tests", ["web-tests", "vue"]]]) {
+    const here = started(small(), PLACES, ["/ | - | npm test", "web | react | web-tests"]);
+    inStudio(here, without("web")); here.ok("update"); alone(here, text); here.ok("update"); inStudio(here, () => ({ types: ["feature"] })); here.ok("update");
+    for (const [tests, areas] of [known(saved(here)), studio(here, (_, project) => known(project))]) assert.deepEqual([tests["web/"], areas.web], all);
+  }
+});
+
+test("a command that was taken out is not kept in words", () => {
+  const here = started(small(), PLACES, ["/ | - | npm test", "web | - | web-tests"]);
+  inStudio(here, without("web"));
+  assert.doesNotMatch(studio(here, (_, project) => JSON.stringify(project)), /web-tests/);
 });
