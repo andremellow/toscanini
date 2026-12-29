@@ -1,8 +1,9 @@
 import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
-/** What keeps this place equal to the account. `changed` is another number when something arrived from elsewhere. `retry`: trying again may solve the problem. */
-export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean };
+/** `texts`: the person said that titles and texts of the history go to the account too. `told`: they already chose.
+    What keeps this place equal to the account. `changed` is another number when something arrived from elsewhere. `retry`: trying again may solve the problem. */
+export type Sync = { on: boolean; kept?: boolean; email?: string; address?: string; changed: number; problem: string; retry: boolean; texts?: boolean; told?: boolean };
 /** A project changed here and somewhere else at the same time. The shared one is in use, and the one from here waits for a choice. */
 export type Kept = { id: string; project: string; name: string; at: string };
 /** What lets this page hear Firestore. The key is public; the token is short and only for this account. */
@@ -21,10 +22,11 @@ export type Visit = {
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string }[];
 };
-export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][] };
+/** `bare`: the title and the texts stayed on the computer where it ran. */
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; bare?: boolean };
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string };
 /** A problem the flow let through: who should have seen it, why nobody did, and what was learned. */
-export type Miss = { id: string; run: string; project: string; task: string; title: string; level: "P1" | "P2" | "P3"; by: string; link: string; at: string; why: string; agents: { id: string; name: string; why: string }[]; learned: { text: string; done: boolean }[] };
+export type Miss = { id: string; run: string; project: string; task: string; title: string; level: "P1" | "P2" | "P3"; by: string; link: string; at: string; why: string; agents: { id: string; name: string; why: string }[]; learned: { text: string; done: boolean }[]; bare?: boolean };
 export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
 export type Incoming = { flow: Flow; scripts: string[] };
 
@@ -56,9 +58,10 @@ export const api = {
   news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
   pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
   activity: () => call<Activity>("GET", "/api/activity"),
-  history: () => call<{ tasks: PastTask[]; misses: Miss[] }>("GET", "/api/history"),
+  history: () => call<{ tasks: PastTask[]; misses: Miss[]; shared: number }>("GET", "/api/history"),
   eval: (project: string) => call<{ tasks: number; agents: AgentOver[] }>("GET", `/api/eval?project=${encodeURIComponent(project)}`),
   pastTask: ({ id, project }: { id: string; project: string }) => call<PastTaskDetail>("GET", `/api/history/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`),
+  texts: (on: boolean) => call("PUT", "/api/texts", { on }),
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
   createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),

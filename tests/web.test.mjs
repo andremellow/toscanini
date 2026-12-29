@@ -76,7 +76,7 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
   assert.match(answer.headers["strict-transport-security"], /max-age/);
   assert.equal((await call("GET", "/", { cookie })).status, 200);
   assert.equal(JSON.parse((await call("GET", "/api/found", { cookie })).text).error, "Not found", "there is no such address");
-  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [] });
+  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [], shared: 0 });
   assert.match(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, /not kept/);
   for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
   assert.equal((await call("POST", "/api/projects", { cookie, body: { project: { name: "x", path: "/tmp" } } })).status, 404);
@@ -289,7 +289,8 @@ test("the web shows what ran on a computer, right after it opens, and forgets it
   const flow = cleanFlow({ schemaVersion: 1, name: "Flow", types: [], steps: [{ id: "build", name: "Build", agents: [{ id: "dev", name: "Dev", color: "#112233", face: "plain", about: "", skill: null, when: { technologies: null, globs: null, skips: [] }, onReject: "ask", edits: true, instructions: "", rules: [] }] }], bench: [] });
   store.keepRun({ task: "login", project: project.id, title: "Login", type: "Feature", status: "finished", started: at, finished: at, flow, notes: [], reason: "", visits: [{ step: "build", state: "passed", worked: 5, waited: 0, agents: [{ id: "dev", verdict: "approve", accepted: false, seen: true, text: "Done", took: 5, tokens: 1500 }], out: [], answers: [] }] });
   store.keepMiss({ run: "login", project: project.id, task: "Login", title: "Two windows", level: "P2", by: "Codex", link: "", at, why: "Nobody tried", agents: [{ id: "dev", name: "Dev", why: "One only" }], learned: [] });
-  await store.sync({ connect: () => ({ account: "user_1", exchange: async (since, changes) => { const body = { since, changes, account: "user_1" }, answer = await call("POST", "/api/sync", { headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) }, raw: JSON.stringify(body) }); assert.equal(answer.status, 200, answer.text); return JSON.parse(answer.text); } }) }).now();
+  const sync = store.sync({ connect: () => ({ account: "user_1", exchange: async (since, changes) => { const body = { since, changes, account: "user_1" }, answer = await call("POST", "/api/sync", { headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) }, raw: JSON.stringify(body) }); assert.equal(answer.status, 200, answer.text); return JSON.parse(answer.text); } }) });
+  sync.texts(true); await sync.now();
   store.close();
   // Each time another server, which starts with an empty room: the first thing asked is the history.
   for (const [path, see] of [
@@ -297,6 +298,13 @@ test("the web shows what ran on a computer, right after it opens, and forgets it
     ["/api/eval", ({ tasks, agents }) => assert.deepEqual([tasks, agents[0].name, agents[0].ran, agents[0].missed, agents[0].tokens], [1, "Dev", 1, 1, 1500])],
     [`/api/history/login?project=${project.id}`, ({ visits, flow }) => assert.deepEqual([visits[0].agents[0].text, visits[0].agents[0].tokens, flow.steps[0].name], ["Done", 1500, "Build"])],
   ]) { const other = await web(user, options), answer = await other.json("GET", path, { cookie: await other.session() }); assert.equal(answer.status, 200, path); see(answer.body); }
+  // The texts are taken out there and then, also for a server that starts after it. The rest stays.
+  const page = await web(user, options), its = await page.session();
+  assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: true } })).status, 400);
+  assert.equal((await page.json("PUT", "/api/texts", { cookie: its, body: { on: false } })).status, 200);
+  assert.doesNotMatch(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Login|Done|Nobody tried|Two windows|One only/);
+  const after = await web(user, options), { body: { tasks: [task], misses: [problem], shared } } = await after.json("GET", "/api/history", { cookie: await after.session() });
+  assert.deepEqual([task.bare, task.status, problem.level, problem.run === task.id, shared], [true, "finished", "P2", true, 0]);
   await call("POST", "/auth/delete", { cookie: await session(), headers: { ...form, "content-length": 11 }, raw: "sure=delete" });
   assert.deepEqual(await drive.after("accounts/user_1/things", 0), []);
 });

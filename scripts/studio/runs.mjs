@@ -3,7 +3,16 @@
 //
 //   run    one task, with the flow as it was, without instructions, commands, rules and skills
 //   miss   a problem the flow let through, who should have seen it, why nobody did, and what was learned
+//
+// Agents quote real things when they find a problem, so a text can have the data of somebody. Without the yes of the person only the
+// `bare` record leaves the computer: verdicts, times, tokens, dates and the names of the flow, and no text that somebody wrote. The
+// whole one stays in a place of its own (`words` in records.mjs), which nothing that arrives can change.
+//
+//   bare    true: the texts are only where the task ran
+//   texts   the mark of the account the person said yes for. `from` is the computer it came from, and its answer counts for no other
+//   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending
 
+import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
 
 const LEFT_OUT = "[code left out]", BIGGEST = 40_000;
@@ -26,6 +35,10 @@ const SECRETS = [
   [/((?<!\S)--?[\w-]{0,40}(?:password|secret|token|key)\s+)(?=\S*\d)[^\s"'`]{6,}/gi, "$1[secret]"],
   [/((?<!\S)(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g, "$1[secret]"],
   [/(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g, "$1[secret]"],
+  [/(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi, "$1[secret]"],
+  // Data of people, as far as it has a form. A name has none.
+  [/(?<![\w.+-])[\w.+-]{1,64}@[a-z0-9-]{1,60}(?:\.[a-z0-9-]{1,60}){0,5}\.[a-z]{2,20}(?![\w-])/gi, "[email]"],
+  [/(?<![\w.-])(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}-\d{2}-\d{4}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\+\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]?\d{3,5}[ .-]?\d{4})(?![\w-])/g, "[number]"],
   // Long, with capitals, small letters and numbers mixed: no word and no Git id is like that.
   [/(?<![\w/.+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{28,}(?![\w/.])/g, "[secret]"],
 ];
@@ -105,6 +118,7 @@ function cleanVisit(value, steps, agents) {
     answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100) })),
   };
 }
+const said = ({ texts, from, bare, taken }) => ({ ...(texts !== undefined ? { texts: name(texts, "the account"), from: name(from, "the computer") } : bare === true ? { bare } : {}), ...(taken === undefined ? {} : { taken: name(taken, "when the texts were taken out") }) });
 /** One that arrives from another place is checked before the page draws it. */
 export function cleanRun(value) {
   if (value.flow.steps.reduce((sum, { agents }) => sum + agents.length, value.flow.steps.length) > AGENTS) refuse("the size of the flow");
@@ -114,7 +128,7 @@ export function cleanRun(value) {
     title: words(value.title, "the title", 301), type: words(value.type, "the type of work", 200), status: oneOf(value.status, STATUS, "the status"),
     started: date(value.started, "the start"), finished: value.finished === null ? null : date(value.finished, "the end"), flow,
     visits: many(value.visits, "the steps", VISITS).map((visit) => cleanVisit(visit, steps, agents)),
-    notes: many(value.notes, "the notes", 100).map((note) => words(note, "a note", 2001)), reason: words(value.reason, "the reason", 2001),
+    notes: many(value.notes, "the notes", 100).map((note) => words(note, "a note", 2001)), reason: words(value.reason, "the reason", 2001), ...said(value),
   };
 }
 export function cleanMiss(value) {
@@ -124,22 +138,81 @@ export function cleanMiss(value) {
     title: words(value.title, "the title", 301).trim() || refuse("the title"), level: oneOf(value.level, ["P1", "P2", "P3"], "the level"), by: words(value.by, "who found it", 100), link: value.link ?? "", at: date(value.at, "the date"), why: words(value.why, "why it got through", 2001),
     agents: many(value.agents, "who should have seen it", 40).map((one) => ({ id: name(one.id, "an agent"), name: words(one.name, "an agent", 200), why: words(one.why, "a reason", 1001) })),
     learned: many(value.learned, "what was learned", 40).map((one) => ({ text: words(one.text, "what was learned", 1001), done: one.done === true })),
+    ...(value.key === undefined ? {} : { key: name(value.key, "the problem") }), ...said(value),
   };
 }
+
+const short = (text, length) => createHash("sha256").update(text).digest("hex").slice(0, length);
+/** The id of a task has its title in it. This one says only when it started, and it is the same everywhere. */
+export const refOf = (task) => (/^(?:\d{8}-\d{6}|task)-r-[0-9a-f]{4,8}$/.test(task) ? task : /^\d{8}-\d{6}-/.test(task) ? `${task.slice(0, 15)}-r-${short(task, 4)}` : `task-r-${short(task, 8)}`);
+const missKey = (project, run, about) => `p-${short(`${project} ${refOf(run)} ${about}`, 12)}`;
+/** What tells one problem from another without its words: its address, which is the same on every computer, or when it was told first. */
+export const keyOf = ({ key, project, run, link, at }) => key ?? missKey(project, run, link || at);
+export const freshKey = ({ project, run, link }) => missKey(project, run, link || randomBytes(12).toString("hex"));
+/** The name of a record inside its project, the same with and without its texts. */
+export const nameIn = (kind, body) => (kind === "run" ? refOf(body.task) : keyOf(body));
+/** For the flag of a record with texts. The server knows the account only by its id, and a computer with the address before it. */
+export const markFor = (account) => `a-${short(`texts of ${account.split(" ").at(-1)}`, 16)}`;
 
 /** Which of two copies of the same task knows more: the one that ended, or else the one that went further. */
 const reach = ({ status, visits }) => [["finished", "cancelled"].includes(status) ? 1 : 0, visits.length, visits.reduce((sum, { agents }) => sum + agents.filter(({ verdict }) => verdict === "approve" || verdict === "reject").length, 0)];
 export const RECORDS = {
-  run: { most: 120, date: ({ started }) => Date.parse(started), same: (a, b) => a.project === b.project && a.task === b.task, ahead(a, b) { const x = reach(a), y = reach(b), at = x.findIndex((value, at) => value !== y[at]); return at >= 0 && x[at] > y[at]; } },
-  // The same address is the same problem, told again.
-  miss: { most: 200, date: ({ at }) => Date.parse(at), same: (a, b) => a.project === b.project && a.run === b.run && (a.link || b.link ? a.link === b.link : a.title === b.title), ahead: (a, b) => Date.parse(a.at) > Date.parse(b.at) },
+  run: { most: 120, date: ({ started }) => Date.parse(started), same: (a, b) => a.project === b.project && refOf(a.task) === refOf(b.task), ahead(a, b) { const x = reach(a), y = reach(b), at = x.findIndex((value, at) => value !== y[at]); return at >= 0 && x[at] > y[at]; } },
+  miss: { most: 200, date: ({ at }) => Date.parse(at), same: (a, b) => a.project === b.project && keyOf(a) === keyOf(b), ahead: (a, b) => Date.parse(a.at) > Date.parse(b.at) },
 };
 
 /** The flow as the drawing needs it. */
 const slim = (flow) => {
-  const bare = (agent) => ({ ...agent, about: "", skill: null, skills: {}, more: undefined, when: {}, instructions: "", rules: [], member: "", before: undefined, after: undefined });
-  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, before: undefined, after: undefined, agents: step.agents.map(bare) })), bench: [], around: undefined });
+  const thin = (agent) => ({ ...agent, about: "", skill: null, skills: {}, more: undefined, when: {}, instructions: "", rules: [], member: "", before: undefined, after: undefined });
+  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, before: undefined, after: undefined, agents: step.agents.map(thin) })), bench: [], around: undefined });
 };
+const moment = (value) => (value === null ? null : new Date(value).toISOString());
+/** The same record without any text somebody wrote. Every field is named here, so one that is new stays out until somebody puts it in. */
+const BARE = {
+  run: ({ task, project, type, status, started, finished, flow, visits }) => ({
+    task: refOf(task), project, title: "Task", type, status, started: moment(started), finished: moment(finished), flow: slim(flow),
+    visits: visits.map(({ step, state, to, checked, question, worked, waited, agents, out, answers }) => ({
+      step, state, ...(to === undefined ? {} : { to }), ...(checked === true ? { checked } : {}), ...(question === undefined ? {} : { question }), worked, waited,
+      agents: agents.map(({ id, verdict, accepted, seen, took, tokens }) => ({ id, verdict, accepted, seen, text: "", took, ...(tokens === undefined ? {} : { tokens }) })),
+      out: out.map(({ id }) => ({ id, why: "" })), answers: answers.map(({ go }) => ({ words: "", go: isId(go) ? go : "" })),
+    })), notes: [], reason: "",
+  }),
+  miss: (miss) => ({
+    run: refOf(miss.run), project: miss.project, task: "Task", title: "Problem", level: miss.level, by: "", link: "", at: moment(miss.at), why: "",
+    agents: miss.agents.map(({ id, name }) => ({ id, name, why: "" })), learned: miss.learned.map(({ done }) => ({ text: "", done })), key: keyOf(miss),
+  }),
+};
+export const bare = (kind, body) => ({ ...BARE[kind](body), bare: true, ...(body.taken ? { taken: body.taken } : {}) });
+/** The filter again over every text, for a record that an earlier version wrote with a shorter list of what to take out. */
+export const filtered = (kind, body) => (kind === "miss"
+  ? { ...body, task: plain(body.task, 300), title: plain(body.title, 300) || "Problem", by: plain(body.by, 100), link: plainLink(body.link), why: plain(body.why, 2000), agents: body.agents.map((agent) => ({ ...agent, why: plain(agent.why, 1000) })), learned: body.learned.map((lesson) => ({ ...lesson, text: plain(lesson.text, 1000) })) }
+  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
+/** What the account may have: with texts only when the person said yes for this very account. */
+export const shared = (kind, body, account) => (body.texts === markFor(account) ? body : bare(kind, body));
+/** For the server, which has them as text. An earlier version sends them whole without asking. */
+export function sharedText(kind, text, account) {
+  if (text === null || !Object.hasOwn(BARE, kind)) return text;
+  const body = JSON.parse(text);
+  return body.texts === markFor(account) ? text : JSON.stringify(bare(kind, body));
+}
+/** A record together with the words this computer has of it. The numbers are the ones of the record, unless the words went further: with
+    its own numbers in a tie, each of two computers would answer the other for ever. */
+export function withWords(kind, body, words) {
+  if (!words) return body;
+  if (RECORDS[kind].ahead(words, body)) return words;
+  if (!body.bare && RECORDS[kind].ahead(body, words)) return body;
+  const { bare: _, taken, texts, from, ...numbers } = body, textOf = (list, id) => list.find((one) => one.id === id);
+  if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: body.learned.map(({ done }, at) => ({ text: words.learned[at]?.text ?? "", done })) };
+  return {
+    ...numbers, task: words.task, title: words.title, notes: words.notes, reason: words.reason,
+    visits: body.visits.map((visit, at) => {
+      const mine = words.visits[at];
+      if (mine?.step !== visit.step) return visit;
+      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
+    }),
+  };
+}
+
 /** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
