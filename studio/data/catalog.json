@@ -236,7 +236,7 @@
    "source": "catalog",
    "repo": "Fission-AI/OpenSpec",
    "path": "skills/openspec-propose",
-   "sha": "148663aed0b3554335c262215d280b2dbbed292d",
+   "sha": "304d005d68563cf024f029aa65efb3d788fa3a10",
    "title": "OpenSpec proposal",
    "about": "Turns an idea into a proposal, a design and a task list that live in the repository.",
    "by": "OpenSpec",
@@ -252,6 +252,29 @@
    "files": 5,
    "inRepo": 32,
    "note": "Needs the openspec command and a project set up with it."
+  },
+  {
+   "id": "catalog:Fission-AI/OpenSpec/skills/openspec-verify-change",
+   "source": "catalog",
+   "repo": "Fission-AI/OpenSpec",
+   "path": "skills/openspec-verify-change",
+   "sha": "304d005d68563cf024f029aa65efb3d788fa3a10",
+   "title": "OpenSpec check",
+   "about": "Checks that the finished code matches its OpenSpec change: the tasks, the requirements, the scenarios and the design.",
+   "by": "OpenSpec",
+   "technologies": [],
+   "topics": [
+    "review",
+    "testing"
+   ],
+   "stars": 73300,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "OpenSpec",
+   "updated": "2026-12-28",
+   "files": 4,
+   "inRepo": 32,
+   "note": "Needs openspec 2.5.0 or later and a project set up with it. It only advises, so say in the agent's instructions when to reject."
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/to-spec",
