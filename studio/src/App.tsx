@@ -15,7 +15,7 @@ import { StepDialog } from "./StepDialog";
 import { TypeDialog } from "./TypeDialog";
 import { Face, Icon, messageOf, SaveState, type Saving, usePhone } from "./ui";
 
-/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills, #/flow/<id>, #/project/<id>, #/history/<project>/<task> */
+/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills/<skill>, #/flow/<id>, #/project/<id>, #/history/<project>/<task> */
 type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; task: string };
 function readRoute(): Route {
   const [, page, id = "", task = ""] = location.hash.split("/");
@@ -205,7 +205,7 @@ export function App() {
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} reload={load} onProject={saveProject} />}
+        : route.page === "flows" ? <Flows state={state} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} /> : <Projects state={state} reload={load} onProject={saveProject} />}
     </>
   );
 }

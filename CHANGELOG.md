@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
+- The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
+
 ## 0.10.9
 
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
