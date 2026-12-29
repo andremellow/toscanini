@@ -35,6 +35,7 @@ For each one, follow the code step by step with concrete values and write what t
 **Time and screens**
 - Something is awaited. Meanwhile the person picks another option, types, changes tab, closes the window or starts it again. When the answer arrives, does it replace a newer choice? Does the callback use values from when the wait started?
 - Two answers arrive in the opposite order. The answer is an error. It never arrives.
+- The same check or action runs at several moments. Try each case at every one of them, above all the last, also while it is still running: what comes after it to catch the error? A test for one moment proves nothing about the others.
 - Two processes or windows save at the same time. One saves and the other only watches: does it follow, also after being idle?
 
 **Edges**

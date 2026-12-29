@@ -51,3 +51,9 @@ Found before the merge of pull request 10. The code reviewers missed that two wi
 A project keeps its own locked copy of the flow and takes a new version only when it accepts it. Anything that counts, lists, warns or deletes across projects must read what each project really runs, not the shared version plus the project's changes. Test with three projects: one up to date, one a version behind, and one with changes of its own. The same goes for a teammate or a skill that changed meanwhile.
 
 From pull request 13, P2. A skill still used by a project that was a version behind disappeared from the list of skills in use. The reviewers read the shared flow and the changes, and no situation asked about the version behind.
+
+## A case handled at one moment must be tried at every other, above all the last
+
+When the same check or action runs at several moments, a case solved in one of them is not solved in the rest. List every moment where it runs, and try the case at each one, also while the last one is still running. Then ask what comes after it to catch the error: after the last step nothing looks again, so what slips there is accepted.
+
+From pull request 40, P2. Files that changed while the last check ran were accepted without another look. A test covered the same case for the check after Build, and eight rounds of review took that test as proof for all of them.
