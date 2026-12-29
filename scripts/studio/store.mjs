@@ -8,7 +8,8 @@
 //   lesson   one thing a member learned, for every project or only for one
 //   run      one task that ran in a project, without any code. See runs.mjs
 //   miss     a problem that got through in one of those tasks, and what was learned from it
-//   folder   where a project is on this computer. The one kind that means nothing on another computer
+//   suggestion  a lesson suggested from a task, which waits for the person. Only on this computer. See suggestions.mjs
+//   folder   where a project is on this computer. It means nothing on another computer
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs";
@@ -20,6 +21,7 @@ import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
+import { suggestionsIn } from "./suggestions.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
 export { Conflict };
@@ -306,7 +308,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         readProject(id);
         for (const flow of records.list("flow")) if (flow.body.project === id) dropFlow(flow.id);
         for (const lesson of lessons()) if (lesson.project === id) records.remove("lesson", lesson.id);
-        for (const kind of ["run", "miss"]) for (const { id: record } of records.list(kind, id)) records.remove(kind, record);
+        for (const kind of ["run", "miss", "suggestion"]) for (const { id: record } of records.list(kind, id)) records.remove(kind, record);
         for (const kind of ["project", "folder"]) records.remove(kind, id);
       });
     },
@@ -361,14 +363,17 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return news;
     }),
     misses: () => { adopt(); return wholeOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },
+    /** Returns the key of the problem, the same each time it is told. */
     keepMiss: (value) => together(() => {
       adopt(true);
       // The same address is the same problem, told again. Without one, the same title is.
       const { texts, from, taken, ...told } = cleanMiss(value), all = wholeOf("miss").map(({ body }) => body), ours = (other) => other.project === told.project && refOf(other.run) === refOf(told.run);
       const before = all.find((other) => ours(other) && (keyOf(other) === keyOf(told) || (!other.bare && (told.link || other.link ? told.link === other.link : told.title === other.title)))), miss = { ...told, key: before ? keyOf(before) : told.key ?? freshKey(told) };
       // Whoever tells it now is right, also when the clock of the computer that told it before is ahead.
-      return keepRecord("miss", before && !RECORDS.miss.ahead(miss, before) ? { ...miss, at: new Date(Date.parse(before.at) + 1).toISOString() } : miss);
+      keepRecord("miss", before && !RECORDS.miss.ahead(miss, before) ? { ...miss, at: new Date(Date.parse(before.at) + 1).toISOString() } : miss);
+      return miss.key;
     }),
+    ...suggestionsIn({ records, together, freeId, NotFound, team, readProject, readFlow, writeFlow, writeProject, writeLesson, freeMoment, problems: () => recordsOf("miss") }),
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
       const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);

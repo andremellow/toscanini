@@ -41,6 +41,14 @@ A task that ran where there is no account, for example in the cloud, comes in wi
 
 When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
 
+## What the flow learns
+
+When a task in which an agent rejected something, or a check failed, ends, also one that was cancelled, the coding agent is told to run `toscanini task learn`. It reads what was stopped and suggests up to three lessons, each for one agent, or says that nothing in it can happen again. For an older task, ask it: "Suggest what to learn from the task <id> in Toscanini". A lesson proposed for an agent with `toscanini history missed` is suggested too.
+
+A suggestion changes nothing. It waits in Studio, in History, in the task and in Eval, where you choose: only this project, every project where that teammate works, edit it first, or discard it. No command can accept one. Suggestions stay on the computer where they were made, up to 200 for each project, also when you send titles and texts to your account. The words of a lesson proposed with `toscanini history missed` are also part of the texts of that problem, before you accept it, and go to your account only when you turned on titles and texts, so keep names and data out of them. Told again with other words, the problem takes the first ones back. When there are more, the oldest ones go, first those you already decided. What you accept goes to your account, as every lesson does, also one for only this project and when titles and texts stay here, so take out names and private details first. Studio says so when an account is connected. The next task has it in the brief of that agent.
+
+A lesson belongs to a teammate. An agent that is not in your team joins it when you accept, and follows the same skills, rules and instructions as before. It joins only in the project of the task: "Everywhere" reaches every project where that teammate works, and not one where the agent is still an ordinary one. When the agent of the project stops being that teammate, Studio says that the lesson is not in use. To take a lesson back, press Forget in Team. Joining the team counts as a change of the flow in Studio, so the next task brings it into the project. If you had kept the repository's version with `toscanini update --from project`, Studio's comes in then, as with "Add to team".
+
 ## What is enforced, and what is not
 
 With the hooks running:

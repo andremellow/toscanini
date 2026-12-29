@@ -76,7 +76,9 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
   assert.match(answer.headers["strict-transport-security"], /max-age/);
   assert.equal((await call("GET", "/", { cookie })).status, 200);
   assert.equal(JSON.parse((await call("GET", "/api/found", { cookie })).text).error, "Not found", "there is no such address");
-  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [], shared: 0 });
+  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [], shared: 0, suggestions: [] });
+  const decision = await call("PUT", "/api/suggestions/x", { cookie, body: { action: "discard" } });
+  assert.deepEqual([decision.status, JSON.parse(decision.text).error], [404, "Not found"], "there is no such address: suggestions are only on the computer");
   assert.match(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, /not kept/);
   for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
   assert.equal((await call("POST", "/api/projects", { cookie, body: { project: { name: "x", path: "/tmp" } } })).status, 404);

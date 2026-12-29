@@ -49,7 +49,7 @@ const KINDS = {
     write(records, id, body) {
       const gone = !records.get("project", id) && records.last("project", id)?.updatedAt;
       records.put("project", id, body);
-      if (gone) for (const kind of ["run", "miss"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran.texts ? bare(kind, ran) : ran, id);
+      if (gone) for (const kind of ["run", "miss", "suggestion"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran.texts ? bare(kind, ran) : ran, id);
       // When it comes back after a deletion, it goes to the folder it had here, if no other project took it.
       const folder = records.last("folder", id);
       if (folder && !records.get("folder", id) && !records.list("folder").some((other) => other.body.path === folder.body.path)) records.put("folder", id, folder.body);
@@ -72,10 +72,12 @@ const record = (kind, check) => ({
     const account = records.note("account") ?? "", me = records.note("computer"), theirs = body.texts === markFor(account) && body.from !== me;
     const words = !theirs && me && records.words(kind, body.project, nameIn(kind, body));
     if (!words || !words.own) return JSON.stringify(theirs ? body : bare(kind, body));
-    const { bare: _, taken, ...whole } = withWords(kind, body, words.body);
     // The mark of a no on the web stays, also after a new yes, for the computers that did not hear it yet.
     const heard = body.taken ? { taken: body.taken } : {};
-    return JSON.stringify(yes ? { ...whole, texts: markFor(account), from: me, ...heard } : bare(kind, { ...whole, ...heard }));
+    // Without the yes the numbers stay as they came, or two computers with other lessons would answer each other for ever.
+    if (!yes) return JSON.stringify(bare(kind, { ...(RECORDS[kind].ahead(words.body, body) ? words.body : body), ...heard }));
+    const { bare: _, taken, ...whole } = withWords(kind, body.texts ? bare(kind, body) : body, words.body);
+    return JSON.stringify({ ...whole, texts: markFor(account), from: me, ...heard });
   },
   write(records, id, body) {
     const me = records.note("computer"), name = nameIn(kind, body), back = !!me && body.texts === markFor(records.note("account") ?? "") && body.from === me;
@@ -84,7 +86,11 @@ const record = (kind, check) => ({
     // This computer sent it and does not have it anymore, as after a backup.
     if (back && (!before || RECORDS[kind].ahead(body, before.body))) records.setWords(kind, body.project, name, true, value);
     const words = records.words(kind, body.project, name);
-    records.put(kind, id, words && (back || body.bare) ? { ...withWords(kind, bare(kind, value), words.body), ...(taken ? { taken } : {}) } : body, body.project);
+    if (!words || !(back || body.bare)) return void records.put(kind, id, body, body.project);
+    // The lessons stay in the record as they came, and the ones told here with the words, which now go with this record.
+    const lessons = kind === "miss" ? { learned: value.learned } : {};
+    if (kind === "miss" && RECORDS.miss.ahead(body, words.body)) records.setWords(kind, body.project, name, words.own, { ...words.body, at: body.at });
+    records.put(kind, id, { ...withWords(kind, bare(kind, value), words.body), ...lessons, ...(taken ? { taken } : {}) }, body.project);
   },
   check, name: (body) => body.title, needs: () => [] });
 Object.assign(KINDS, { run: record("run", cleanRun), miss: record("miss", cleanMiss) });
@@ -120,7 +126,8 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
 
   /** What ran in a project goes with it, also when it was not here yet as the project was deleted, or an earlier version deleted it. */
   function sweep() {
-    for (const kind of Object.keys(RECORDS)) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
+    // Suggestions never leave this computer, and go with their project too.
+    for (const kind of [...Object.keys(RECORDS), "suggestion"]) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
   }
   /** What is different from the last time. `aside` is what could not go up in this run. */
   function changedHere(aside) {
