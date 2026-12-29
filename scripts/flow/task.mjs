@@ -9,10 +9,10 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { allow, asNow, checksFor, isHere, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
+import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./learn.mjs";
 import { about, agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
-import { digest, DOCUMENT, git, inside, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
+import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 

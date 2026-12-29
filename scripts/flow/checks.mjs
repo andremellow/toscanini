@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digest, git, inside, json, locked, mainCheckout, readJson, toscaniniHome, write } from "./common.mjs";
+import { digest, git, inside, isHere, json, locked, mainCheckout, readJson, toscaniniHome, write } from "./common.mjs";
 import { folder } from "./join.mjs";
 import { testsFor } from "./learn.mjs";
 
@@ -57,8 +57,6 @@ export const asNow = (root, checks) => checks.map((check) => withDetail(check.di
 
 /** Two places that ask for the same command in the same folder run it once. */
 export const sameCheck = ({ dir, command }) => `${dir} ${command}`;
-/** Whether a folder is in the project. One that became a link to a place outside is not. */
-export const isHere = (root, dir) => { try { return !dir || existsSync(inside(root, dir)); } catch { return false; } };
 /** What to run for some places: `places` has, for each, what the flow says there and the folders or files it is about. `tests` is what the agent
     said of each folder of the project. `none` says where nothing runs, and `unknown` in it has the paths nobody spoke of. */
 export function checksFor(root, places, tests) {

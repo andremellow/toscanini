@@ -16,7 +16,7 @@ import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink } from "../studio/runs.mjs";
 import { question, testLines } from "./learn.mjs";
-import { adopt, bring, freshen, learn, takeAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, bring, freshen, learn, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
 
@@ -104,12 +104,13 @@ export async function initCommand(args) {
       if (!known || (values.flow && known.flow !== flow.id)) pick = flow.id;
     }
     // The flow as it will be written. Studio itself changes only after the files are in the project.
+    const more = (project) => (here && project ? withAnswers(root, project) : null);
     const look = () => {
       const project = studioProject(store, root) ?? (joined && store.readProject(joined.id));
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project?.tests ?? (here ? readFlow(root).tests : undefined) });
+      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
       return { project, flow, config };
     };
     const { project, flow, config } = look();
@@ -128,8 +129,9 @@ export async function initCommand(args) {
     // The earlier version had its part in files the flow also uses, so what is left is read again.
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
-    const saved = !pick ? project ?? adopt(store, root, config)
-      : ((made) => store.saveProject(made.id, { ...made, flow: pick, base: flow, changes: {}, ...(config.tests ? { tests: config.tests } : {}) }, made.rev, true))(project ?? store.useProject({ path: root, flow: pick, areas: config.areas }));
+    const said = { areas: config.areas, ...(config.tests ? { tests: config.tests } : {}) };
+    const saved = !pick ? (project ? takeAnswers(store, root, project) : adopt(store, root, config))
+      : ((made) => store.saveProject(made.id, { ...made, flow: pick, base: flow, changes: {}, ...said }, made.rev, true))(project ?? store.useProject({ path: root, flow: pick, areas: config.areas }));
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.

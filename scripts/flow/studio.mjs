@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
+import { saysOf } from "../studio/flow.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { learned, parseAnswers } from "./learn.mjs";
@@ -55,31 +56,34 @@ export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
 
 const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
 
-const has = (list, dir) => list.some((one) => folder(one.dir) === folder(dir));
-const real = (areas) => areas.filter(({ technology }) => technology !== "other");
-const sayOf = (list, dir) => JSON.stringify((list ?? []).filter((one) => folder(one.dir) === folder(dir)).map(({ technology, command }) => technology ?? command).sort());
+const has = (list, dir) => saysOf(list, dir).length > 0;
+const says = (list, dir) => JSON.stringify(saysOf(list, dir).map(({ technology, command }) => technology ?? command).sort());
 /** Whether all that changed in `now` since `was` is also in `there`, folder by folder. */
-const holds = (there, was, now) => ["areas", "tests"].every((kind) => {
-  return [...(was[kind] ?? []), ...(now[kind] ?? [])].every(({ dir }) => [sayOf(was[kind], dir), sayOf(there[kind], dir)].includes(sayOf(now[kind], dir)));
-});
+const holds = (there, was, now) => ["areas", "tests"].every((kind) => [...(was[kind] ?? []), ...(now[kind] ?? [])].every(({ dir }) => [says(was[kind], dir), says(there[kind], dir)].includes(says(now[kind], dir))));
 
-/** An answer can be only in the repository: a teammate brought it, or Studio could not be opened when it was given. Studio takes the folders it
-    never had, or the next change there would erase them. One it had and has no more was taken out by the person, until somebody says something new of it. Where both have an answer and
-    they differ, each keeps its own, as with the rest of the flow. Gives the project as it is then. */
+/** The folders of the project as Studio has them, with the ones that only the repository has: a teammate brought them, or Studio could not be
+    opened when they were given. What was taken out in Studio stays out, until somebody says something else of that folder. Where both have an
+    answer and they differ, each keeps its own, as with the rest of the flow. Gives null when there is nothing to take. */
+export function withAnswers(root, project) {
+  const here = readFlow(root), last = lastApplied(root), out = (kind, dir) => has(project.out?.[kind], dir) && says(project.out[kind], dir) === says(here[kind], dir);
+  const tests = project.tests ? (here.tests ?? []).filter(({ dir }) => !has(project.tests, dir) && !out("tests", dir)) : here.tests;
+  // An earlier version did not say what was taken out, so there only the technologies that came with an answer are surely new.
+  const sure = ({ dir }) => !last || last.was || (!project.tests && has(here.tests, dir));
+  const areas = here.areas.filter((area) => area.technology !== "other" && !has(project.areas, area.dir) && !out("areas", area.dir) && sure(area));
+  if (!areas.length && !(project.tests ? tests.length : tests)) return null;
+  const around = ({ dir }) => !areas.some((area) => folder(area.dir) === folder(dir));
+  return { areas: [...project.areas.filter(around), ...areas], ...(tests || project.tests ? { tests: [...(project.tests ?? []), ...(tests ?? [])] } : {}) };
+}
+/** Studio takes them, or the next change there would erase them. Gives the project as it is then. */
 export function takeAnswers(store, root, project) {
   if (!project) return project;
-  const here = readFlow(root), last = lastApplied(root), seen = (kind, dir) => last?.seen?.[kind].includes(folder(dir)) && !(has(last.was?.[kind] ?? [], dir) && sayOf(last.was[kind], dir) !== sayOf(here[kind], dir));
-  const tests = project.tests ? [...project.tests, ...(here.tests ?? []).filter(({ dir }) => !has(project.tests, dir) && !seen("tests", dir))] : here.tests;
-  // Without a memory of what Studio had, only the technologies that came with an answer are surely new.
-  const isNew = ({ dir }) => !has(real(project.areas), dir) && (last?.seen ? !seen("areas", dir) : !project.tests && has(here.tests ?? [], dir));
-  const more = real(here.areas).filter(isNew), areas = [...project.areas.filter(({ dir }) => !has(more, dir)), ...more];
-  if (!more.length && (tests?.length ?? -1) === (project.tests?.length ?? -1)) return project;
-  const state = compare(root, studioConfig(store, project)), saved = store.saveProject(project.id, { ...project, areas, ...(tests ? { tests } : {}) }, project.rev, true);
-  const there = studioConfig(store, saved), now = applied(root, here, there);
-  if (now.project === now.studio) remember(root, now);
+  const more = withAnswers(root, project), state = compare(root, studioConfig(store, project)), last = lastApplied(root);
+  const saved = more ? store.saveProject(project.id, { ...project, ...more }, project.rev, true) : project;
+  const here = readFlow(root), there = studioConfig(store, saved), now = applied(here, there);
+  if (now.project === now.studio) { if (last?.project !== now.project || last.studio !== now.studio) remember(root, now); }
   // Only answers are new in the repository, and Studio has them now, so what changed in Studio is all that is left to bring.
   else if (state === "both" && last?.was && flowDigest({ ...here, tests: undefined, ...last.was }) === last.project && holds(there, last.was, here)) remember(root, { ...now, studio: last.studio });
-  else if (last) remember(root, { ...last, seen: now.seen, ...(state === "project" ? { studio: now.studio } : {}) });
+  else if (more && state === "project") remember(root, { ...last, studio: now.studio });
   return saved;
 }
 
@@ -98,17 +102,18 @@ export async function learn(root, texts) {
       const config = { ...flow, areas: said.areas, tests: said.tests };
       putFlow(root, config); here = true;
       if (!project) { await bring(root, config, store, null); said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
-      const { areas, tests } = apart ? learned(project, answers) : said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
+      const own = apart ? learned(project, answers) : null, { areas, tests } = own ?? said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
       there = true;
+      if (own) said.replaced.push(...own.replaced.filter((text) => !said.replaced.includes(text)).map((text) => `in Studio, ${text}`));
       await bring(root, apart ? config : studio, store, studio);
-      if (apart) remember(root, { ...last, studio: flowDigest(studio), seen: lastApplied(root).seen });
+      if (apart) remember(root, { ...last, studio: flowDigest(studio) });
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
     });
   } catch (error) {
     if (error.final) throw error;
     // Codex keeps commands away from the home folder. The repository has it then, and Studio takes it when it can.
     if (!here) { const flow = readFlow(root); said = learned(flow, parseAnswers(root, texts, flow.tests)); putFlow(root, { ...flow, areas: said.areas, tests: said.tests }); }
-    said.kept.push(there ? `Toscanini could not write all its files (${error.message}), so the person runs toscanini update` : `it is only in this repository for now, because Studio did not take it (${error.message})`);
+    said.kept.push(there ? `Toscanini could not write all its files (${error.message}), so the person repairs that and runs toscanini update` : `it is only in this repository for now, because Studio did not take it (${error.message})`);
   }
   return said;
 }

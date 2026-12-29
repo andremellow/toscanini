@@ -74,10 +74,20 @@ export function cleanCommand(value) {
   return command;
 }
 /** The command that runs the tests of each folder of a project, as somebody said. An empty one says that there are no tests. */
+const placeName = (dir) => dir.replace(/^(\.?\/+)+|\/+$/g, "").replace(/^\.$/, "");
+/** What a list of folders says of one of them. "other" says nothing. */
+export const saysOf = (list, dir) => (list ?? []).filter((one) => placeName(one.dir) === placeName(dir) && one.technology !== "other");
+/** The folders that were in the project before and are not now, with what was said of them. The repository can still have them, in another
+    branch or computer, and this tells an answer that was taken out from one that Studio never had. */
+export function takenOut(before, now) {
+  const out = (kind) => { const all = [...(before[kind] ?? []), ...(before.out?.[kind] ?? [])]; return all.filter((one, at) => one.technology !== "other" && !saysOf(now[kind], one.dir).length && (at < (before[kind] ?? []).length || !saysOf(before[kind], one.dir).length)).slice(0, 200); };
+  const areas = out("areas"), tests = out("tests");
+  return areas.length || tests.length ? { areas, tests } : undefined;
+}
 export function cleanTests(value) {
   const tests = list(value, "test commands", 200).map((test) => ({ dir: text(String(test?.dir ?? ""), "folder", 1000), command: cleanCommand(test.command) }));
   if (tests.some(({ dir }) => dir.split(/[\\/]/).includes(".."))) throw new Error("A folder of the tests is outside the project");
-  const places = tests.map(({ dir }) => dir.replace(/^(\.?\/+)+|\/+$/g, "").replace(/^\.$/, ""));
+  const places = tests.map(({ dir }) => placeName(dir));
   if (new Set(places).size !== places.length) throw new Error("Each folder has its tests only once. For two commands, join them with &&");
   return tests;
 }
@@ -197,8 +207,8 @@ function cleanLayout(value) {
 /** A project as it is kept: its name, technologies and types of work, the flow it follows as it was then, and what it changes there. */
 export function cleanProject(value) {
   if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) throw new Error("The project needs a name");
-  const areas = list(value.areas ?? [], "folders").map((area) => ({ dir: text(String(area.dir), "folder", 1000), technology: area.technology }));
-  if (areas.some((area) => !isId(area.technology))) throw new Error("Unknown technology");
+  const cleanAreas = (given) => list(given ?? [], "folders").map((area) => { if (!isId(area.technology)) throw new Error("Unknown technology"); return { dir: text(String(area.dir), "folder", 1000), technology: area.technology }; });
+  const areas = cleanAreas(value.areas);
   const types = value.types ?? null;
   if (types !== null && !(Array.isArray(types) && types.length <= LIMIT.agents && types.every(isId))) throw new Error("Unknown type of work");
   const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
@@ -206,7 +216,7 @@ export function cleanProject(value) {
   const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
   const cleaned = { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) };
   const own = [...Object.values(cleaned.agents), ...cleaned.added, ...(cleaned.layout?.steps ?? [])].some(hasSides);
-  return { name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
+  return { name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), ...(value.out ? { out: { areas: cleanAreas(value.out.areas), tests: cleanTests(value.out.tests ?? []) } } : {}), types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
 }
 
 /** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
@@ -217,7 +227,7 @@ export function keepAround(kind, mine, arrived) {
   const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
   if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
   // Who knows about tests always sends them, also when none is left.
-  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests };
+  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests, ...(mine.out ? { out: mine.out } : {}) };
   // In another flow, a step or an agent with the same id is not the same one.
   if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.

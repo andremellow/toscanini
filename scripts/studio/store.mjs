@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
-import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from "./flow.mjs";
+import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { cleanMiss, cleanRun, RECORDS } from "./runs.mjs";
@@ -259,8 +259,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       canFollow(flow, "");
       return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
     }),
-    saveProject: (id, given, rev, sides = false) => together(() => {
-      const current = readProject(id), marked = current.around || current.base.around;
+    saveProject: (id, sent, rev, sides = false) => together(() => {
+      const current = readProject(id), given = { ...sent, out: takenOut(current, sent) }, marked = current.around || current.base.around;
       const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);

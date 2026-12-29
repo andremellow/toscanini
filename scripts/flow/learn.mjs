@@ -4,7 +4,7 @@
 import { statSync } from "node:fs";
 import { cleanCommand, isId } from "../studio/flow.mjs";
 import { withoutSecrets } from "../studio/runs.mjs";
-import { inside } from "./common.mjs";
+import { inside, isHere } from "./common.mjs";
 import { folder } from "./join.mjs";
 
 const SPLIT = /\s*\|\s*/, NOTHING = /^(-|none)?$/i;
@@ -30,15 +30,16 @@ export function parseAnswers(root, texts, known = []) {
     const [dir, technologies, ...rest] = text.trim().split(SPLIT), command = text.trim().replace(/^[^|]*\|[^|]*\|?\s*/, "");
     if (!dir || technologies === undefined || !rest.length) throw new Error(`"${text}" needs three parts: "<folder> | <technologies> | <test command>". Use "/" for the whole project, and "-" for what it does not have.`);
     const path = place(dir);
-    if (path.split("/").includes("..") || (path && !statSync(inside(root, path.slice(0, -1)), { throwIfNoEntry: false })?.isDirectory())) {
-      // One that was renamed or taken away can still be in the list.
-      if (known?.some((test) => place(test.dir) === path)) return { dir: path, gone: true };
+    const listed = known.some((test) => place(test.dir) === path), name = path.slice(0, -1);
+    if (path.split("/").includes("..") || (path && !(isHere(root, name) && statSync(inside(root, name), { throwIfNoEntry: false })?.isDirectory()))) {
+      // One that was renamed or taken away, or became a link to another place, can still be in the list.
+      if (listed) return { dir: path, gone: true };
       throw new Error(`There is no folder "${dir}" in this project`);
     }
     const named = NOTHING.test(technologies) ? [] : technologies.split(/[\s,]+/).filter(Boolean).map((name) => name.toLowerCase());
     for (const name of named) if (!isId(name)) throw new Error(`"${name}" is not a name for a technology: use lowercase letters, digits and "-", such as c-sharp`);
-    // The name of a variable is not a secret: PASSWORD=$PASSWORD, --token "$(cat file)".
-    const bare = command.replace(/[\w-]+[=:\s]["']?\$(?:\w+|\{[^}]*\}|\([^()]*\))["']?/g, " ");
+    // The name of a variable is not a secret: PASSWORD=$PASSWORD, --token "$(cat file)". What it uses instead, or a command that only says it, can be.
+    const bare = command.replace(/[\w-]+[=:\s]["']?\$(?:\w+|\{\w+(?::?[-=+])?\}|\((?!\s*(?:echo|printf)\b)([^()]*)\))["']?/g, " $1 ");
     if (withoutSecrets(bare) !== bare) throw new Error(`This command seems to have a password or a key in it${((part) => (part ? `, in "${part}"` : ""))(bare.split(/\s+/).find((part) => withoutSecrets(part) !== part))}, and it goes into the repository. Use the name of a variable instead. If it is not a secret, the person can write the command in Studio, in the project's settings`);
     return { dir: path || "/", technologies: named, command: NOTHING.test(command) ? "" : cleanCommand(command) };
   });
