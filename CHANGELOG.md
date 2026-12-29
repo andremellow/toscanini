@@ -23,6 +23,7 @@
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
 - The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8
 
