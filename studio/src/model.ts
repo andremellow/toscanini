@@ -1,6 +1,6 @@
-import { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, whole, withSkills, type Following } from "../../scripts/studio/changes.mjs";
+import { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withSkills, withSuggestion, type Following, type Suggestion } from "../../scripts/studio/changes.mjs";
 
-export { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, whole, withSkills, type Following };
+export { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withSkills, withSuggestion, type Following, type Suggestion };
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
 export type Skill = SkillRef & { about: string; project?: string; projectName?: string };
 /** One of the community. No technology means it helps with any of them. */
@@ -210,10 +210,10 @@ export function usualReject(flow: Flow, agent: Agent): Reject {
   return step ? backTo(step) : "ask";
 }
 
-/** A "pick one" step needs someone without technology or files to fall back on, in every type of work it takes part in. */
+/** A "pick one" step needs someone for any technology to fall back on, in every type of work it takes part in. An agent that waits only for some files is a choice. */
 function skippedNotes(flow: Flow, step: Step): Note[] {
   if (step.mode !== "pick-one" || step.agents.length < 2) return [];
-  const open = (type: string | null) => { const on = step.agents.filter((agent) => fitsType(agent, { ...NOTHING_KNOWN, type })); return on.length > 0 && on.every((agent) => rank(agent) === 0); };
+  const open = (type: string | null) => { const on = step.agents.filter((agent) => fitsType(agent, { ...NOTHING_KNOWN, type })); return on.length > 0 && on.every((agent) => agent.when.technologies?.length); };
   const types = flow.types.filter((type) => open(type.id));
   if (!types.length && (flow.types.length || !open(null))) return [];
   return [{ agent: step.agents.at(-1)!.id, text: types.length === flow.types.length ? `If nobody fits, ${step.name} is skipped` : `In ${listed(types.map((type) => type.name))}, ${step.name} is skipped if nobody fits` }];

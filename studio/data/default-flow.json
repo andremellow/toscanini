@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Toscanini Flow",
-  "about": "The flow that comes with Toscanini.",
+  "about": "The complete one: a plan you approve before any code, and more reviewers. Small fixes and bugs take a shorter path.",
   "origin": "",
   "icon": "path",
   "color": "#1A1A1A",
@@ -45,7 +45,13 @@
             "sha": "702dac3bb2282d8c88c003acb15070e21331cd08"
           },
           "skills": {},
-          "when": {},
+          "when": {
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
+            ]
+          },
           "edits": false,
           "onReject": "ask",
           "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.\n\nFrom the skill, use only the parts about assumptions and the specification. Planning and building belong to the next steps.",
@@ -103,7 +109,13 @@
               "sha": "5702729f134fbaeb290d59ef438f561826affcb1"
             }
           ],
-          "when": {},
+          "when": {
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
+            ]
+          },
           "edits": false,
           "onReject": "ask",
           "instructions": "You own the assigned architecture artifact. Never edit production code or tests.\n\nIdentify the target framework and installed version before selecting architecture.\n\nPrefer the simplest framework-native option.",
@@ -160,6 +172,11 @@
               "**/*.svelte",
               "**/*View.swift",
               "**/*.dart"
+            ],
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
             ]
           },
           "edits": false,
@@ -347,7 +364,11 @@
             "sha": "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
           },
           "skills": {},
-          "when": {},
+          "when": {
+            "skips": [
+              "small-fix"
+            ]
+          },
           "edits": false,
           "onReject": "step:build",
           "instructions": "Audit whether automated tests prove the accepted behavior.\n\nProve that each regression test executes the changed branch with representative state.",
@@ -401,6 +422,11 @@
               "**/*.svelte",
               "**/*View.swift",
               "**/*.dart"
+            ],
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
             ]
           },
           "edits": false,
@@ -465,36 +491,6 @@
       "mode": "pick-one",
       "agents": [
         {
-          "id": "journey",
-          "name": "Journey",
-          "color": "#5B6472",
-          "face": "path",
-          "about": "Turns what was built into a browser journey test.",
-          "skill": {
-            "id": "catalog:currents-dev/playwright-best-practices-skill/playwright-best-practices",
-            "title": "Playwright best practices",
-            "source": "catalog",
-            "repo": "currents-dev/playwright-best-practices-skill",
-            "path": "playwright-best-practices",
-            "sha": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf"
-          },
-          "skills": {},
-          "when": {},
-          "edits": false,
-          "onReject": "warn",
-          "instructions": "Turn the delivered flow into a Playwright journey under tests/Journeys.\n\nNever change an existing journey without an approved Business-rule line.",
-          "rules": [
-            {
-              "level": "block",
-              "text": "No change to an existing journey without an approved rule"
-            },
-            {
-              "level": "warn",
-              "text": "New flow without a journey"
-            }
-          ]
-        },
-        {
           "id": "app-journey",
           "name": "App Journey",
           "color": "#1A1A1A",
@@ -525,6 +521,11 @@
               "kotlin",
               "flutter",
               "react-native"
+            ],
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
             ]
           },
           "edits": false,
@@ -538,6 +539,55 @@
             {
               "level": "warn",
               "text": "A screen without a way back"
+            }
+          ]
+        },
+        {
+          "id": "journey",
+          "name": "Journey",
+          "color": "#5B6472",
+          "face": "path",
+          "about": "Turns what was built into a browser journey test.",
+          "skill": {
+            "id": "catalog:currents-dev/playwright-best-practices-skill/playwright-best-practices",
+            "title": "Playwright best practices",
+            "source": "catalog",
+            "repo": "currents-dev/playwright-best-practices-skill",
+            "path": "playwright-best-practices",
+            "sha": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf"
+          },
+          "skills": {},
+          "when": {
+            "skips": [
+              "small-fix",
+              "bug-fix",
+              "production-bug"
+            ],
+            "globs": [
+              "**/views/**",
+              "**/components/**",
+              "**/screens/**",
+              "**/pages/**",
+              "**/ui/**",
+              "**/*.blade.php",
+              "**/*.tsx",
+              "**/*.vue",
+              "**/*.svelte",
+              "**/*View.swift",
+              "**/*.dart"
+            ]
+          },
+          "edits": false,
+          "onReject": "warn",
+          "instructions": "Turn the delivered flow into a Playwright journey under tests/Journeys.\n\nNever change an existing journey without an approved Business-rule line.",
+          "rules": [
+            {
+              "level": "block",
+              "text": "No change to an existing journey without an approved rule"
+            },
+            {
+              "level": "warn",
+              "text": "New flow without a journey"
             }
           ]
         }

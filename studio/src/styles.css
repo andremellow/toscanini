@@ -74,7 +74,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .reader-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; } .reader .peek { margin-top: 14px; }
 .peek { display: grid; gap: 10px; font-size: 13px; } .peek ol { display: grid; gap: 14px; margin: 4px 0; padding: 0; list-style: none; } .peek h3 { margin-bottom: 6px; } .peek h3 .quiet { font-weight: 400; }
 .peek-agent { display: flex; gap: 10px; margin-top: 8px; } .peek-agent p { color: #55555a; } .peek-agent strong { color: var(--ink); font-weight: 600; } .when { margin-left: 6px; padding: 1px 7px; border-radius: 9px; background: #e4ebff; color: #1d44a8; font-size: 11px; }
-.starts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .which-one { min-height: 34px; margin: 10px 0; font-size: 13px; }
+.starts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .which-one { min-height: 34px; margin: 10px 0; font-size: 13px; }
 .look-inside { height: min(340px, 40 * var(--vh)); overflow-y: auto; } .face-button.plain { color: inherit; }
 .path { overflow-wrap: anywhere; }
 .foot-note { margin-top: 28px; }
@@ -134,7 +134,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
 .hero input.name { width: 100%; height: auto; margin-left: -6px; padding: 2px 6px; background: transparent; color: #fff; font-size: 21px; font-weight: 600; letter-spacing: -0.02em; } .hero input.name:hover, .hero input.name:focus { background: rgb(0 0 0 / 0.16); }
 .follows { margin-top: 14px; padding: 8px 12px; border-radius: 10px; background: #fff; color: var(--ink); }
 .skills { margin-top: 16px; } .skills > p { margin-bottom: 6px; }
-.skill-row { position: relative; display: grid; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #fff; color: var(--ink); } .skill-row > div:first-child { display: grid; gap: 1px; justify-items: start; padding-right: 32px; } .skill-row .off { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; }
+.skill-row { position: relative; display: grid; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #fff; color: var(--ink); } .skill-row > div:first-of-type { display: grid; gap: 1px; justify-items: start; padding-right: 32px; } .skill-row .off { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; } .suggested { border: 1.5px dashed currentColor; } .suggested > p:first-child { font-size: 12px; font-weight: 600; }
 .title-link { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-size: 14px; font-weight: 600; text-align: left; overflow-wrap: anywhere; } .title-link:hover { text-decoration: underline; } .from { font-size: 12px; color: var(--quiet); overflow-wrap: anywhere; } .from a { color: inherit; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; } .acts > :first-child { margin-right: auto; } .acts button, .acts select { height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: #ededf0; color: var(--ink); font-size: 12px; font-weight: 500; } .acts select { width: auto; max-width: 172px; }
 .add-skill { display: inline-flex; align-items: center; gap: 7px; height: 30px; margin-top: 8px; padding: 0 12px; border: 1px dashed #fff; border-radius: 15px; background: none; color: #fff; font-size: 13px; }
@@ -229,7 +229,7 @@ select.chip.add { height: 28px; max-width: 190px; border-style: dashed; }
   .panel { position: fixed; inset: 0; z-index: 4; max-width: none; height: calc(100 * var(--dvh)); background: #fff; overscroll-behavior: contain; } .grip { display: none; }
   .clear { position: fixed; z-index: 1; background: rgb(0 0 0 / 0.35); color: #fff; } .who { padding-right: 44px; }
   .pane { height: calc(58 * var(--dvh)); } .picker .choices { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .picker .choices > * { flex: none; } .filters select { flex: 1 1 40%; max-width: none; min-width: 0; }
-  .skill-row .off { width: 40px; height: 40px; } .skill-row > div:first-child { padding-right: 44px; } .title-link { min-height: 40px; font-size: 16px; } .acts button, .acts select { height: 40px; padding: 0 12px; font-size: 13px; } .acts > :first-child:is(select) { flex: 1 0 100%; max-width: none; } .add-skill { height: 44px; padding: 0 18px; border-radius: 22px; } .moves button { height: 44px; padding: 0 16px; border-radius: 22px; }
+  .skill-row .off { width: 40px; height: 40px; } .skill-row > div:first-of-type { padding-right: 44px; } .title-link { min-height: 40px; font-size: 16px; } .acts button, .acts select { height: 40px; padding: 0 12px; font-size: 13px; } .acts > :first-child:is(select) { flex: 1 0 100%; max-width: none; } .add-skill { height: 44px; padding: 0 18px; border-radius: 22px; } .moves button { height: 44px; padding: 0 16px; border-radius: 22px; }
   .rule { flex-wrap: wrap; } .rule select { width: 112px; height: 40px; border-radius: 20px; } .face-button small { padding: 4px 0; }
   .history > section { min-height: calc(100 * var(--dvh)); } .length { display: none; } .who-ran :is(th, td) { padding-right: 10px; white-space: normal; }
   .teammate .hero { padding: 20px 16px; } .teammate .below { padding: 16px; }

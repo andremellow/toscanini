@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "name": "Small Team",
+  "about": "Three agents: one builds, one reviews, one tries it out. A good place to start.",
+  "origin": "",
+  "icon": "star",
+  "color": "#A8650A",
+  "types": [
+    {
+      "id": "feature",
+      "name": "New feature"
+    },
+    {
+      "id": "small-fix",
+      "name": "Small fix"
+    },
+    {
+      "id": "bug-fix",
+      "name": "Bug fix"
+    },
+    {
+      "id": "production-bug",
+      "name": "Production bug"
+    }
+  ],
+  "steps": [
+    {
+      "id": "build",
+      "name": "Build",
+      "kind": "build",
+      "mode": "together",
+      "agents": [
+        {
+          "id": "developer",
+          "name": "Developer",
+          "color": "#1A1A1A",
+          "face": "prompt",
+          "about": "Writes the code and its tests.",
+          "skill": null,
+          "skills": {
+            "react": {
+              "id": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
+              "title": "React best practices",
+              "source": "catalog",
+              "repo": "vercel-labs/agent-skills",
+              "path": "skills/react-best-practices",
+              "sha": "18e8440f8e9eebe072fe1617bf19af957e942a97"
+            },
+            "nextjs": {
+              "id": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
+              "title": "React best practices",
+              "source": "catalog",
+              "repo": "vercel-labs/agent-skills",
+              "path": "skills/react-best-practices",
+              "sha": "18e8440f8e9eebe072fe1617bf19af957e942a97"
+            },
+            "node": {
+              "id": "catalog:mcollina/skills/skills/node",
+              "title": "Node.js best practices",
+              "source": "catalog",
+              "repo": "mcollina/skills",
+              "path": "skills/node",
+              "sha": "80b0da77af6efaed18e8741d9905cac5b95ead08"
+            }
+          },
+          "when": {},
+          "edits": true,
+          "onReject": "ask",
+          "instructions": "Implement the change that was asked for and its tests.\n\nRun the canonical verification command before handing off.",
+          "rules": [
+            {
+              "level": "block",
+              "text": "Only one agent edits at a time"
+            },
+            {
+              "level": "block",
+              "text": "Run the tests before handing off"
+            }
+          ],
+          "more": [
+            {
+              "id": "catalog:obra/superpowers/skills/test-driven-development",
+              "title": "Test-driven development, by Superpowers",
+              "source": "catalog",
+              "repo": "obra/superpowers",
+              "path": "skills/test-driven-development",
+              "sha": "522986dabe61efd8bee711a6ffe30df679cf6195"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "review",
+      "mode": "together",
+      "agents": [
+        {
+          "id": "code-review",
+          "name": "Code review",
+          "color": "#7A4FD6",
+          "face": "glasses",
+          "about": "Reads the whole diff looking for drift from what was agreed.",
+          "skill": {
+            "id": "catalog:openai/codex/codex-rs/skills/src/assets/samples/review-agent",
+            "title": "Codex review agent",
+            "source": "catalog",
+            "repo": "openai/codex",
+            "path": "codex-rs/skills/src/assets/samples/review-agent",
+            "sha": "966b4b198f0ab6743ef3b98460abec5cd198d910"
+          },
+          "skills": {},
+          "when": {},
+          "edits": false,
+          "onReject": "step:build",
+          "instructions": "Start in a fresh context with the request and the raw diff.\n\nInspect every changed hunk and its directly affected paths. Report every material finding in one verdict.\n\nDo not change files, not even to try a finding. Zero findings is a valid answer.",
+          "rules": [
+            {
+              "level": "block",
+              "text": "Drift from what was asked"
+            },
+            {
+              "level": "block",
+              "text": "Data leak, data loss or a security hole"
+            },
+            {
+              "level": "block",
+              "text": "Broken authorization"
+            },
+            {
+              "level": "warn",
+              "text": "Problem that was already there"
+            }
+          ],
+          "more": [
+            {
+              "id": "catalog:addyosmani/agent-skills/skills/code-review-and-quality",
+              "title": "Code review and quality",
+              "source": "catalog",
+              "repo": "addyosmani/agent-skills",
+              "path": "skills/code-review-and-quality",
+              "sha": "702dac3bb2282d8c88c003acb15070e21331cd08"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qa",
+      "name": "QA",
+      "kind": "qa",
+      "mode": "together",
+      "agents": [
+        {
+          "id": "qa",
+          "name": "QA",
+          "color": "#C2304F",
+          "face": "lens",
+          "about": "Uses the real product with test data. Never reads the code.",
+          "skill": {
+            "id": "toscanini:toscanini-verification",
+            "title": "Toscanini verification",
+            "source": "toscanini"
+          },
+          "skills": {},
+          "when": {},
+          "edits": false,
+          "onReject": "step:build",
+          "instructions": "Exercise the running product through its real interface or API.\n\nEstablish that the environment is local or designated for testing before changing data.",
+          "rules": [
+            {
+              "level": "block",
+              "text": "Something that was asked for does not work"
+            },
+            {
+              "level": "block",
+              "text": "Console or network error"
+            },
+            {
+              "level": "block",
+              "text": "Never touch production data"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "bench": []
+}

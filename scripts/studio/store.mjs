@@ -32,14 +32,20 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
 
-// The ready-made flows of earlier versions, by their marks. Add the last one here when default-flow.json changes.
+// The ready-made flows of earlier versions, by their marks. Add the last one here when default-flow.json or small-team-flow.json changes.
 const EARLIER = [
   "ynAWriMJHrKiQ_O8jrZmxp_okwRl3QYp6aJGI_-lyXg", // 0.10.0
   "ptrCcLCUsvBpHS7AvZIE3UqpDmJvwI8KgPFGCbWWE5g", // 0.10.1
   "LUoYz9RklMG6vPIvjH1mMcfZX5Joi63S3FJrL8zkiLg", // 0.10.2 to 0.10.6
+  "5Vg_KRkM-U2p11FC8cuDF1gD52HUukmxxtB7iW8bWaI", // 0.10.7 and 0.10.8
 ];
+const readyMade = (name) => JSON.parse(readFileSync(new URL(`../../studio/data/${name}.json`, import.meta.url), "utf8"));
+/** The flows every Studio starts with, by id. The first one is for who is starting. */
+export const readyFlows = () => ({ "small-team": readyMade("small-team-flow"), "toscanini-flow": readyMade("default-flow") });
 
-export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), defaultFlow = JSON.parse(readFileSync(new URL("../../studio/data/default-flow.json", import.meta.url), "utf8")), { passing = false } = {}) {
+export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), ".toscanini"), given = readyFlows(), { passing = false } = {}) {
+  // Only one flow is the complete one, as in the versions that had no other.
+  const ready = given.steps ? { "toscanini-flow": given } : given;
   const root = join(resolve(home), "studio");
   mkdirSync(root, { recursive: true });
   const database = join(resolve(home), "toscanini.db");
@@ -151,8 +157,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     records.remove("flow", id);
   }
   const sharedFlows = () => records.list("flow").filter(({ body }) => !body.project);
-  /** For a project that did not say: the one that comes ready, which fits any technology. */
-  const usualFlow = () => { const flows = sharedFlows(); return (flows.find(({ id }) => id === "toscanini-flow") ?? flows[0]).id; };
+  /** For a project that did not say: a flow that comes ready, which fits any technology. */
+  const usualFlow = () => { const flows = sharedFlows(); return (flows.find(({ id }) => id === "small-team") ?? flows.find(({ id }) => id === "toscanini-flow") ?? flows[0]).id; };
 
   const bareFlow = ({ id, rev, project, ...flow }) => flow;
   function readProject(id, members = team()) {
@@ -196,7 +202,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     for (const [from, name] of [[flowsDir, "flows"], [projectsDir, "projects"]]) if (existsSync(from)) renameSync(from, join(kept, existsSync(join(kept, name)) ? `${name}-${Date.now()}` : name));
   }
   importFiles();
-  records.together(() => { if (!sharedFlows().length) writeFlow(records.known("flow", "toscanini-flow") ? freeId("flow", "toscanini-flow") : "toscanini-flow", defaultFlow, 1); });
+  // Only a Studio without any flow gets them. Whoever has one already finds the others in "New flow".
+  records.together(() => { if (!sharedFlows().length) for (const [id, flow] of Object.entries(ready)) writeFlow(records.known("flow", id) ? freeId("flow", id) : id, flow, 1); });
 
   return {
     root, database,
@@ -204,6 +211,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     flows: (members = team()) => { const read = readAll("flow", (id) => readFlow(id, members)); return { items: read.items, problems: [...problems, ...read.problems] }; },
     projects: (members = team()) => readAll("project", (id) => readProject(id, members)),
     readProject: (id) => readProject(id),
+    usualFlow,
     /** The flow a project really runs, to hand to its agents: the one it follows, with what the project changes, and all that
         each teammate brings. `lessons` is what they learned that counts here; with no `project`, it counts everywhere. */
     projectFlow(id) {
@@ -330,9 +338,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     }),
     /** What keeps this Studio equal to the account of the person. See sync.mjs. */
     sync(options) {
-      const flow = cleanFlow(defaultFlow), byId = (a, b) => (a.id < b.id ? -1 : 1);
-      const ready = flowBody(withIds(flow), agentsOf(flow).sort(byId));
-      return createSync({ records, freeId, passing, starter: "toscanini-flow", ready, untouched: [markOf(ready), ...EARLIER], ...options });
+      const byId = (a, b) => (a.id < b.id ? -1 : 1), bodyOf = (flow) => flowBody(withIds(flow), agentsOf(flow).sort(byId));
+      const starters = Object.fromEntries(Object.entries(ready).map(([id, flow]) => [id, bodyOf(cleanFlow(flow))]));
+      return createSync({ records, freeId, passing, starters, untouched: [...Object.values(starters).map(markOf), ...EARLIER], ...options });
     },
     close: () => records.close(),
   };

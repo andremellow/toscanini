@@ -289,8 +289,8 @@ function facts(root, task) {
 
 /** Whether who joins a step cannot be known without the files. */
 function needsFiles(task, step) {
-  if (task.git && step.agents.some((agent) => agent.when.globs)) return true;
   const known = technologiesOf(task.areas), on = step.agents.filter((agent) => fitsType(agent, task));
+  if (task.git && on.some((agent) => agent.when.globs)) return true;
   if (known.length !== 1) return known.length > 1 && on.some((agent) => agent.when.technologies);
   // With one technology, only a file outside its folders can change who joins, and only where somebody else could.
   return task.areas.every((area) => folder(area.dir)) && on.some((agent) => agent.when.technologies?.includes(known[0])) && on.some((agent) => !agent.when.technologies);

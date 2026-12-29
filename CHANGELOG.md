@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- There is a simpler flow to start with: Small Team, with Developer, Code review and QA, each with a skill. A new Studio has it beside the Toscanini Flow, and `toscanini init` offers it first.
+- The Toscanini Flow asks only who the work needs. A small fix brings four agents and a bug fix five, where both brought eight, or ten with a screen. Only a new feature gets a spec and a plan that waits for your OK, and Journey joins only when a screen changes. App Journey still joins every new feature of a phone app. A flow you already have stays as it is: to get the new one, choose New flow in Studio.
+- `toscanini init` suggests a skill for the technology of the project to the agent that writes the code, and adds it only if you say yes. Studio shows the same suggestion in the agent, inside a project. The skill counts only for that project.
+- `toscanini init --flow` says, before it writes, that a project with changes of its own leaves them behind when it goes to another flow.
+- The flows for Laravel and iPhone in the community have a skill for every agent, and say they are by Toscanini.
+- A new computer that signs in to an account with flows takes those, and the ones it came with leave if nobody edited or used them. Before, only the Studio on the web did this with a flow of another name.
+- On the web, a flow made from a ready-made one and not edited is kept. Before, a copy of the Toscanini Flow could be gone on the next visit.
+- A task no longer asks which files will change for a step where only agents that are off for its type of work depend on it.
 - History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.

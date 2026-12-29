@@ -1,4 +1,4 @@
-import type { Agent, Changes, Flow, Member, Project, SkillRef } from "../../studio/src/model";
+import type { Agent, CatalogSkill, Changes, Flow, Member, Project, SkillRef } from "../../studio/src/model";
 export function applyChanges(base: Flow, changes: Changes): Flow;
 export function mapAgents(flow: Flow, change: (agent: Agent) => Agent): Flow;
 export function personOf(member: Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "more">): Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "more">;
@@ -12,6 +12,9 @@ export function skillKey(skill: Pick<SkillRef, "id" | "sha">): string;
 export function eachOnce<S extends SkillRef>(skills: S[]): S[];
 export function following(agent: Skilled, technologies: string[]): Following[];
 export function skillsFor(agent: Skilled, technologies: string[]): SkillRef[];
+export type Suggestion = { agent: Agent; technology: string; skill: CatalogSkill };
+export function suggestions(flow: Flow, technologies: string[], recommended: Record<string, string>, catalog: CatalogSkill[]): Suggestion[];
+export function withSuggestion(agent: Skilled, suggestion: Pick<Suggestion, "technology" | "skill">): Pick<Agent, "skill" | "skills" | "more">;
 export function dress<F extends Flow>(flow: F, members: Member[]): F;
 export function dressProject(project: Project, members: Member[]): Project;
 export function whole(agent: Agent, members: Member[]): Agent;

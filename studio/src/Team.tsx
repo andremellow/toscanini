@@ -80,7 +80,7 @@ function NewTeammate({ state, team, onFlow, onClose, onDone }: { state: State; t
   const [problem, setProblem] = useState("");
   const run = async (work: () => Promise<Member>) => { setBusy(true); setProblem(""); try { onDone(await work()); } catch (error) { setProblem(messageOf(error)); setBusy(false); } };
   const start = () => run(() => {
-    const look = newAgent(state.starter, name.trim(), { color: COLORS[state.members.length % COLORS.length] });
+    const look = newAgent(state.ready.complete, name.trim(), { color: COLORS[state.members.length % COLORS.length] });
     return team.add({ ...look, ...(skill ? { skill: refOf(skill), about: skill.about.slice(0, 200) } : {}) });
   });
   return (
