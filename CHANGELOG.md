@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
+- The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
+
 ## 0.10.9
 
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
@@ -21,8 +26,6 @@
 - Studio: History shows every task the projects on this computer ran. It has the path from agent to agent, each time the task went back and why, how long each step took and how long it waited for you. Pointing at a step lights the same path in the drawing of the flow, as the flow was when the task started. Tasks in other working copies of a project (Git worktrees) are there too.
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
-- Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
-- The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
 - Lessons written at the same moment keep the order they were written in.
 - The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
 - What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
