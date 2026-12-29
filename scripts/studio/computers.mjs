@@ -46,7 +46,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
         const mark = query.get("id"), name = query.get("name") || "A computer";
         if (!isMark(mark)) return html(400, "This link is not complete", "Run <code>toscanini login</code> again and open the whole link.", "/", "Open Studio");
         return html(200, `Connect ${safe(name)}?`, `Your terminal shows <strong>${wordsOf(mark)}</strong>. If it shows something else, or you did not run <code>toscanini login</code> just now, close this page: whoever sent you here would get your flows.</p>
-<form method="post" action="/auth/link"><input type="hidden" name="id" value="${mark}"><input type="hidden" name="name" value="${safe(name)}"><button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #1a1a1a; color: #fff">Connect</button></form><p>`, "/", "Not now");
+<p>From the history of your tasks, only verdicts, times, tokens and names of the flow come here. Titles and texts stay on that computer until you turn them on there.</p><form method="post" action="/auth/link"><input type="hidden" name="id" value="${mark}"><input type="hidden" name="name" value="${safe(name)}"><button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #1a1a1a; color: #fff">Connect</button></form><p>`, "/", "Not now");
       }
       // A browser always says where a form comes from.
       if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });

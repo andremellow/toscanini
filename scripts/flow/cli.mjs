@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
-import { connectWith } from "../studio/link.mjs";
+import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { mapAgents, whole } from "../studio/changes.mjs";
 import { agentsIn } from "./join.mjs";
 import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
@@ -303,12 +303,18 @@ toscanini history missed <task> --title "<the problem>" --why "<why it got throu
     --learned "<what changed because of it>"          once for each lesson that is in use
     --proposed "<what should change>"                 once for each lesson the person did not accept yet
 
-Studio shows it all in History. No code: only names, results, reasons and times.`;
+toscanini history texts on|off                   whether titles and what you and the agents wrote go to your account too
+
+Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles and texts stay on this computer until a person turns them on.`;
 export async function historyCommand(args) {
   const text = { type: "string" }, list = { type: "string", multiple: true, default: [] };
   const { values, positionals: [action = "list", ...rest] } = parseArgs({ args, allowPositionals: true, strict: true, options: { project: text, title: text, why: text, level: text, by: text, link: text, agent: list, learned: list, proposed: list, help: { type: "boolean", short: "h", default: false } } });
   if (values.help) return console.log(HISTORY_HELP);
-  if (!["list", "add", "missed"].includes(action)) throw new Error(`Unknown: ${action}\n\n${HISTORY_HELP}`);
+  if (!["list", "add", "missed", "texts"].includes(action)) throw new Error(`Unknown: ${action}\n\n${HISTORY_HELP}`);
+  if (action === "texts") {
+    if (!["on", "off"].includes(rest[0])) throw new Error("Say on or off");
+    return void await withStudio((store) => chooseTexts(store, rest[0] === "on"));
+  }
   await withStudio(async (store) => {
     collect(store);
     // What ran on another computer counts too, and so does a project from there. Without a connection, what is here has to do.
@@ -318,7 +324,7 @@ export async function historyCommand(args) {
     if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${values.project}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted ? `Studio has no project called "${values.project}"` : "This folder is not a project in Studio"}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
     const [project] = found;
     const { tasks: all, misses } = allTasks(store), mine = all.filter((task) => task.project === project.id);
-    if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level} ${miss.title}`).join("")}`).join("\n") || "No tasks yet.");
+    if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.bare ? `${task.type || "Task"}, ran on another computer` : task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level}${miss.bare ? "" : ` ${miss.title}`}`).join("")}`).join("\n") || "No tasks yet.");
     if (action === "add") {
       if (rest.length !== 1) throw new Error("Say one folder: the one of a task, or one with several");
       const { runs, problems } = recordsIn(rest[0], project.id), kept = runs.filter((run) => store.keepRun(run));
@@ -375,7 +381,7 @@ function installShim() {
   chmodSync(shim(), 0o755);
 }
 
-export function setupCommand() {
+export async function setupCommand() {
   installShim();
   const skill = readFileSync(join(packageRoot, "templates", "flow", "SKILL.md"), "utf8"), done = [];
   for (const [name, folder] of [["Claude Code", process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")], ["Codex", join(homedir(), ".agents")]]) {
@@ -385,6 +391,8 @@ export function setupCommand() {
     done.push(name);
   }
   console.log(`Toscanini ${version} is ready on this computer.${done.length ? ` You can also ask ${done.join(" or ")} to "start Toscanini in this project".` : ""}`);
+  // Whoever is connected and was not asked yet reads it here, as nobody logs in again after an upgrade.
+  if (readLink()) await withStudio((store) => { if (!syncOf(store).status().told) console.log(`\n${WHAT_GOES}\nTo send the texts too: toscanini history texts on`); }).catch(() => {});
 }
 
 const PACKAGE = "maestro-toscanini", REPOSITORY = "github:andremellow/toscanini";

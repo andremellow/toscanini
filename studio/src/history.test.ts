@@ -6,7 +6,7 @@ import type { Visit } from "./api";
 import { findAgent, type Flow } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
-const { long, outcome, placeVisits, ranIn, short, stops, whoRan } = await import("./History");
+const { Empty, findTask, long, outcome, placeVisits, ranIn, short, stops, Texts, TextsNotice, Through, titleOf, whoRan } = await import("./History");
 
 const { Canvas } = await import("./Canvas");
 
@@ -104,5 +104,46 @@ describe("the way a task took", () => {
   });
   it("writes a time in few words", () => {
     expect([4_000, 59_900, 60_000, 3_600_000, 5_400_000, 200_000_000].map(long)).toEqual(["4 s", "1 min", "1 min", "1 h", "1 h 30 min", "2 days"]);
+  });
+});
+
+describe("whether the texts go", () => {
+  const sync = { on: true, email: "me@example.com", changed: 0, problem: "", retry: false, texts: false, told: false }, here = { web: false, sync }, web = { web: true, sync: { on: true, email: "me@example.com", changed: 0, problem: "", retry: false } };
+  const notice = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(TextsNotice, { state, choose: nothing })), texts = (state: typeof here | typeof web, shared = 0) => renderToStaticMarkup(createElement(Texts, { state, shared, done: async () => {} }));
+  it("asks once, only on a computer that is connected", () => {
+    expect(notice(here)).toContain("Keep the texts here"); expect(notice(here)).toContain("a name cannot be recognized");
+    for (const state of [web, { ...here, sync: { ...sync, told: true } }, { ...here, sync: { ...sync, on: false } }]) expect(notice(state)).toBe("");
+  });
+  it("is turned on or off where the tasks run, and on the web can only be taken out", () => {
+    expect(texts(here)).toMatch(/type="checkbox"(?!.*checked)/); expect(texts({ ...here, sync: { ...sync, texts: true } })).toContain("checked");
+    expect(texts({ ...here, sync: { ...sync, on: false } })).not.toContain("checkbox");
+    expect(texts(web, 2)).toContain("Take the texts out of my account"); expect(texts(web)).not.toContain("button"); expect(texts(web, 2)).not.toContain("checkbox"); expect(texts(here, 2)).not.toContain("Take the texts");
+  });
+  it("says with which account an empty history was opened", () => {
+    const empty = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(Empty, { state }));
+    expect(empty(web)).toContain("signed in as <strong>me@example.com</strong>"); expect(empty(here)).toContain("connected as <strong>me@example.com</strong>"); expect(empty({ ...here, sync: { ...sync, on: false } })).toContain("not connected");
+  });
+});
+
+describe("a task whose texts stayed where it ran", () => {
+  const started = "2026-12-28T16:15:33.000Z", when = new Date(started).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  it("is told by its type and when it started", () => {
+    expect(titleOf({ title: "Task", type: "Bug fix", started, bare: true })).toBe(`Bug fix, ${when}`);
+    expect(titleOf({ title: "Task", type: "", started, bare: true })).toBe(`Task, ${when}`);
+    expect(titleOf({ title: "Login", type: "Bug fix", started })).toBe("Login");
+  });
+  it("opens from an address with or without its title, and never in the place of another one", () => {
+    const [a, b, c] = ["20261228-161533-r-a5f3", "20261228-161533-login", "20261228-170000-r-a5f4"].map((id) => ({ project: "shop", id }));
+    expect(findTask([a, c], "shop.20261228-161533-login")).toBe(a);
+    expect(findTask([b, c], "shop.20261228-161533-r-a5f3")).toBe(b);
+    expect(findTask([a, b], "shop.20261228-161533-login")).toBe(b);
+    expect(findTask([a, b], "shop.20261228-161533-other")).toBeUndefined();
+    expect(findTask([a], "bank.20261228-161533-login")).toBeUndefined();
+    expect(findTask([{ project: "shop", id: "task-r-12345678" }], "shop.task-one")).toBeUndefined();
+  });
+  it("shows of a problem only its level, who did not see it and how many lessons it left", () => {
+    const miss = { id: "1", run: "r", project: "shop", task: "Task", title: "Problem", level: "P2", by: "", link: "", at: started, why: "", agents: [{ id: "dev", name: "Developer", why: "" }], learned: [{ text: "", done: true }, { text: "", done: false }], bare: true } as const;
+    const html = renderToStaticMarkup(createElement(Through, { miss: { ...miss, agents: [...miss.agents], learned: [...miss.learned] }, look: () => undefined, task: "#/x" }));
+    expect(html).toContain("A problem got through"); expect(html).toContain("Developer"); expect(html).toContain("2 lessons"); expect(html).not.toContain("Why it got through"); expect(html).not.toContain("<li></li>");
   });
 });
