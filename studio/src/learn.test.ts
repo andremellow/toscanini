@@ -203,26 +203,19 @@ describe("accepting while something is edited", () => {
 });
 
 describe("an agent that joined the team with a lesson", () => {
-  it("leaves the project as Add to team does, so what is new in the flow still arrives", async () => {
-    // The part of Studio that writes has no types.
-    const load = (name: string) => import(/* @vite-ignore */ name), { mkdtempSync, rmSync } = await load("node:fs"), { tmpdir } = await load("node:os"), { openStore } = await load(new URL("../../scripts/studio/store.mjs", import.meta.url).href);
-    const homes = [0, 1].map(() => mkdtempSync(`${tmpdir()}/learn-`)), store = openStore(homes[0]);
-    try {
-      const mine = store.createFlow(patchAgent(flow, "code-review", { instructions: "", rules: [] })), { id } = store.useProject({ path: homes[1], name: "Shop", flow: mine.id }), saved = (): Project => store.projects([]).items[0];
-      const { base } = saved(), agent = findAgent(base, "code-review")!;
-      const waiting = store.propose({ project: id, task: "t-1", title: "Login", agent: agent.id, name: agent.name, face: agent.face, color: agent.color, text: "Ask", why: "x", at: "2026-12-28" });
-      store.decide(waiting, { action: "use", text: "Ask", project: id });
-      const [member] = store.team().items as Member[], { changes } = saved();
-      expect(changes).toEqual(diff(base, patchAgent(base, "code-review", asMember(member))));
-      const newer = patchAgent(base, "code-review", { instructions: "Look twice", rules: [{ level: "block", text: "New rule" }] }), now = dressProject(saved(), [member]);
-      expect(clashes(now, newer)).toEqual([]);
-      const next = follow(now, newer), got = findAgent(applyChanges(next.base, next.changes), "code-review")!;
-      expect([got.member, got.instructions, got.rules]).toEqual([member.id, "Look twice", [{ level: "block", text: "New rule" }]]);
-      // Who the agent is comes from the teammate, so a new name, words about it or skill in the flow change nothing here.
-      const other = patchAgent(base, "code-review", { name: "Other", about: "Other", skill: null }), after = follow(saved(), other);
-      expect(clashes(saved(), other)).toEqual([]);
-      expect(findAgent(applyChanges(dressProject({ ...saved(), ...after }, [member]).base, dressProject({ ...saved(), ...after }, [member]).changes), "code-review")).toMatchObject({ name: agent.name, about: agent.about, skill: agent.skill });
-    } finally { store.close(); for (const home of homes) rmSync(home, { recursive: true }); }
+  it("leaves the project as Add to team does, so what is new in the flow still arrives", () => {
+    const base = patchAgent(flow, "code-review", { instructions: "", rules: [] }), agent = findAgent(base, "code-review")!, member = { ...agent, id: "ana" } as unknown as Member;
+    // What Studio saves when a lesson is accepted: "a project keeps only what differs when an agent joins the team", in tests/learn.test.mjs.
+    const changes = { agents: { "code-review": { member: member.id } }, added: [] }, saved = project({ base, changes });
+    expect(diff(base, patchAgent(base, "code-review", asMember(member)))).toEqual(changes);
+    const newer = patchAgent(base, "code-review", { instructions: "Look twice", rules: [{ level: "block", text: "New rule" }] }), now = dressProject(saved, [member]);
+    expect(clashes(now, newer)).toEqual([]);
+    const next = follow(now, newer), got = findAgent(applyChanges(next.base, next.changes), "code-review")!;
+    expect([got.member, got.instructions, got.rules]).toEqual([member.id, "Look twice", [{ level: "block", text: "New rule" }]]);
+    // Who the agent is comes from the teammate, so a new name, words about it or skill in the flow change nothing here.
+    const other = patchAgent(base, "code-review", { name: "Other", about: "Other", skill: null }), after = dressProject({ ...saved, ...follow(saved, other) }, [member]);
+    expect(clashes(saved, other)).toEqual([]);
+    expect(findAgent(applyChanges(after.base, after.changes), "code-review")).toMatchObject({ name: agent.name, about: agent.about, skill: agent.skill });
   });
 });
 
