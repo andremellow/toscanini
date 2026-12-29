@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChangeSkill, refOf } from "./AddAgent";
 import type { State } from "./api";
-import { pickSkill, skillKey, skillsOf, skillWhen, whenChoices, withSkills, type Agent, type Following, type Lesson, type Member, type Project, type Rule, type SkillRef } from "./model";
+import { pickSkill, skillKey, skillsOf, skillWhen, techChoices, whenChoices, withSkills, withSuggestion, type Agent, type Following, type Lesson, type Member, type Project, type Rule, type SkillRef, type Suggestion } from "./model";
 import { Origin, SkillReader } from "./SkillReader";
 import { Confirm, Dialog, Icon, messageOf, Problem } from "./ui";
 
@@ -18,10 +18,10 @@ export type TeamActions = {
 
 type Skilled = Pick<Agent, "name" | "skill" | "skills" | "more">;
 /** The skills someone follows, and when each one counts. Without `onChange` they can only be looked at. */
-export function SkillBox({ state, who, onChange }: { state: State; who: Skilled; onChange?: (patch: Partial<Skilled>) => void }) {
+export function SkillBox({ state, who, onChange, suggested = [] }: { state: State; who: Skilled; onChange?: (patch: Partial<Skilled>) => void; suggested?: Suggestion[] }) {
   const [picking, setPicking] = useState<Following | "new" | null>(null);
   const [reading, setReading] = useState<SkillRef | null>(null);
-  const list = skillsOf(who);
+  const list = skillsOf(who), techs = techChoices([{ areas: ((who as Partial<Agent>).when?.technologies ?? []).map((technology) => ({ dir: "/", technology })) }, ...state.projects]);
   const save = (next: Following[]) => onChange?.(withSkills(next));
   const rowOf = (item: Following) => `${skillKey(item.skill)} ${item.for}`;
   // Saving can put the skills in another order, so the row that was changed gets the focus back wherever it is now.
@@ -33,11 +33,18 @@ export function SkillBox({ state, who, onChange }: { state: State; who: Skilled;
   };
   return (
     <div className="skills"><p>{list.length > 1 ? "Skills" : "Skill"}</p>
+      {onChange && suggested.map((offer) => (
+        <div key={`${offer.technology} ${offer.skill.id}`} className="skill-row suggested">
+          <p>Recommended for this project</p>
+          <div><button type="button" className="title-link" title="Read this skill" onClick={() => setReading(refOf(offer.skill))}>{offer.skill.title}</button><Origin skill={offer.skill} /></div>
+          {offer.skill.note && <p className="caution">{offer.skill.note}</p>}
+          <div className="acts"><span>{skillWhen(offer.technology)}</span><button type="button" aria-label={`Read ${offer.skill.title}`} onClick={() => setReading(refOf(offer.skill))}>Read</button><button type="button" aria-label={`Add the skill ${offer.skill.title}`} onClick={() => onChange(withSuggestion(who, offer))}>Add</button></div>
+        </div>))}
       {list.map((item, at) => (
         <div key={`${rowOf(item)} ${list.slice(0, at).filter((other) => rowOf(other) === rowOf(item)).length}`} className="skill-row">
           <div><button type="button" className="title-link" title="Read this skill" onClick={() => setReading(item.skill)}>{item.skill.title}</button><Origin skill={item.skill} />{onChange && <button type="button" className="round off" aria-label={`Remove the skill ${item.skill.title}`} title="Remove" onClick={() => save(list.toSpliced(at, 1))}><Icon name="close" /></button>}</div>
           <div className="acts">
-            {onChange ? <select aria-label={`When ${item.skill.title} counts`} value={item.for} ref={(select) => { if (select && changed.current === rowOf(item)) { changed.current = ""; select.focus(); } }} onChange={(event) => { const next = { ...item, for: event.target.value }; changed.current = rowOf(next); save(list.with(at, next)); }}>{whenChoices(list, item).map((id) => <option key={id} value={id}>{skillWhen(id)}</option>)}</select> : list.length > 1 && <span>{skillWhen(item.for)}</span>}
+            {onChange ? <select aria-label={`When ${item.skill.title} counts`} value={item.for} ref={(select) => { if (select && changed.current === rowOf(item)) { changed.current = ""; select.focus(); } }} onChange={(event) => { const next = { ...item, for: event.target.value }; changed.current = rowOf(next); save(list.with(at, next)); }}>{whenChoices(list, item, techs).map((id) => <option key={id} value={id}>{skillWhen(id)}</option>)}</select> : list.length > 1 && <span>{skillWhen(item.for)}</span>}
             <button type="button" aria-label={`Read ${item.skill.title}`} onClick={() => setReading(item.skill)}>Read</button>
             {onChange && <button type="button" aria-label={`Change the skill ${item.skill.title}`} onClick={() => setPicking(item)}>Change</button>}
           </div>

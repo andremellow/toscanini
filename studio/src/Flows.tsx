@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
-import { agentsOf, bare, condition, listed, mapAgents, runs, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { agentsOf, bare, beside, condition, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { Confirm, Dialog, Face, Icon, messageOf, Problem, showPicked, usePhone } from "./ui";
@@ -25,12 +25,14 @@ export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; m
           <li key={step.id}><h3>{step.name}{step.agents.length > 1 && <span className="quiet"> {step.mode === "pick-one" ? "only the one that fits each folder" : step.agents.filter((agent) => agent.edits).length > 1 ? "one after the other" : "at the same time"}</span>}</h3>
             {step.agents.map((agent) => { const when = [condition(agent) && `if ${condition(agent)}`, typesOf(flow, agent)].filter(Boolean).join(", "); return (
               <div key={agent.id} className="peek-agent"><Face face={agent.face} color={agent.color} size={26} /><p><strong>{agent.name}</strong>{when && <span className="when">{when}</span>}{agent.edits && <span className="when">edits files</span>}<br />{agent.about || agent.instructions.split("\n")[0].slice(0, 160) || "Nothing to follow yet"}</p></div>); })}
+            {[step, ...step.agents].flatMap((one) => (["before", "after"] as const).flatMap((side) => (beside(one[side]) ? [<p key={`${one.id} ${side}`} className="aside">{side === "before" ? "Before" : "After"} {one.name}: {beside(one[side])}</p>] : [])))}
             {step.approval && <p className="stops">{step.agents.length ? "Then it waits for your OK" : "It waits for your OK"}</p>}
             {!step.agents.length && <p className="quiet">Nobody yet</p>}</li>
         ))}
       </ol>
       {flow.bench.length > 0 && <p className="quiet">On the bench: {listed(flow.bench.map((agent) => agent.name))}.</p>}
       {skills.length > 0 && <p className="quiet">Skills: {skills.join(", ")}.</p>}
+      {[...flow.steps, ...agents].some((one) => runsThere(one.before).length || runsThere(one.after).length) && <p className="quiet">Toscanini runs those tests and commands during a task, after you allow each one on that computer.</p>}
       {scripts && <p className="quiet">{scripts.length ? `The repository has ${count(scripts.length, "script")}: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? "…" : ""}. They are not copied.` : "No scripts."} Nothing runs when you bring it in.</p>}
     </div>
   );
@@ -50,9 +52,9 @@ export function FlowDrawing({ flow, onClose }: { flow: Flow; onClose: () => void
   );
 }
 
-type Start = "blank" | "starter" | "copy" | "community" | "import";
+type Start = "blank" | "small" | "complete" | "copy" | "community" | "import";
 export type NewFlowStart = { start: Start; id?: string };
-const STARTS: [Start, string, string][] = [["blank", "From scratch", "An empty flow"], ["starter", "Toscanini Flow", "The one that comes ready"], ["copy", "Copy one of yours", "A separate copy"], ["community", "From the community", "Made by other people"]];
+const STARTS: [Start, string, string][] = [["small", "Small Team", "Three agents, to start"], ["complete", "Toscanini Flow", "The complete one"], ["blank", "From scratch", "An empty flow"], ["copy", "Copy one of yours", "A separate copy"], ["community", "From the community", "Ready for one technology"]];
 
 /** The one place where flows are made. With `project`, the new flow is only for that project. */
 export function NewFlow({ state, from, project, reload, onClose, onDone }: { state: State; from: NewFlowStart; project?: Project; reload: () => Promise<void>; onClose: () => void; onDone: (flow: SavedFlow) => void }) {
@@ -68,9 +70,10 @@ export function NewFlow({ state, from, project, reload, onClose, onDone }: { sta
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const run = async (work: () => Promise<void>) => { setBusy(true); setProblem(""); try { await work(); } catch (error) { setProblem(messageOf(error)); } setBusy(false); };
-  const source: Flow | null = start === "blank" ? { ...state.starter, name: "", about: "", origin: "", steps: [], bench: [] } : start === "starter" ? state.starter
+  const source: Flow | null = start === "blank" ? { ...state.ready.complete, name: "", about: "", origin: "", steps: [], bench: [] } : start === "small" || start === "complete" ? state.ready[start]
     : start === "copy" ? own.find((item) => item.id === copied)?.flow ?? null : start === "community" ? state.community.find((item) => item.id === shared)?.flow ?? null : incoming?.flow ?? null;
-  const name = typed ?? (project ? `${project.name} flow` : !source ? "" : start === "copy" ? `${source.name} copy` : source.name);
+  const free = (name: string) => { const taken = own.map(({ flow }) => flow.name.toLowerCase()); let next = name; for (let n = 2; taken.includes(next.toLowerCase()); n += 1) next = `${name} ${n}`; return next; };
+  const name = typed ?? (project ? `${project.name} flow` : !source ? "" : start === "copy" ? free(`${source.name} copy`) : free(source.name));
   const icon = look?.face ?? source?.icon ?? "path", color = look?.color ?? source?.color ?? "#1A1A1A";
   const pick = (next: Start) => { setStart(next); setProblem(""); };
   const read = (file: File) => run(async () => { setIncoming(null); let value: unknown; try { value = JSON.parse(await file.text()); } catch { throw new Error("This file is not a flow"); } setIncoming(await api.checkFlow(value)); });
@@ -80,7 +83,7 @@ export function NewFlow({ state, from, project, reload, onClose, onDone }: { sta
         <div className="starts" role="group" aria-label="Start from">{STARTS.map(([id, title, about]) => <button key={id} type="button" className="card" aria-pressed={start === id} onClick={() => pick(id)}><strong>{title}</strong><span className="quiet">{about}</span></button>)}</div>
         <div className="row which-one">
           {start === "copy" && <select aria-label="Which of yours" value={copied} onChange={(event) => setCopied(event.target.value)}>{own.map((item) => <option key={item.id} value={item.id}>{item.flow.name}</option>)}</select>}
-          {start === "community" && <><select aria-label="Which community flow" value={shared} onChange={(event) => setShared(event.target.value)}>{state.community.map((item) => <option key={item.id} value={item.id}>{item.flow.name}</option>)}</select><span className="quiet">These are examples. Nobody has shared a flow yet.</span></>}
+          {start === "community" && <><select aria-label="Which community flow" value={shared} onChange={(event) => setShared(event.target.value)}>{state.community.map((item) => <option key={item.id} value={item.id}>{item.flow.name}</option>)}</select><span className="quiet">Made by Toscanini. Nobody else has shared a flow yet.</span></>}
           {start === "import" ? <><input aria-label="Flow link" value={link} onChange={(event) => setLink(event.target.value)} placeholder="github.com/owner/flow" /><button type="button" className="outline" disabled={busy || !link.trim()} onClick={() => run(async () => { setIncoming(null); setIncoming(await api.flowOnGitHub(link)); })}>{busy ? "Looking…" : "Look inside"}</button><label className="file">or a file <input type="file" accept=".json,application/json" onChange={(event) => { const file = event.target.files?.[0]; if (file) read(file); }} /></label></>
             : <><span className="space" /><button type="button" className="link" onClick={() => pick("import")}>Bring one from a link or a file</button></>}
         </div>
@@ -125,10 +128,10 @@ export function Flows({ state, reload, go }: { state: State; reload: () => Promi
   return (
     <main className="page two">
       <section>
-        <div className="title"><h1>Flows</h1><button type="button" className="solid" onClick={() => setMaking({ start: "blank" })}>New flow</button></div>
+        <div className="title"><h1>Flows</h1><button type="button" className="solid" onClick={() => setMaking({ start: "small" })}>New flow</button></div>
         <h3 className="list-name">Yours</h3><div className="cards">{mine.map((item) => card("mine", item.id, item, usedBy(item)))}</div>
         {owned.length > 0 && <><h3 className="list-name">Only for one project</h3><div className="cards">{owned.map((item) => card("mine", item.id, item, usedBy(item)))}</div></>}
-        <h3 className="list-name">Community</h3><p className="quiet">Nobody has shared a flow yet. These are examples of what will be here.</p><div className="cards">{state.community.map((item) => card("community", item.id, item.flow, item.example ? "Example" : `By ${item.by}`))}</div>
+        <h3 className="list-name">Community</h3><p className="quiet">Made by Toscanini, each for one technology. Flows from other people will be here too.</p><div className="cards">{state.community.map((item) => card("community", item.id, item.flow, item.example ? "Example" : `By ${item.by}`))}</div>
       </section>
       <section className="reader" aria-live="polite">
         {flow ? <>

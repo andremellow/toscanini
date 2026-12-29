@@ -1,9 +1,11 @@
 // The shape of a flow on disk, and the checks every flow passes before it is written.
 
+import { createHash } from "node:crypto";
+
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
 const SOURCES = ["toscanini", "computer", "project", "catalog", "github"];
-const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skills: 40 };
+const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skills: 40, command: 1000 };
 
 export const isId = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
@@ -64,6 +66,45 @@ export function cleanWhen(value) {
   return when;
 }
 
+// What comes before and after an agent or a step. Only the parts that are used are there.
+//   text    an instruction, for who works there
+//   tests   Toscanini runs the project's own tests
+//   check   Toscanini runs this command
+export function cleanCommand(value) {
+  const command = optional(value, "command", LIMIT.command).trim();
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(command)) throw new Error("A command is one line, without hidden characters");
+  return command;
+}
+const placeName = (dir) => dir.replace(/^(\.?\/+)+|\/+$/g, "").replace(/^\.$/, "");
+/** What a list of folders says of one of them. "other" says nothing. */
+export const saysOf = (list, dir) => (list ?? []).filter((one) => placeName(one.dir) === placeName(dir) && one.technology !== "other");
+/** The folders that were in the project before and are not now, with what was said of them. The repository can still have them, in another
+    branch or computer, and this tells an answer that was taken out from one that Studio never had. Of a command only a mark is kept, for the
+    person can have taken it out because of what was in it. Once here it is always sent, also empty: an earlier version leaves it out. */
+export const markOfCommand = (command) => createHash("sha256").update(command).digest("hex").slice(0, 16);
+export function takenOut(before, now) {
+  const out = (kind) => { const all = [...(before[kind] ?? []).map((one) => (kind === "tests" ? { ...one, command: markOfCommand(one.command) } : one)), ...(before.out?.[kind] ?? [])]; return all.filter((one, at) => one.technology !== "other" && !saysOf(now[kind], one.dir).length && (at < (before[kind] ?? []).length || !saysOf(before[kind], one.dir).length)).slice(0, 200); };
+  const areas = out("areas"), tests = out("tests");
+  return before.out || areas.length || tests.length ? { areas, tests } : undefined;
+}
+/** The command that runs the tests of each folder of a project, as somebody said. An empty one says that there are no tests. */
+export function cleanTests(value) {
+  const tests = list(value, "test commands", 200).map((test) => ({ dir: text(String(test?.dir ?? ""), "folder", 1000), command: cleanCommand(test.command) }));
+  if (tests.some(({ dir }) => dir.split(/[\\/]/).includes(".."))) throw new Error("A folder of the tests is outside the project");
+  const places = tests.map(({ dir }) => placeName(dir));
+  if (new Set(places).size !== places.length) throw new Error("Each folder has its tests only once. For two commands, join them with &&");
+  return tests;
+}
+export function cleanAround(value) {
+  const around = {}, given = value ?? {}, words = optional(given.text, "instruction", LIMIT.instructions), check = cleanCommand(given.check);
+  if (words.trim()) around.text = words;
+  if (given.tests === true) around.tests = true;
+  if (check) around.check = check;
+  return around;
+}
+const bothSides = (value) => Object.fromEntries(["before", "after"].map((side) => [side, cleanAround(value[side])]).filter(([, around]) => Object.keys(around).length));
+const hasSides = (one) => Boolean(one.before || one.after);
+
 // What happens when an agent rejects: the task goes back to a step ("step:<id>"), stops and asks, or only gets a warning.
 // The step may be gone or come later by now. That is shown on the screen, not refused.
 const BACK = "step:";
@@ -101,6 +142,7 @@ export function cleanAgent(value) {
     instructions: optional(value.instructions, "instructions", LIMIT.instructions),
     rules: list(value.rules ?? [], "rules", LIMIT.rules).map((rule) => ({ level: oneOf(rule.level, LEVELS, "rule level"), text: text(rule.text, "rule", 1000) })),
     member: isId(value.member) ? value.member : "",
+    ...bothSides(value),
   };
 }
 /** Someone of the team: who they are and all they bring to any flow. */
@@ -128,6 +170,7 @@ export function cleanFlow(value) {
     mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"),
     agents: list(step.agents, "step agents").map(agentIn),
     ...(step.approval === true ? { approval: true } : {}),
+    ...bothSides(step),
   }));
   const types = list(value.types ?? TYPES, "types of work", 40).map((type) => ({ id: id(type.id, "type of work"), name: text(type.name, "type of work") }));
   const bench = list(value.bench ?? [], "bench").map(agentIn);
@@ -145,35 +188,58 @@ export function cleanFlow(value) {
     types,
     steps,
     bench,
+    // Stays also when the last one is taken away: a flow that comes back without it was saved by a version that drops them.
+    ...(value.around === true || [...steps, ...agents].some(hasSides) ? { around: true } : {}),
   };
 }
 
 /** What a project changes in one agent: only the parts that are there. */
 function cleanPart(value) {
   // An empty list of more skills is a choice: this project does not want the ones of the flow.
-  const all = { more: [], ...cleanAgent({ id: "agent", name: "", ...value }) };
+  // The same for what comes before and after.
+  const all = { more: [], before: {}, after: {}, ...cleanAgent({ id: "agent", name: "", ...value }) };
   return Object.fromEntries(Object.entries(all).filter(([key]) => Object.hasOwn(value, key)));
 }
 function cleanLayout(value) {
   let count = 0;
   const ids = (given, name) => { if ((count += given?.length ?? 0) > LIMIT.agents * 2) throw new Error("This project has too many agents"); return list(given, name, LIMIT.agents * 2).map((one) => id(one, name)); };
   return {
-    steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), agents: ids(step.agents, "step agents") })),
+    steps: list(value.steps, "steps").map((step) => ({ id: id(step.id, "step id"), name: text(step.name, "step name"), kind: oneOf(step.kind ?? "custom", KINDS, "step kind"), mode: oneOf(step.mode ?? "together", ["together", "pick-one"], "step mode"), ...(step.approval === true ? { approval: true } : {}), ...bothSides(step), agents: ids(step.agents, "step agents") })),
     bench: ids(value.bench, "bench"), seen: list(value.seen, "agents seen", 5000).map((one) => id(one, "agents seen")),
   };
 }
 /** A project as it is kept: its name, technologies and types of work, the flow it follows as it was then, and what it changes there. */
 export function cleanProject(value) {
   if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) throw new Error("The project needs a name");
-  const areas = list(value.areas ?? [], "folders").map((area) => ({ dir: text(String(area.dir), "folder", 1000), technology: area.technology }));
-  if (areas.some((area) => !isId(area.technology))) throw new Error("Unknown technology");
+  const cleanAreas = (given) => list(given ?? [], "folders").map((area) => { if (!isId(area.technology)) throw new Error("Unknown technology"); return { dir: text(String(area.dir), "folder", 1000), technology: area.technology }; });
+  const areas = cleanAreas(value.areas);
   const types = value.types ?? null;
   if (types !== null && !(Array.isArray(types) && types.length <= LIMIT.agents && types.every(isId))) throw new Error("Unknown type of work");
   const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
   if (agents.length > LIMIT.agents) throw new Error(`A project can change at most ${LIMIT.agents} agents`);
   const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
-  return {
-    name: value.name.trim(), areas, types, flow: id(value.flow, "flow"), base,
-    changes: { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) },
-  };
+  const cleaned = { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) };
+  const own = [...Object.values(cleaned.agents), ...cleaned.added, ...(cleaned.layout?.steps ?? [])].some(hasSides);
+  return { name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), ...(value.out ? { out: { areas: cleanAreas(value.out.areas), tests: cleanTests(value.out.tests ?? []) } } : {}), types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
+}
+
+/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
+    puts them back from the one it had, `mine`, in what is still there. */
+export function keepAround(kind, mine, arrived) {
+  if (!mine || !arrived) return arrived;
+  const back = (list, from) => list.map((one) => { const old = from.find((other) => other.id === one.id); return old ? { ...one, ...bothSides(old) } : one; });
+  const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
+  if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;
+  // Who knows about tests always sends them, also when none is left.
+  if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests };
+  if (kind === "project" && mine.out && !arrived.out) arrived = { ...arrived, out: mine.out };
+  // In another flow, a step or an agent with the same id is not the same one.
+  if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
+  // `base` is another version of the flow when the project took a new one, and then it is not the one from here.
+  const inAll = (given, old) => { const agents = (one) => [...one.steps.flatMap((step) => step.agents), ...one.bench], from = agents(old); return old.around && !given.around ? { ...flow(given, old), steps: back(given.steps, old.steps).map((step) => ({ ...step, agents: back(step.agents, from) })), bench: back(given.bench, from) } : given; };
+  const base = inAll(arrived.base, mine.base);
+  if (arrived.around || !(mine.around || mine.base.around)) return base === arrived.base ? arrived : { ...arrived, base };
+  const { agents, added, layout } = arrived.changes, old = mine.changes, kept = { ...agents };
+  for (const [id, part] of Object.entries(old.agents)) { const sides = Object.fromEntries(["before", "after"].filter((side) => part[side]).map((side) => [side, part[side]])); if (Object.keys(sides).length) kept[id] = { ...kept[id], ...sides }; }
+  return { ...arrived, around: true, base, changes: { ...arrived.changes, agents: kept, added: back(added, old.added), ...(layout ? { layout: { ...layout, steps: back(layout.steps, (old.layout ?? mine.base).steps) } } : {}) } };
 }

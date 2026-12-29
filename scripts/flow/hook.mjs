@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
 import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { owed } from "./subjects.mjs";
 import { personWords } from "./words.mjs";
 
 function editedFiles(input) {
@@ -41,6 +42,7 @@ function beforeEdit(root, input, tool) {
     return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""} in this conversation, ${session}. ${openElsewhere(root, session)}Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
   }
   if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
+  if (task.needs === "checks") return `Toscanini is running a check with the files as they are, so nobody changes them now. Run 'toscanini task next --session ${session}', which waits for its end.`;
   const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
   // Codex does not say which subagent makes an edit, so there the step is checked and the agent is not.
   const unknown = tool === "codex" && !input.agent_type;
@@ -102,8 +104,10 @@ async function handle(root, input, tool) {
       const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
       // The verdict of this ending is already here. The next stop of the same agent is another ending.
       const over = !handing && before === "verdict";
-      if (known && pending(fresh).includes(id) && !verdict && !over && !(handing ? before === "asked" : input.stop_hook_active)) {
+      const lines = known && verdict ? owed(fresh, id, text) : [];
+      if (known && pending(fresh).includes(id) && (!verdict || lines.length) && !over && !(handing ? before === "asked" : input.stop_hook_active)) {
         if (handing) { fresh.handed = { ...fresh.handed, [key]: "asked" }; store(root, fresh); }
+        if (lines.length) return { decision: "block", reason: `Your brief also asks for this, just before the verdict:\n\n${lines.join("\n")}\n\nEnd again with your whole message, with the ${lines.length > 1 ? "lines" : "line"} and the verdict.` };
         return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
       }
       delete fresh.running[key];

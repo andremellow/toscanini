@@ -1,8 +1,8 @@
 [
   {
     "id": "example-1",
-    "example": true,
-    "by": "Example",
+    "example": false,
+    "by": "Toscanini",
     "technologies": [
       "laravel"
     ],
@@ -44,12 +44,25 @@
               "color": "#2F6BFF",
               "face": "calm",
               "about": "Makes sure the task is clear before anyone writes code.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:addyosmani/agent-skills/skills/spec-driven-development",
+                "title": "Spec-driven development",
+                "source": "catalog",
+                "repo": "addyosmani/agent-skills",
+                "path": "skills/spec-driven-development",
+                "sha": "702dac3bb2282d8c88c003acb15070e21331cd08"
+              },
               "skills": {},
-              "when": {},
+              "when": {
+                "skips": [
+                  "small-fix",
+                  "bug-fix",
+                  "production-bug"
+                ]
+              },
               "edits": false,
               "onReject": "ask",
-              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.",
+              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.\n\nFrom the skill, use only the parts about assumptions and the specification. Planning and building belong to the next steps.",
               "rules": [
                 {
                   "level": "block",
@@ -85,7 +98,13 @@
                 "source": "toscanini"
               },
               "skills": {},
-              "when": {},
+              "when": {
+                "skips": [
+                  "small-fix",
+                  "bug-fix",
+                  "production-bug"
+                ]
+              },
               "edits": false,
               "onReject": "ask",
               "instructions": "You own the assigned architecture artifact. Never edit production code or tests.\n\nIdentify the target framework and installed version before selecting architecture.\n\nPrefer the simplest framework-native option.",
@@ -118,7 +137,14 @@
               "color": "#1A1A1A",
               "face": "prompt",
               "about": "Writes the code and its tests.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:laravel/boost/.ai/laravel/skill/laravel-best-practices",
+                "title": "Laravel best practices",
+                "source": "catalog",
+                "repo": "laravel/boost",
+                "path": ".ai/laravel/skill/laravel-best-practices",
+                "sha": "3085c83c34016723b1e4a520bdc4b8cad9e0730c"
+              },
               "skills": {},
               "when": {},
               "edits": true,
@@ -132,6 +158,16 @@
                 {
                   "level": "block",
                   "text": "Run the tests before handing off"
+                }
+              ],
+              "more": [
+                {
+                  "id": "catalog:obra/superpowers/skills/test-driven-development",
+                  "title": "Test-driven development, by Superpowers",
+                  "source": "catalog",
+                  "repo": "obra/superpowers",
+                  "path": "skills/test-driven-development",
+                  "sha": "522986dabe61efd8bee711a6ffe30df679cf6195"
                 }
               ]
             }
@@ -149,7 +185,14 @@
               "color": "#0B8A6A",
               "face": "plain",
               "about": "Checks who can see and change the data.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:getsentry/skills/skills/security-review",
+                "title": "Security review",
+                "source": "catalog",
+                "repo": "getsentry/skills",
+                "path": "skills/security-review",
+                "sha": "6bc9c0e69772c3511c424a063e78f396566927dd"
+              },
               "skills": {},
               "when": {},
               "edits": false,
@@ -172,7 +215,14 @@
               "color": "#4B7A1E",
               "face": "code",
               "about": "Only looks at unit tests: what changed and the edge cases.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:dotnet/skills/plugins/dotnet-test/skills/test-review",
+                "title": "Test review",
+                "source": "catalog",
+                "repo": "dotnet/skills",
+                "path": "plugins/dotnet-test/skills/test-review",
+                "sha": "33c0c744b09ba5c8c0f73b0ec12cbedbc8806412"
+              },
               "skills": {},
               "when": {},
               "edits": false,
@@ -195,7 +245,14 @@
               "color": "#CC420C",
               "face": "target",
               "about": "Hunts serious bugs in the diff before the PR does, even ones nobody planned for.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:getsentry/skills/skills/find-bugs",
+                "title": "Find bugs",
+                "source": "catalog",
+                "repo": "getsentry/skills",
+                "path": "skills/find-bugs",
+                "sha": "6bc9c0e69772c3511c424a063e78f396566927dd"
+              },
               "skills": {},
               "when": {},
               "edits": false,
@@ -267,8 +324,8 @@
   },
   {
     "id": "example-2",
-    "example": true,
-    "by": "Example",
+    "example": false,
+    "by": "Toscanini",
     "technologies": [
       "swift"
     ],
@@ -310,12 +367,25 @@
               "color": "#2F6BFF",
               "face": "calm",
               "about": "Makes sure the task is clear before anyone writes code.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:addyosmani/agent-skills/skills/spec-driven-development",
+                "title": "Spec-driven development",
+                "source": "catalog",
+                "repo": "addyosmani/agent-skills",
+                "path": "skills/spec-driven-development",
+                "sha": "702dac3bb2282d8c88c003acb15070e21331cd08"
+              },
               "skills": {},
-              "when": {},
+              "when": {
+                "skips": [
+                  "small-fix",
+                  "bug-fix",
+                  "production-bug"
+                ]
+              },
               "edits": false,
               "onReject": "ask",
-              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.",
+              "instructions": "Inspect the complete specification for ambiguity, missing decisions, contradictions, boundary cases, permissions and failure behavior.\n\nWhen material gaps remain, ask the user concise questions and return BLOCKED. Do not invent product decisions.\n\nFrom the skill, use only the parts about assumptions and the specification. Planning and building belong to the next steps.",
               "rules": [
                 {
                   "level": "block",
@@ -345,9 +415,22 @@
               "color": "#B8429A",
               "face": "smile",
               "about": "Studies the screens you have and defines how the new one should look.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:anthropics/skills/skills/frontend-design",
+                "title": "Frontend design",
+                "source": "catalog",
+                "repo": "anthropics/skills",
+                "path": "skills/frontend-design",
+                "sha": "719bc4d770751e89b8937629f83a2f87bcdef070"
+              },
               "skills": {},
-              "when": {},
+              "when": {
+                "skips": [
+                  "small-fix",
+                  "bug-fix",
+                  "production-bug"
+                ]
+              },
               "edits": false,
               "onReject": "ask",
               "instructions": "Inspect existing screens, components, tokens and design guidance. Reuse existing primitives. Do not edit production code.",
@@ -359,6 +442,16 @@
                 {
                   "level": "warn",
                   "text": "Cover loading, empty and error"
+                }
+              ],
+              "more": [
+                {
+                  "id": "catalog:jakubkrehel/skills/skills/better-layout",
+                  "title": "Better layout",
+                  "source": "catalog",
+                  "repo": "jakubkrehel/skills",
+                  "path": "skills/better-layout",
+                  "sha": "0c1a63218beb7600046ab5e8b5bd6b6518468a36"
                 }
               ]
             }
@@ -376,7 +469,14 @@
               "color": "#1A1A1A",
               "face": "prompt",
               "about": "Writes the code and its tests.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:efremidze/swift-architecture-skill/swift-architecture-skill",
+                "title": "Swift architecture",
+                "source": "catalog",
+                "repo": "efremidze/swift-architecture-skill",
+                "path": "swift-architecture-skill",
+                "sha": "60e177612f4ed9dc7799b3674830e594c76fa00c"
+              },
               "skills": {},
               "when": {},
               "edits": true,
@@ -390,6 +490,16 @@
                 {
                   "level": "block",
                   "text": "Run the tests before handing off"
+                }
+              ],
+              "more": [
+                {
+                  "id": "catalog:obra/superpowers/skills/test-driven-development",
+                  "title": "Test-driven development, by Superpowers",
+                  "source": "catalog",
+                  "repo": "obra/superpowers",
+                  "path": "skills/test-driven-development",
+                  "sha": "522986dabe61efd8bee711a6ffe30df679cf6195"
                 }
               ]
             }
@@ -409,10 +519,11 @@
               "about": "Reads the whole diff looking for drift from what was agreed.",
               "skill": {
                 "id": "catalog:twostraws/SwiftUI-Agent-Skill/swiftui-pro",
-                "title": "Swiftui pro",
+                "title": "SwiftUI Pro",
                 "source": "catalog",
                 "repo": "twostraws/SwiftUI-Agent-Skill",
-                "path": "swiftui-pro"
+                "path": "swiftui-pro",
+                "sha": "f2920b63995263f57b3e198674e89a602efba6d2"
               },
               "skills": {},
               "when": {},
@@ -442,10 +553,11 @@
               "about": "Only looks at unit tests: what changed and the edge cases.",
               "skill": {
                 "id": "catalog:twostraws/Swift-Testing-Agent-Skill/swift-testing-pro",
-                "title": "Swift testing pro",
+                "title": "Swift Testing Pro",
                 "source": "catalog",
                 "repo": "twostraws/Swift-Testing-Agent-Skill",
-                "path": "swift-testing-pro"
+                "path": "swift-testing-pro",
+                "sha": "2d6bba14a3c8bf3694f218b92fffe617c41ae43e"
               },
               "skills": {},
               "when": {},
@@ -477,12 +589,19 @@
               "color": "#1A1A1A",
               "face": "phone",
               "about": "Uses the app in a simulator, like a customer.",
-              "skill": null,
+              "skill": {
+                "id": "catalog:callstackincubator/agent-device/skills/dogfood",
+                "title": "Dogfood a mobile app",
+                "source": "catalog",
+                "repo": "callstackincubator/agent-device",
+                "path": "skills/dogfood",
+                "sha": "d111491eace76e2497a77af81feaa65b9a3eaf95"
+              },
               "skills": {},
               "when": {},
               "edits": false,
               "onReject": "warn",
-              "instructions": "Open the app in the simulator and complete the journey the task changed.",
+              "instructions": "Open the app in the simulator and complete the journey the task changed.\n\nThe skills use the agent-device command. When it is not installed, use what the project already has for the simulator and say so. Never use a paid device service without asking the person.",
               "rules": [
                 {
                   "level": "block",
@@ -492,145 +611,15 @@
                   "level": "warn",
                   "text": "A screen without a way back"
                 }
-              ]
-            }
-          ]
-        }
-      ],
-      "bench": []
-    }
-  },
-  {
-    "id": "example-3",
-    "example": true,
-    "by": "Example",
-    "technologies": [],
-    "flow": {
-      "schemaVersion": 1,
-      "name": "Small team",
-      "about": "Only three agents: one builds, one reviews, one tries it out.",
-      "origin": "",
-      "icon": "star",
-      "color": "#A8650A",
-      "types": [
-        {
-          "id": "feature",
-          "name": "New feature"
-        },
-        {
-          "id": "small-fix",
-          "name": "Small fix"
-        },
-        {
-          "id": "bug-fix",
-          "name": "Bug fix"
-        },
-        {
-          "id": "production-bug",
-          "name": "Production bug"
-        }
-      ],
-      "steps": [
-        {
-          "id": "build",
-          "name": "Build",
-          "kind": "build",
-          "mode": "together",
-          "agents": [
-            {
-              "id": "developer",
-              "name": "Developer",
-              "color": "#1A1A1A",
-              "face": "prompt",
-              "about": "Writes the code and its tests.",
-              "skill": null,
-              "skills": {},
-              "when": {},
-              "edits": true,
-              "onReject": "ask",
-              "instructions": "Implement the approved change and its tests.\n\nRun the canonical verification command before handing off.",
-              "rules": [
+              ],
+              "more": [
                 {
-                  "level": "block",
-                  "text": "Only one agent edits at a time"
-                },
-                {
-                  "level": "block",
-                  "text": "Run the tests before handing off"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "id": "review",
-          "name": "Review",
-          "kind": "review",
-          "mode": "together",
-          "agents": [
-            {
-              "id": "code-review",
-              "name": "Code review",
-              "color": "#7A4FD6",
-              "face": "glasses",
-              "about": "Reads the whole diff looking for drift from what was agreed.",
-              "skill": null,
-              "skills": {},
-              "when": {},
-              "edits": false,
-              "onReject": "step:build",
-              "instructions": "Start in a fresh context with the approved contract and the raw diff.\n\nInspect every changed hunk and its directly affected paths. Report every material finding in one verdict.",
-              "rules": [
-                {
-                  "level": "block",
-                  "text": "Drift from an approved criterion"
-                },
-                {
-                  "level": "block",
-                  "text": "Broken authorization"
-                },
-                {
-                  "level": "warn",
-                  "text": "Problem that was already there"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "id": "qa",
-          "name": "QA",
-          "kind": "qa",
-          "mode": "together",
-          "agents": [
-            {
-              "id": "qa",
-              "name": "QA",
-              "color": "#C2304F",
-              "face": "lens",
-              "about": "Uses the real product with test data. Never reads the code.",
-              "skill": {
-                "id": "toscanini:toscanini-verification",
-                "title": "Toscanini verification",
-                "source": "toscanini"
-              },
-              "skills": {},
-              "when": {},
-              "edits": false,
-              "onReject": "step:build",
-              "instructions": "Exercise the running product through its real interface or API.\n\nEstablish that the environment is local or designated for testing before changing data.",
-              "rules": [
-                {
-                  "level": "block",
-                  "text": "Approved scenario that does not work"
-                },
-                {
-                  "level": "block",
-                  "text": "Console or network error"
-                },
-                {
-                  "level": "block",
-                  "text": "Never touch production data"
+                  "id": "catalog:callstackincubator/agent-device/skills/agent-device",
+                  "title": "Agent Device",
+                  "source": "catalog",
+                  "repo": "callstackincubator/agent-device",
+                  "path": "skills/agent-device",
+                  "sha": "d111491eace76e2497a77af81feaa65b9a3eaf95"
                 }
               ]
             }

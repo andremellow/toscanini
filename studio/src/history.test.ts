@@ -53,6 +53,8 @@ describe("the way a task took", () => {
     expect(all).toHaveLength(flow.steps.flatMap((step) => step.agents).length);
     expect(of("p1-hunter")).toMatchObject({ ran: 2, rejected: 1, took: 120_000, tokens: 3000, why: "" });
     expect([of("developer")?.tokens, of("designer")?.why, of("qa")?.why]).toEqual([0, "no screen changes", "did not run"]);
+    const because = whoRan(flow, again.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => (agent.id === "p1-hunter" ? { ...agent, why: "for php: a.php" } : agent)) })), "finished");
+    expect([because.find(({ id }) => id === "p1-hunter")?.joined, because.find(({ id }) => id === "developer")?.joined, of("p1-hunter")?.joined]).toEqual(["for php: a.php", "", ""]);
     // A step where everybody stayed out still tells why.
     expect(whoRan(flow, [...visits, visit("qa", "passed", [], { out: [{ id: "qa", why: "no file of its patterns" }] })], "finished").find(({ id }) => id === "qa")?.why).toBe("no file of its patterns");
     expect((["open", "waiting", "cancelled"] as const).map((status) => whoRan(flow, visits, status).find(({ id }) => id === "qa")?.why)).toEqual(["not yet", "not yet", "did not run"]);
@@ -89,6 +91,8 @@ describe("the way a task took", () => {
     expect(outcome(flow, visit("plan", "waiting", [["architect", "approve"]], { question: "approval" }), undefined, false)).toBe("Plan is done and waits for your OK");
     expect(outcome(flow, visit("review", "waiting", [["p1-hunter", "reject"]], { question: "rejected" }), undefined, false)).toBe("P1 Hunter rejected it, and it waits for you");
     expect(outcome(flow, visit("plan", "cancelled", []), undefined, false)).toBe("It was stopped in Plan");
+    expect(outcome(flow, visit("build", "back", [["developer", "approve"]], { to: "build", checked: true }), undefined, false)).toBe("The check after Build failed and sent it back to Build");
+    expect(outcome(flow, visit("build", "waiting", [], { question: "rejected", checked: true }), undefined, false)).toBe("A check in Build waits for you");
     // Nobody rejected it: the person sent it back, so it is from the whole step.
     expect(ranIn(flow, [visit("review", "back", [["code-review", "approve"], ["p1-hunter", "approve"]], { to: "build" })], 0, false).lit?.agents).toEqual(["code-review", "p1-hunter"]);
   });

@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cancel, move, record, start } from "../scripts/flow/task.mjs";
+import { answer, cancel, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, plain } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, plain, runFrom, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf } from "../scripts/studio/link.mjs";
@@ -440,6 +440,48 @@ test("toscanini history lists the tasks, brings records in and records what got 
   for (const [args, wanted] of [[["missed", "nothing"], /has no task nothing/], [["missed", task.id, "--title", "x"], /--why/], [["missed", task.id, "--title", "x", "--why", "y", "--link", "http://a.b/c"], /https:/], [["missed", task.id, "--title", "x", "--why", "y", "--level", "P9"], /P1, P2 or P3/], [["missed", task.id, "--title", "x", "--why", "y", "--agent", "ghost=z"], /dev, reviewer/], [["--project", "Nobody"], /no project called/], [["what"], /Unknown/]]) assert.match(run(...args).stderr, wanted);
 });
 
+test("what a check found shows in History, and no command, instruction or output goes with it", () => {
+  const home = temporary("home"), root = temporary("project"), old = process.env.TOSCANINI_HOME, store = openStore(home); closing.push(() => store.close());
+  const flow = cleanFlow({ ...FLOW, steps: FLOW.steps.map((step, at) => (at ? step : { ...step, before: { text: "PRIVATE words" }, after: { check: "echo PRIVATE; exit 1" }, agents: step.agents.map((one) => ({ ...one, after: { text: "PRIVATE too" } })) })) });
+  mkdirSync(join(root, ".toscanini")); writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow, areas: [], types: null }));
+  const project = store.useProject({ path: root, name: "Shop" });
+  try {
+    process.env.TOSCANINI_HOME = home;
+    let task = start(root, { title: "Login", type: "feature" });
+    assert.ok(task.question.allow);
+    const go = () => { for (let n = 0; n < 400 && task.needs === "checks" && task.status === "open"; n += 1) { spawnSync("sleep", ["0.05"]); task = move(root, readTask(root, task.id)); } };
+    task.question.at = new Date(Date.now() - 60_000).toISOString(); task.started = new Date(Date.now() - 61_000).toISOString();
+    task = answer(root, task, "yes", { go: "on" }); go();
+    // It failed before the task too, unless nobody knows.
+    task.usual = {}; record(root, task, "dev", { verdict: "approve", text: "Fine", witnessed: true }); task = move(root, task); go();
+    assert.equal(task.history[0].checked, true);
+    const [first] = oneTask(store, project.id, task.id).visits;
+    assert.deepEqual([first.state, first.to, first.checked, first.answers], ["back", "build", true, []], "a yes to a command sends nothing back");
+    assert.ok(first.waited >= 59_000 && first.worked < 30_000, `${first.waited} ${first.worked}`);
+    collect(store);
+    assert.doesNotMatch(JSON.stringify(store.runs()), /PRIVATE/);
+    assert.match(JSON.stringify(store.runs()), /Login/);
+    // Without texts it still says that a check sent it back.
+    const gone = bare("run", store.runs()[0]);
+    assert.deepEqual([gone.visits[0].checked, gone.title], [true, "Task"]);
+    assert.equal(faultIn("run", JSON.stringify(gone)), "");
+  } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
+});
+
+test("why each agent joined stays with the task, here and in the account, without folders of this computer", () => {
+  const mac = computer(createHub(memoryDrive())), task = mac.run("Login", "No"), file = mac.file(task.id), saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(oneTask(mac.store, mac.project.id, task.id).visits.map(({ agents }) => agents[0].why), ["always", "always", "always", "always"]);
+  saved.history[1].in[0].why = `for php: ${mac.root}/app/Login.php`; delete saved.history[2].in;
+  writeFileSync(file, JSON.stringify(saved));
+  const { visits } = runFrom(oneTask(mac.store, mac.project.id, task.id));
+  assert.deepEqual(visits.map(({ agents }) => agents[0].why), ["always", "for php: Login.php", undefined, "always"]);
+  // A reason is a text too: without the yes it stays here, and here it comes back to its place.
+  collect(mac.store);
+  const whole = mac.store.runs()[0], numbers = bare("run", whole);
+  assert.equal(JSON.stringify(numbers).includes('"why":"always"'), false);
+  assert.deepEqual(withWords("run", numbers, whole).visits.map(({ agents }) => agents[0].why), whole.visits.map(({ agents }) => agents[0].why));
+});
+
 const PERSON = "The customer Maria Souza (maria@acme.com, CPF 123.456.789-00) could see invoice 4411 of another tenant.";
 /** A task where somebody's data is in every place a person or an agent writes. */
 function sensitive(mac) {
@@ -450,7 +492,7 @@ function sensitive(mac) {
   collect(mac.store);
   // What this short task did not have: who stayed out, an answer of the person, a note and tokens.
   const run = mac.store.run(mac.project.id, task.id), [first, second, ...rest] = run.visits;
-  mac.store.keepRun({ ...run, notes: [`Note ${PERSON}`], visits: [{ ...first, agents: first.agents.map((one) => ({ ...one, tokens: 1500 })), out: [{ id: "reviewer", why: `Out ${PERSON}` }] }, { ...second, answers: [{ words: `Answer ${PERSON}`, go: "Ask Maria" }, { words: PERSON, go: "build" }] }, ...rest] });
+  mac.store.keepRun({ ...run, notes: [`Note ${PERSON}`], visits: [{ ...first, agents: first.agents.map((one) => ({ ...one, tokens: 1500, why: `Why ${PERSON}` })), out: [{ id: "reviewer", why: `Out ${PERSON}` }] }, { ...second, answers: [{ words: `Answer ${PERSON}`, go: "Ask Maria" }, { words: PERSON, go: "build" }] }, ...rest] });
   mac.store.keepMiss(miss(task, { project: mac.project.id, title: `Problem ${PERSON}`, why: PERSON, by: "Maria Souza", link: "https://acme.com/Maria-Souza", agents: [{ id: "reviewer", name: "The reviewer", why: PERSON }], learned: [{ text: PERSON, done: true }, { text: PERSON, done: false }] }));
   return task;
 }
@@ -589,7 +631,8 @@ test("two problems without their words are still two, the same address is one ev
     tell(other, { title: "Told there", why: "There", level: "P1", learned: [{ text: "Lesson", done: true }] }); await settled(other, mac, web);
     assert.deepEqual([missed(mac), missed(other), missed(web)], [3, 3, 3]);
     const mine = allTasks(mac.store).misses.find(({ link, level }) => level === "P1");
-    assert.deepEqual([mine.level, mine.learned[0].done, mine.run], ["P1", true, task.id]);
+    // Only the words say which lesson is in use. Without them it is counted.
+    assert.deepEqual([mine.level, mine.learned.filter(({ done }) => done), mine.run], ["P1", [{ text: answers[1] ? "Lesson" : "", done: true }], task.id]);
     if (!answers[1]) assert.deepEqual([mine.title, mine.why], ["Told on the Mac", "Mac why"]);
     assert.deepEqual(problems(mac).filter(([title]) => ["One", "Two"].includes(title)).length, 2);
   }

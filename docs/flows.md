@@ -2,6 +2,14 @@
 
 A flow is designed once in Toscanini Studio and used by any number of projects. `toscanini init`, run inside a project, puts it there as text, for Claude Code and Codex.
 
+## The flows that come ready
+
+A Studio with no flow starts with two. **Small Team** has Developer, Code review and QA, for any type of work, with no plan to approve. **Toscanini Flow** is the complete one: a small fix brings four agents, a bug fix five, and a new feature seven, or ten when it changes a screen. In a phone app, App Journey joins every new feature, because not every screen can be known by the name of its file. Only a new feature has a plan, and waits for your OK on it.
+
+A Studio that already has a flow gets nothing by itself, and a flow you have never changes with an upgrade. To get one of these, choose New flow in Studio. With an account, a new computer takes the flows of the account in place of the two it came with, unless you edited one or a project uses it.
+
+`toscanini init` in a terminal asks which flow to use. Then it looks at the technologies of the project: for each one where the agent that writes the code has no skill, it names one from the community list, with its link, and asks if you want it. What you accept counts only for this project and this technology, beside the skills the agent has. Without a terminal, or with `--yes`, it takes the first flow and only names the skills. In Studio, the same suggestion is in the agent, when you open the flow of a project.
+
 ## What goes into the project
 
 | File | What it is |
@@ -17,13 +25,55 @@ In `.claude/settings.json`, Toscanini also allows its own `toscanini task` comma
 
 ## How a task runs
 
-The coding agent starts a task with a title and a type of work. From then on Toscanini, not the agent, says what comes next: `toscanini task next` names the agents of the current step, who stays out and why. An agent for one technology joins when the task touches a folder with that technology, as listed in Studio in the project's settings, under "Technologies, by folder". The deepest folder counts. A planned folder with some of these folders inside stands for them and for the one around it. A file outside all of them is of no known technology: it brings the agents for any technology, and an agent for one technology only when one of its own file patterns matches it. Beside files in registered folders, only those folders say the technology. If a task touches only files outside and this leaves a step with nobody for the type of work, they count there as any technology, so the step is not passed over. In a "Pick one" step each folder the task touches gets one agent, whose brief says which folders are theirs, and files outside add nobody there. Toscanini first asks which files will change when a step depends on this and the project has more than one technology. With only one, it asks when that technology is not registered for the whole project and the step also has an agent for any technology. A path can be given from the top of the project or from the folder you are in. After the code is written, the files that really changed decide, and when the task goes back, the planned ones count too. When an agent rejects, the task goes back to the step chosen in Studio, stops for the person, or goes on with a warning. A step marked "Wait for my OK" in Studio stops the task after its agents finish, until the person approves or asks for something else. After three rejections in one step it stops for the person. The end is a report in `.toscanini/runtime/tasks/<id>/report.md`. History in Studio shows the same record as a drawing, for as long as the task is kept: about 30 days, or until its working copy is deleted.
+The coding agent starts a task with a title and a type of work. From then on Toscanini, not the agent, says what comes next: `toscanini task next` names the agents of the current step, who stays out and why. An agent for one technology joins when the task touches a folder with that technology, as listed in Studio in the project's settings, under "Technologies, by folder". The deepest folder counts. A planned folder with some of these folders inside stands for them and for the one around it. A file outside all of them is of no known technology: it brings the agents for any technology, and an agent for one technology only when one of its own file patterns matches it. Beside files in registered folders, only those folders say the technology. If a task touches only files outside and this leaves a step that edits code with nobody for the type of work, they count there as any technology, so somebody does the work. A step that edits no code, like Plan, Review or QA, brings no specialist for them: when it has only specialists, nobody joins and the task goes on. To have every change reviewed, documents too, keep in Review an agent for any technology. In a "Pick one" step each folder the task touches gets one agent, whose brief says which folders are theirs, and files outside add nobody there. Toscanini first asks which files will change when a step depends on this and the project has more than one technology. With only one, it asks when that technology is not registered for the whole project and the step also has an agent for any technology, or edits no code. A path can be given from the top of the project or from the folder you are in. After the code is written, the files that really changed decide, and when the task goes back, the planned ones count too. What came from the main branch during the task, by a merge, a pull or a rebase, is not a change of the task while it is the same as there. A commit made in this working copy is always of the task, also after a rebase, a push or a squash. The main branch is the one of `origin`, or without it the local `main` or `master`. When Git cannot tell who made something, it counts as of the task. When an agent rejects, the task goes back to the step chosen in Studio, stops for the person, or goes on with a warning. A step marked "Wait for my OK" in Studio stops the task after its agents finish, until the person approves or asks for something else. After three rejections in one step it stops for the person. The end is a report in `.toscanini/runtime/tasks/<id>/report.md`. History in Studio shows the same record as a drawing, for as long as the task is kept: about 30 days, or until its working copy is deleted.
+
+### Screens, database and payments
+
+An agent set in Studio to join if screens change, if the database changes or if payments change does not depend on the names of the files: a screen can be a PHP file. The task answers it, with a reason.
+
+1. Before the code, the first agent of the flow that does not write code, normally the one of the spec, ends its message with a line like `SCREENS: NO - only the text of an email changes`. The answers are `YES`, `NO` and `NOT SURE`, and `NOT SURE` counts as a yes. Only what some agent of the flow depends on is asked. When no agent can answer before Build, the main agent does, with `toscanini task says screens no "<why>"`.
+2. After the code, the first reviewer with no condition reads the change and says for each "no" if it agrees. If it does not, or does not say, the agents that were out join the same step, or the next one that has them. When a later step edits code again, the first reviewer after it looks once more. A "yes" stays for the whole task, also when the spec is made again. The report names who was for it in a step that had already ended.
+3. An agent can also call one that would stay out, with a line like `CALL: Security - it reads a token`. The main agent does it with `toscanini task call "Security" "<why>"`. This never brings an agent that writes code, nor one that is off for the type of work. Nobody can take out an agent that has no condition.
+
+`toscanini task next`, the report and History say why each agent joined and why the others stayed out. When you wrote your own list of file patterns for an agent, the names of the files decide, as before. A flow with no reviewer free of conditions has nobody to check a "no", and the report says so.
 
 In the first round the agents that check do not read what the others said. After a task comes back they do: the brief of each one says who found what since it last looked, and which files changed since then, with a `git diff` command that shows the difference, new files too. For an agent that joins only now, it counts from the last look of its step, or from the first time the task came back when the step never ran. In a "Pick one" step with an agent for each folder, the brief of the one that changes code separates what it must fix from what was found by who checks the folders of the others. There it still fixes whatever is about its own folders. A finding from an agent that checks none of their folders goes to all. When a rejection goes to a step after Build, the agents of that step read it as something they must answer, and the steps that run again after it only check it.
 
 To compare, Toscanini keeps the changed files at the start and at the end of a step as loose objects in the project's Git folder. No branch names them, the files you prepared for a commit stay as they are, and Git deletes the objects by itself after some weeks. Of a changed file over 5 MB it keeps only the size and a fingerprint, so the difference says that it changed and not how. Changes inside another repository in the project cannot be compared, and the brief says so. Outside Git, or with more than 2,000 changed files or 50 MB of them, it keeps nothing, and the brief says that the changes are not known.
 
 With the same copies, Toscanini sees when product code changed during a step where no agent changes code, for example by a shell command. The next `toscanini task next` tells the main agent once, with the files, and the report keeps it with the step. It is a notice and stops nothing: a build, the person or another conversation can change files too, and Toscanini does not say who did it. Documents and tests do not count, as in the edit hook. What changes while the task waits for the person is not counted in the next step. When the files cannot be compared, the report says that it is not known. It says the same, by name, of each repository inside the project, because Toscanini does not compare the files in it. `toscanini task next` does not repeat this at each step.
+
+## Before and after
+
+A step and an agent can each have something before and something after. Click the name of a step in Studio, or open "Before & after" in an agent. On each side there can be:
+
+- an instruction, in Markdown. The agent reads it: the one of the step first, then its own. "Before" comes ahead of its instructions, and "after" is the last thing it reads before it says how it ended. An instruction is a request, and an agent can miss it.
+- the project's tests. Your coding agent says the command of each folder, and Toscanini keeps it and runs it in the folders the task touches. A folder that nobody spoke of uses the closest one around it. "How the tests run", below, has the details.
+- a command of yours, in one line. The one of a step runs at the top of the project, and the one of an agent in the folders that are its own, when there is one agent for each folder.
+
+Toscanini runs the last two itself and reads how they ended, so no agent can say that tests pass when they do not. The two flows that come with Toscanini run the project's tests after Build. A flow you already have does not change by itself: turn it on in its Build step.
+
+- When a check before a step fails, the step does not start, and the task asks the person. A step the task comes back to, to solve something, starts without it, also when the person sent it back.
+- When a check after a step fails, the task goes back to that step if someone in it edited code, or else to the closest one before it where someone did, with what the check said. It then comes through every step after that one again. The third time in the same step it asks the person. It also asks when a command does not end in 30 minutes, or when nobody edited code. What the person accepts as it is stays accepted until it passes.
+- In the last step, what comes after the steps that edit code runs again if any file changed since, also while the person looked at it or while those checks ran. When files change each time, as with a command that writes in the project, it stops after the third time and the report says so. With the same files, what passed does not run twice. Files that Git ignores do not count as a change.
+- All the checks that come after a step also run once before anyone changes the code, in the folders the task plans to touch. What already failed then does not stop the task, until it passes once: who reviews gets both results to compare, and the report says so. In a folder nobody planned that is not known, so a failure goes back, with a note that it may be older.
+- When a program is missing, or nobody said how the tests run, nothing stops and the report says that nothing ran.
+
+### How the tests run
+
+Toscanini has no list of languages or of files to look for, so any project works the same way. It asks your coding agent, once:
+
+```text
+toscanini tests "/ | gleam | gleam test" "web | react, typescript | npm test" "docs | - | -"
+```
+
+Each text has the folder, its technologies, by any name, and the command of its tests, or `-` for what it does not have. `toscanini init` ends with the question, and in a project that never answered it comes in the next task. A task that touches a folder left out of the answer asks once more. The question never holds a task: without an answer it goes on, and the report says that nothing ran.
+
+At the end of each task the agent gets the list again, to correct it when the task changed how the tests run. To do it at any time, ask your agent to run `toscanini tests`, which without a text shows the question. The answer is in `.toscanini/flow.json`, for everybody in the repository, and in Studio, in the settings of the project, where you can change it. What you corrected there stays: an agent can add folders and technologies and change a command, and it says which one it replaced. It cannot change the technology of a folder that has one, nor take a command away. A folder you take out there stays out, on every computer and branch, until somebody says something else of it. When the repository and Studio say different things of the same folder, each keeps its own and the repository's runs, as with the rest of the flow, until you choose with `toscanini update --from studio` or `--from project`. `toscanini init --flow` writes the ones of Studio.
+
+A command can come with a repository, or with a flow from someone else. So Toscanini asks the person before it runs one for the first time on a computer, and again when the command, its folder or a script it names in the `package.json` or `composer.json` of that folder changes, with the scripts those name. A name with a pattern, such as `test:*`, and short forms, such as `npm t` and `npm ci`, count too. What another tool finds by itself does not. The yes is recorded with `toscanini task answer "<their words>" --go-on` and kept in `~/.toscanini/checks.json`, never in the project. With `--without` the task goes on, the command does not run, and the report says so. A yes covers the command and those scripts, not what the other files of the project do when it runs, so give it only in a project you trust. Without the hooks, for example in Codex before the person trusts them, Toscanini does not hear the person, and it records the yes that the main agent brings.
+
+A check runs apart from the coding agent. `toscanini task next` waits for it up to a minute and a half, and then asks to be run again. Nobody edits with the edit tools while it runs, and `toscanini task cancel` stops it. The report has a part called "Checked by Toscanini", with each command and how it ended.
 
 ## The session of a task
 
@@ -41,6 +91,14 @@ A task that ran where there is no account, for example in the cloud, comes in wi
 
 When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
 
+## What the flow learns
+
+When a task in which an agent rejected something, or a check failed, ends, also one that was cancelled, the coding agent is told to run `toscanini task learn`. It reads what was stopped and suggests up to three lessons, each for one agent, or says that nothing in it can happen again. For an older task, ask it: "Suggest what to learn from the task <id> in Toscanini". A lesson proposed for an agent with `toscanini history missed` is suggested too.
+
+A suggestion changes nothing. It waits in Studio, in History, in the task and in Eval, where you choose: only this project, every project where that teammate works, edit it first, or discard it. No command can accept one. Suggestions stay on the computer where they were made, up to 200 for each project, also when you send titles and texts to your account. The words of a lesson proposed with `toscanini history missed` are also part of the texts of that problem, before you accept it, and go to your account only when you turned on titles and texts, so keep names and data out of them. Told again with other words, the problem takes the first ones back. When there are more, the oldest ones go, first those you already decided. What you accept goes to your account, as every lesson does, also one for only this project and when titles and texts stay here, so take out names and private details first. Studio says so when an account is connected. The next task has it in the brief of that agent.
+
+A lesson belongs to a teammate. An agent that is not in your team joins it when you accept, and follows the same skills, rules and instructions as before. It joins only in the project of the task: "Everywhere" reaches every project where that teammate works, and not one where the agent is still an ordinary one. When the agent of the project stops being that teammate, Studio says that the lesson is not in use. To take a lesson back, press Forget in Team. Joining the team counts as a change of the flow in Studio, so the next task brings it into the project. If you had kept the repository's version with `toscanini update --from project`, Studio's comes in then, as with "Add to team".
+
 ## What is enforced, and what is not
 
 With the hooks running:
@@ -49,13 +107,13 @@ With the hooks running:
 - product code cannot be edited with the edit tools without a task, or outside the step that edits code. In Claude Code only the agent of that step can. When Toscanini cannot read the task of the conversation, the edit is refused with the reason;
 - a verdict is read from the subagent's own last message, or from the report it hands back with Claude Code's `SubagentHandback` tool, so the main agent cannot give it for them. When both have a verdict, the first one counts;
 - a task that waits for the person goes on only after a message from them;
+- tests and commands set before or after a step are run by Toscanini, and a failure decides where the task goes, whatever the agents said;
 - the main agent is sent back to work, up to three times in a row, when it tries to stop in the middle of a task.
 
 Still up to the coding agent, or the person:
 
 - files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
-- how well an agent works. Toscanini knows that it ran and what it said, not whether it was right;
-- running the tests. An agent does it, when its instructions or its skill say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts;
+- how well an agent works. Toscanini knows that it ran and what it said, not whether it was right. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts;
 - the type of work, which the main agent chooses and tells the person;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
 - Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;
@@ -64,6 +122,14 @@ Still up to the coding agent, or the person:
 ## Changes
 
 Change flows in Studio. The next task brings the change into the project, and `toscanini update` does it at once. A task that is running keeps its steps and who joins them. Its agents always read their newest text, and an agent that the flow does not have anymore stays in the project, with its skill, until no open task needs it: the next task or update after that removes it. When another developer changed the flow in the repository, the repository's version stays; when both changed, `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
+
+## Validate my flow
+
+"Validate my flow", above the flow in Studio, writes a request for your own coding agent. Copy it and paste it in a conversation in the project's folder. It carries the steps, who joins when and the skills, and asks the agent to read the instructions, the skills and the reports of the last tasks. The agent then says who joined for nothing, who is missing, which skills do not fit and what makes the flow slow, with at most five changes.
+
+What you change in Studio reaches the project with the next task or `toscanini update`. So the request asks the agent to run `toscanini update --dry-run` first, which writes nothing in the project. When the project does not have this flow yet, the agent says so and does not judge the old texts: run `toscanini update` and ask again. A change made on the web or on another computer counts after it reached Studio on this one.
+
+Toscanini calls no AI for this, and nothing changes by itself: you change what you want in Studio. The request leaves out your instructions and commands, and the folder of the project on your computer.
 
 ## Finding a skill
 

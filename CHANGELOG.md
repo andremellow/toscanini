@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+- "Validate my flow", in Studio, writes a request for your own Codex or Claude Code: it reads the flow, the skills and what ran, and says who joins for nothing, who is missing and which skills do not fit. Toscanini calls no AI, and nothing changes without you.
+- Studio takes any name for a technology, on an agent and on a folder of a project. The ready names are only suggestions, so a language Studio never heard of works like the others.
+- "Worth a look" says when an agent joins for any technology and all its skills are for others, and when a flow with specialists has nobody for a technology of the project.
+- Agents that join if screens, the database or payments change do not depend on file names anymore. The spec answers with a reason, and a reviewer checks each "no" in the finished code. An agent can also call one that would stay out.
+- `toscanini task next`, the report and History say why each agent joined, not only why the others stayed out.
+- What came from the main branch during a task, by a merge, a pull or a rebase, does not count as changed by the task.
+- A task with only files outside every registered folder, such as a document, does not call the agents for one technology in a step that edits no code, like Review or QA. A Review with only such agents has nobody then: keep one for any technology to have those changes reviewed.
+- Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.
+- The two flows that come with Toscanini run the project's tests after Build. A flow you already have stays as it is: turn it on in its Build step. Toscanini asks you before it runs a command for the first time on each computer, and again when it changes.
+- Your coding agent says how the tests of each folder run, and its technologies by any name, so no language is special. `toscanini init` ends with the question, a project that never answered gets it in its next task, and each task ends by checking that it is still right. `toscanini tests` does it at any time, and Studio shows the commands in the settings of the project, where you can change them.
+- Studio: a step opens in the side panel, like an agent, and not in a window. It shows the step in order: before, who works in it, after, and your OK. Upgrade the server first and then every computer of the account: an earlier version does not show or run what comes before and after.
+- What the agents reject, and a check that fails, becomes suggested lessons. When such a task ends, your coding agent looks at it with `toscanini task learn` and suggests up to three lessons, or says that nothing repeats. Nothing changes until you decide in Studio, in History: only this project, every project where that teammate works, edit it, or discard it. An agent that is not in your team yet joins it when you accept. Suggestions stay on the computer where they were made. `docs/flows.md` says more.
+- `toscanini history missed <task> --proposed "<agent>=<lesson>"` suggests that lesson too, and the problem shows it as in use after you accept it. The words are also part of the texts of that problem, and go to your account only when you turned those on.
 - Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
 - The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
+- There is a simpler flow to start with: Small Team, with Developer, Code review and QA, each with a skill. A new Studio has it beside the Toscanini Flow, and `toscanini init` offers it first.
+- The Toscanini Flow asks only who the work needs. A small fix brings four agents and a bug fix five, where both brought eight, or ten with a screen. Only a new feature gets a spec and a plan that waits for your OK, and Journey joins only when a screen changes. App Journey still joins every new feature of a phone app. A flow you already have stays as it is: to get the new one, choose New flow in Studio.
+- `toscanini init` suggests a skill for the technology of the project to the agent that writes the code, and adds it only if you say yes. Studio shows the same suggestion in the agent, inside a project. The skill counts only for that project.
+- `toscanini init --flow` says, before it writes, that a project with changes of its own leaves them behind when it goes to another flow.
+- The flows for Laravel and iPhone in the community have a skill for every agent, and say they are by Toscanini.
+- A new computer that signs in to an account with flows takes those, and the ones it came with leave if nobody edited or used them. Before, only the Studio on the web did this with a flow of another name.
+- On the web, a flow made from a ready-made one and not edited is kept. Before, a copy of the Toscanini Flow could be gone on the next visit.
+- A task no longer asks which files will change for a step where only agents that are off for its type of work depend on it.
 - A new skill comes with Toscanini, Scenario review: a reviewer walks the situations a change must survive, such as a second run, another computer, an answer that arrives late, a limit that fills up and a fix that breaks something else.
 - This repository is developed with Toscanini itself. Its flow, "Toscanini on Toscanini", is in `.toscanini`, and `.toscanini/lessons.md` keeps what reached a pull request and what to look for next time.
 
@@ -29,7 +50,7 @@
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
-- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent. The version with fixed agents has its own page, `docs/earlier-version.md`.
 - What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8

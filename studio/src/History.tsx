@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type AgentOver, type Miss, type PastTask, type PastTaskDetail, type State, type TaskStatus, type Visit } from "./api";
+import { api, type Decision, type Suggestion, type AgentOver, type Miss, type PastTask, type PastTaskDetail, type State, type TaskStatus, type Visit } from "./api";
 import { Canvas, type Ran } from "./Canvas";
+import { createLook, Learn, ToDecide } from "./Learn";
 import { findAgent, listed, type Flow } from "./model";
 import { ago } from "./Projects";
 import { Face, Icon, messageOf, Problem, pageScale, usePhone } from "./ui";
@@ -50,7 +51,8 @@ export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finishe
 export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finished: boolean) {
   const name = stepName(flow, visit.step), rejected = visit.state === "passed" ? visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted) : stoppers(flow, visit), against = listed(rejected.map(({ id }) => findAgent(flow, id)?.name ?? id));
   const by = visit.answers.at(-1);
-  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? `You asked for ${name} again` : `You sent it back to ${stepName(flow, visit.to)}`) : `${against || name} sent it back to ${stepName(flow, visit.to)}`;
+  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? `You asked for ${name} again` : `You sent it back to ${stepName(flow, visit.to)}`) : `${visit.checked ? `The check after ${name} failed and` : against || name} sent it back to ${stepName(flow, visit.to)}`;
+  if (visit.state === "waiting" && visit.checked) return `A check in ${name} waits for you`;
   if (visit.state === "waiting") return visit.question === "approval" ? `${name} is done and waits for your OK` : `${against || name} rejected it, and it waits for you`;
   if (visit.state === "cancelled") return `It was stopped in ${name}`;
   if (visit.state === "open") return `It is in ${name} now`;
@@ -59,7 +61,7 @@ export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finis
 }
 
 export const short = (tokens: number) => (tokens < 1000 ? String(tokens) : tokens < 999_500 ? `${Math.round(tokens / 1000)}k` : `${(tokens / 1_000_000).toFixed(1)}M`);
-export type Whole = { id: string; name: string; face: string; color?: string; step: string; ran: number; rejected: number; took: number; tokens: number; why: string };
+export type Whole = { id: string; name: string; face: string; color?: string; step: string; ran: number; rejected: number; took: number; tokens: number; why: string; /** Why it joined, the last time it ran. */ joined: string };
 /** Every agent of the flow, in its order: how often it ran, how long it took, or why it did not. */
 export function whoRan(flow: Flow, visits: Visit[], status: TaskStatus): Whole[] {
   const last = flow.steps.findIndex((step) => step.id === visits.at(-1)?.step);
@@ -67,7 +69,7 @@ export function whoRan(flow: Flow, visits: Visit[], status: TaskStatus): Whole[]
     const mine = visits.flatMap((visit) => visit.agents.filter((agent) => agent.id === id && (agent.verdict === "approve" || agent.verdict === "reject")));
     const sum = (of: (agent: Visit["agents"][number]) => number) => mine.reduce((all, agent) => all + of(agent), 0);
     const out = visits.flatMap((visit) => visit.out.filter((agent) => agent.id === id)).at(-1)?.why ?? "";
-    return { id, name, face, color, step: step.name, ran: mine.length, rejected: mine.filter(({ verdict }) => verdict === "reject").length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), why: mine.length ? "" : out || ((status === "open" || status === "waiting") && at >= last ? "not yet" : "did not run") };
+    return { id, name, face, color, step: step.name, ran: mine.length, rejected: mine.filter(({ verdict }) => verdict === "reject").length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), joined: mine.at(-1)?.why ?? "", why: mine.length ? "" : out || ((status === "open" || status === "waiting") && at >= last ? "not yet" : "did not run") };
   }));
 }
 
@@ -78,22 +80,26 @@ export function findTask<T extends Pick<PastTask, "project" | "id">>(tasks: T[],
   const began = (key: string) => key.match(/^(.+\.\d{8}-\d{6})-/)?.[1], start = began(address), alike = start ? tasks.filter((task) => began(keyOf(task)) === start) : [];
   return tasks.find((task) => keyOf(task) === address) ?? (alike.length === 1 ? alike[0] : undefined);
 }
-export function History({ state, project, task, go, reload }: { state: State; project: string; task: string; go: (hash: string) => void; reload: () => Promise<void> }) {
+export function History({ state, project, task, go, reload, decide }: { state: State; project: string; task: string; go: (hash: string) => void; reload: () => Promise<void>; decide: (id: string, decision: Decision) => Promise<void> }) {
   const [tasks, setTasks] = useState<PastTask[] | null>(null);
   const [misses, setMisses] = useState<Miss[]>([]);
   const [shared, setShared] = useState(0);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [problem, setProblem] = useState("");
   // On the web nothing runs, and Studio hears when something arrives. On a computer the tasks here go on without telling.
   const { web, sync: { changed } } = state;
+  const [{ look, after }] = useState(() => createLook(api.history, (found) => { setTasks(found.tasks); setMisses(found.misses); setShared(found.shared); setSuggestions(found.suggestions); setProblem(""); }, (error) => setProblem(messageOf(error))));
+  const choose = (id: string, decision: Decision) => after(() => decide(id, decision));
   useEffect(() => {
-    const look = () => { if (!document.hidden) api.history().then((found) => { setTasks(found.tasks); setMisses(found.misses); setShared(found.shared); setProblem(""); }, (error) => setProblem(messageOf(error))); };
-    look();
+    const again = () => { if (!document.hidden) look(); };
+    again();
     if (web) return;
-    const timer = setInterval(look, 5000);
+    const timer = setInterval(again, 5000);
     return () => clearInterval(timer);
   }, [web, changed]);
   const all = !project || project === "all", mine = (tasks ?? []).filter((item) => all || item.project === project), open = findTask(mine, task), newest = mine[0] && keyOf(mine[0]);
   const through = misses.filter((miss) => all || miss.project === project), of = (item: PastTask) => misses.filter((miss) => miss.run === item.id && miss.project === item.project), overview = task === "eval";
+  const mineToo = suggestions.filter((item) => all || item.project === project), learn = { state, onDecide: choose }, toDecide = (item: PastTask) => suggestions.filter((one) => one.state === "waiting" && one.task === item.id && one.project === item.project).length;
   // The task on screen goes in the address, so one that starts later does not take its place.
   useEffect(() => { if (!task && newest) location.replace(`#/history/${project || "all"}/${newest}`); }, [task, newest, project]);
   // On a phone what was chosen is under the whole list, so the page goes there.
@@ -104,18 +110,19 @@ export function History({ state, project, task, go, reload }: { state: State; pr
         <h1>History</h1>
         <select aria-label="Which project" value={all ? "all" : project} onChange={(event) => go(`#/history/${event.target.value}`)}><option value="all">All projects</option>{state.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         <Problem>{problem}</Problem>
-        <Texts state={state} shared={shared} done={async () => { const found = await api.history(); setTasks(found.tasks); setMisses(found.misses); setShared(found.shared); await reload(); }} />
-        {!!mine.length && <a className="past over-all" href={`#/history/${all ? "all" : project}/eval`} onClick={show} aria-current={overview ? "page" : undefined}><strong>Eval</strong><span className={through.length ? "came-back" : "quiet"}>{through.length ? `${through.length} got through` : "nothing got through"}</span></a>}
+        <Texts state={state} shared={shared} done={async () => { await after(async () => {}); await reload(); }} />
+        {(!!mine.length || mineToo.some((item) => item.state === "waiting")) && <a className="past over-all" href={`#/history/${all ? "all" : project}/eval`} onClick={show} aria-current={overview ? "page" : undefined}><strong>Eval</strong><span className={through.length ? "came-back" : "quiet"}>{through.length ? `${through.length} got through` : "nothing got through"}</span></a>}
         <ul>{mine.map((item) => { const backs = item.marks.filter((mark) => mark === "back").length; return (
           <li key={keyOf(item)}><button type="button" className="past" aria-pressed={item === open} onClick={() => { go(`#/history/${all ? "all" : project}/${keyOf(item)}`); show(); }}>
             <strong>{titleOf(item)}</strong>
             <span className="quiet">{state.projects.find((other) => other.id === item.project)?.name}, {ago(item.started)}</span>
             <span className="marks"><span aria-hidden="true">{item.marks.map((mark, at) => <i key={at} className={mark} />)}</span><span className={backs ? "came-back" : "quiet"}>{item.status !== "finished" ? STATUS[item.status] : backs ? `back ${times(backs)}` : "straight through"}</span></span>
             {of(item).map((miss) => <span key={miss.id} className="got-through"><b>{miss.level}</b> got through</span>)}
+            {toDecide(item) > 0 && <span className="to-decide">{toDecide(item)} to decide</span>}
           </button></li>); })}</ul>
         {tasks && !mine.length && <Empty state={state} />}
       </aside>
-      {overview ? <Eval project={all ? "" : project} misses={through} poll={!web} changed={changed} /> : open ? <Past key={keyOf(open)} task={open} misses={of(open)} poll={!web} changed={changed} where={state.projects.find((other) => other.id === open.project)?.name ?? ""} /> : <section>{task && tasks && <p className="quiet">This task is not kept anymore. Choose another one.</p>}</section>}
+      {overview ? <Eval project={all ? "" : project} misses={through} poll={!web} changed={changed} learn={<ToDecide key={project} {...learn} all={mineToo} tasks={mine} />} /> : open ? <Past key={keyOf(open)} task={open} misses={of(open)} poll={!web} changed={changed} where={state.projects.find((other) => other.id === open.project)?.name ?? ""} learn={(detail) => <Learn {...learn} detail={detail} all={suggestions} />} /> : <section>{task && tasks && <p className="quiet">This task is not kept anymore. Choose another one.</p>}</section>}
     </main>
   );
 }
@@ -153,7 +160,7 @@ export function Texts({ state: { web, sync }, shared, done }: { state: Pick<Stat
 }
 const RISK = "Agents quote real things when they find a problem, such as the name of a customer. Code, passwords, emails and document numbers are taken out first, but a name cannot be recognized.";
 
-function Past({ task, where, misses, poll, changed }: { task: PastTask; where: string; misses: Miss[]; poll: boolean; changed: number }) {
+function Past({ task, where, misses, poll, changed, learn }: { task: PastTask; where: string; misses: Miss[]; poll: boolean; changed: number; learn: (detail: PastTaskDetail) => React.ReactNode }) {
   const [detail, setDetail] = useState<PastTaskDetail | null>(null);
   const [problem, setProblem] = useState("");
   const [chosen, setChosen] = useState<number | null>(null);
@@ -189,10 +196,11 @@ function Past({ task, where, misses, poll, changed }: { task: PastTask; where: s
   return (
     <section>
       <h2>{titleOf(detail)}</h2>
-      <p className="facts"><span className={`status ${detail.status}`}>{STATUS[detail.status]}</span>{detail.type && <span>{detail.type}</span>}<span>{where}</span><span>{long(total)}{waited >= 60_000 && `, ${long(waited)} of them waiting for you`}</span><span className={backs ? "came-back" : ""}>{backs ? `came back ${times(backs)}` : "no rework"}</span><span>{caught === 1 ? "1 rejection" : `${caught} rejections`} before the PR</span>{misses.length > 0 && <span className="came-back">{misses.length} got through</span>}</p>
+      <p className="facts"><span className={`status ${detail.status}`}>{STATUS[detail.status]}</span>{detail.type && <span>{detail.type}</span>}<span>{where}</span><span>{long(total)}{waited >= 60_000 && `, ${long(waited)} of them waiting for you`}</span><span className={backs ? "came-back" : ""}>{backs ? `came back ${times(backs)}` : "no rework"}</span><span>{caught === 1 ? "1 rejection" : `${caught} rejections`}{!!detail.failedChecks && ` and ${detail.failedChecks === 1 ? "1 failed check" : `${detail.failedChecks} failed checks`}`} before the PR</span>{misses.length > 0 && <span className="came-back">{misses.length} got through</span>}</p>
       {misses.map((miss) => <Through key={miss.id} miss={miss} look={(id) => findAgent(flow, id)} />)}
       {detail.bare && <p className="quiet elsewhere">The title and what everyone wrote {ELSEWHERE}.</p>}
       {detail.reason && <p className="quiet">Why it was stopped: {detail.reason}</p>}
+      {learn(detail)}
       {!visits.length ? <p className="quiet">Nobody has run yet.</p> : <>
         {phone ? <Steps flow={flow} visits={visits} finished={finished} {...pick} /> : <Trail flow={flow} visits={visits} finished={finished} {...pick} />}
         {!phone && <div ref={drawing} className="drawing over" role="img" aria-label={`${flow.name}. ${outcome(flow, visits[shown], visits[shown + 1], finished)}`}><div inert><Canvas ran={{ ...ranIn(flow, visits, shown, finished, missed), ...(live ? {} : { ahead: [] }) }} flow={flow} project={null} task={{ type: null, technologies: null, files: null }} running={finished ? flow.steps.length : -1} type={null} selected={null} onSwitch={nothing} onSelect={nothing} onAdd={nothing} onMove={nothing} onMode={nothing} onStep={nothing} onMoveStep={nothing} /></div></div>}
@@ -230,7 +238,7 @@ function Who({ all, missed }: { all: Whole[]; missed: string[] }) {
         <thead><tr><th>Agent</th><th>Step</th><th>Result</th><th>Time</th>{counted && <th title="What it read for the first time and what it wrote. What came again from the cache is not counted">Tokens</th>}</tr></thead>
         <tbody>{all.map((agent) => <tr key={agent.id} className={agent.ran ? "" : "stayed-out"}>
           <th scope="row"><span><Face face={agent.face as never} color={agent.ran ? agent.color : "#77777C"} size={22} />{agent.name}</span></th><td className="quiet">{agent.step}</td>
-          <td>{!agent.ran ? agent.why : agent.rejected ? `ran ${times(agent.ran)}, rejected ${times(agent.rejected)}` : `ran ${times(agent.ran)}`}{missed.includes(agent.id) && <span className="came-back"> missed a problem</span>}</td>
+          <td>{!agent.ran ? agent.why : agent.rejected ? `ran ${times(agent.ran)}, rejected ${times(agent.rejected)}` : `ran ${times(agent.ran)}`}{missed.includes(agent.id) && <span className="came-back"> missed a problem</span>}{agent.joined && <small>{agent.joined}</small>}</td>
           <td>{agent.ran > 0 && <span className="timed"><Bar of={agent.took} most={most} />{long(agent.took)}</span>}</td>{counted && <td>{agent.tokens ? short(agent.tokens) : agent.ran ? <span className="quiet">not known</span> : ""}</td>}</tr>)}</tbody>
       </table>
     </div>
@@ -238,7 +246,7 @@ function Who({ all, missed }: { all: Whole[]; missed: string[] }) {
 }
 
 /** All the tasks together: what got through, and how each agent does. */
-function Eval({ project, misses, poll, changed }: { project: string; misses: Miss[]; poll: boolean; changed: number }) {
+function Eval({ project, misses, poll, changed, learn }: { project: string; misses: Miss[]; poll: boolean; changed: number; learn: React.ReactNode }) {
   const [found, setFound] = useState<{ tasks: number; agents: AgentOver[] } | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -256,6 +264,7 @@ function Eval({ project, misses, poll, changed }: { project: string; misses: Mis
       <p className="quiet">What the agents stopped before the PR, what got through, and what was learned from it.</p>
       <Problem>{problem}</Problem>
       <div className="numbers"><p><strong>{found?.tasks ?? "…"}</strong> tasks</p><p className="good"><strong>{found ? caught : "…"}</strong> rejections before the PR</p><p className={misses.length ? "bad" : ""}><strong>{misses.length}</strong> got through</p></div>
+      {learn}
       <h3 className="part">Got through</h3>
       {misses.map((miss) => <Through key={miss.id} miss={miss} look={(id) => look(miss.agents.find((agent) => agent.id === id)?.name ?? "")} task={`#/history/${miss.project}/${miss.project}.${miss.run}`} />)}
       {!misses.length && <p className="quiet">Nothing recorded. When a review of the PR finds something, ask your coding agent: “Record in Toscanini what got through, and why nobody saw it.”</p>}
@@ -322,6 +331,8 @@ function Steps(props: TrailProps) {
 
 function Said({ flow, visit, title }: { flow: Flow; visit: Visit; title: string }) {
   const spoke = visit.agents.filter((agent) => agent.text).sort((a, b) => Number(b.verdict === "reject") - Number(a.verdict === "reject"));
+  const named = (list: { id: string; why?: string }[]) => list.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${why})`}`).join(", ");
+  const joined = visit.agents.filter((agent) => agent.why);
   return (
     <div className="said">
       <h3>{title}</h3>
@@ -331,7 +342,8 @@ function Said({ flow, visit, title }: { flow: Flow; visit: Visit; title: string 
           <summary><Face face={agent?.face ?? "plain"} color={agent?.color} size={22} /><strong>{agent?.name ?? id}</strong><span className={verdict === "reject" ? "came-back" : "sub good"}>{verdict === "reject" ? "rejected" : "approved"}</span><span className="quiet">{long(took)}{!!tokens && `, ${short(tokens)} tokens`}</span></summary>
           <p>{text}</p>
         </details>); })}
-      {visit.out.length > 0 && <p className="quiet">Stayed out: {visit.out.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${why})`}`).join(", ")}.</p>}
+      {joined.length > 0 && <p className="quiet">Joined: {named(joined)}.</p>}
+      {visit.out.length > 0 && <p className="quiet">Stayed out: {named(visit.out)}.</p>}
     </div>
   );
 }

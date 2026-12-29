@@ -1,23 +1,24 @@
-import { useRef, useState, useSyncExternalStore } from "react";
-import { TechSelect } from "./AddAgent";
+import { useState } from "react";
+import { TechPick } from "./AddAgent";
+import { Beside } from "./BeforeAfter";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
+import { apart, asMember, backTo, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techChoices, techName, suggestions, type Agent, type Flow, type Project, type When } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
-import { Choices, Confirm, Dialog, Face, Icon, messageOf, pageScale, SaveState, type Saving } from "./ui";
+import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving, usePanelWidth } from "./ui";
 
-type Props = { team: TeamActions; home: Project | null; saving: Saving; state: State; flow: Flow; project: Project | null; technologies: string[]; agent: Agent; onEdit: (change: (flow: Flow) => Flow) => void; onReset: () => void; onClose: () => void };
-export function AgentPanel({ team, home, saving, state, flow, project, technologies, agent, onEdit, onReset, onClose }: Props) {
-  const [tab, setTab] = useState<"memory" | "rules" | "instructions" | "skill">(agent.member ? "memory" : "rules");
+type Props = { team: TeamActions; home: Project | null; saving: Saving; state: State; flow: Flow; project: Project | null; technologies: string[]; agent: Agent; onEdit: (change: (flow: Flow) => Flow) => void; onReset: () => void; onStep: (id: string) => void; onClose: () => void };
+export function AgentPanel({ team, home, saving, state, flow, project, technologies, agent, onEdit, onReset, onStep, onClose }: Props) {
+  const [tab, setTab] = useState<"memory" | "rules" | "instructions" | "beside" | "skill">(agent.member ? "memory" : "rules");
   const [joining, setJoining] = useState("");
   const [facing, setFacing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [naming, setNaming] = useState<"" | "new" | "rename">("");
   const [stepName, setStepName] = useState("");
-  const [width, grip] = useWidth();
+  const [width, grip] = usePanelWidth();
   const set = (patch: Partial<Agent>) => onEdit((now) => patchAgent(now, agent.id, patch));
-  const at = flow.steps.findIndex((step) => step.agents.some((other) => other.id === agent.id)), step = flow.steps[at];
+  const at = flow.steps.findIndex((step) => step.agents.some((other) => other.id === agent.id)), step = flow.steps[at], fixer = step && fixerOf(flow, step);
   const member = state.members.find((other) => other.id === agent.member);
   // The ones that count in this project first, then the others.
   const skills = eachOnce([...skillsFor(agent, technologies), ...skillsOf(agent).map(({ skill }) => skill)]);
@@ -55,7 +56,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         {member && <div className="follows">From your team, the same teammate everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
         {project && <div className="follows">{added ? `Exists only in ${project.name}.` : mine ? <>Changed in {project.name}. <button type="button" className="link" onClick={onReset}>Back to shared</button></> : `Follows the shared flow. What you change here stays in ${project.name}.`}</div>}
 
-        <SkillBox state={state} who={agent} onChange={member ? undefined : set} />
+        <SkillBox state={state} who={agent} onChange={member ? undefined : set} suggested={home ? suggestions(flow, technologies, state.recommended, state.catalog.skills).filter((offer) => offer.agent.id === agent.id) : []} />
 
         <div className="fields">
           <h3 className="wide">When it joins</h3>
@@ -64,12 +65,12 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
           <span id="technologies">In</span><div className="chips" role="group" aria-labelledby="technologies">
             {wanted.map((id) => <button key={id} type="button" className="chip on-color" aria-label={`Remove ${techName(id)}`} onClick={() => when({ technologies: wanted.filter((other) => other !== id) })}>{techName(id)} <Icon name="close" size={8} /></button>)}
             {!wanted.length && <span>any technology</span>}
-            <TechSelect label={wanted.length ? "Technology" : "Only for one"} taken={wanted} onPick={(id) => when({ technologies: [...wanted, id] })} /></div>
-          {wanted.length > 0 && <><span /><p className="hint">{wanted.map((id) => `Studio recognizes ${techName(id)} by ${CLUES[id] ?? "what you chose in Projects"}.`).join(" ")} {joins.length ? `Joins in ${listed(joins.map((other) => other.name))}.` : "None of your projects has it."} Wrong? Correct the project in <a href="#/projects">Projects</a>.</p></>}
+            <TechPick label={wanted.length ? "Technology" : "Only for one"} choices={techChoices(state.projects)} taken={wanted} onPick={(ids) => when({ technologies: [...wanted, ...ids] })} /></div>
+          {wanted.length > 0 && <><span /><p className="hint">Joins when the task changes files in a folder with {wanted.map(techName).join(" or ")}. {joins.length ? `${listed(joins.map((other) => other.name))} ${joins.length > 1 ? "have" : "has"} one.` : "None of your projects has one yet."} Your coding agent says which folder has what, and you correct it in <a href="#/projects">Projects</a>.</p></>}
           <label htmlFor="files">If</label>
           <select id="files" value={files.length ? preset?.id ?? "own" : ""} onChange={(event) => when({ globs: event.target.value === "own" ? ["src/**"] : FILE_KINDS.find((kind) => kind.id === event.target.value)?.globs ?? [] })}><option value="">anything changes</option>{FILE_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.phrase}</option>)}<option value="own">files from my own list change</option></select>
           {files.length > 0 && !preset && <><span /><textarea aria-label="File patterns, one per line" rows={3} className="mono" value={files.join("\n")} onChange={(event) => when({ globs: event.target.value.split("\n") })} /></>}
-          {preset && <><span /><p className="hint">Joins when the task touches files like {preset.globs.slice(-3).join(", ")}.</p></>}
+          {preset && <><span /><p className="hint">Each task answers this with a reason, in its spec or before the code. A reviewer checks a "no" in the finished code. History shows both.</p></>}
           {(never || parts > 1) && <><span /><p className={never ? "hint wrong" : "hint"}>{never ? "Off for every type of work, so it never joins." : "It joins only when all of these are true."}</p></>}
           <h3 className="wide">In the flow</h3>
           <label htmlFor="step">Step</label>
@@ -101,7 +102,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
       </div>
 
       <div className="below" style={{ background: `${agent.color}1A` }}>
-        <Choices label="Agent text" value={tab} options={[...(member ? [["memory", "Memory"] as ["memory", string]] : []), ["rules", "Rules"], ["instructions", "Instructions"], ["skill", skills.length > 1 ? "Skills" : "Skill"]]} onChange={setTab} />
+        <Choices label="Agent text" value={tab} options={[...(member ? [["memory", "Memory"] as ["memory", string]] : []), ["rules", "Rules"], ["instructions", "Instructions"], ["beside", "Before & after"], ["skill", skills.length > 1 ? "Skills" : "Skill"]]} onChange={setTab} />
         {tab === "rules" && <>
           <p className="quiet">What this agent checks before it lets the task through. If a rule that blocks is broken, {rejects}. One that warns only tells you.</p>
           <h3>{blocks ? `${blocks} ${blocks === 1 ? "thing" : "things"} it won't let through` : "It blocks nothing right now"}</h3>
@@ -111,6 +112,11 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         </>}
         {tab === "memory" && member && <Memory member={member} state={state} team={team} here={home} />}
         {tab === "instructions" && <><h3>What it reads first</h3>{member?.instructions.trim() && <><pre className="theirs">{member.instructions}</pre><p className="quiet">{member.name} brings this everywhere. Edit it in <a href={`#/team/${member.id}`}>Team</a>. What you write below counts only {where}.</p></>}<textarea className="mono tall" aria-label="Instructions" spellCheck={false} value={agent.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="Tell this agent what to do." /><p className="quiet">How it should work, in your words. They come before the skill, and a skill update never touches them.</p></>}
+        {tab === "beside" && <div className="in-order">
+          <Beside side="before" of={agent.name} value={agent.before} onChange={(before) => set({ before })} readers={`Only ${agent.name} reads it, before its own instructions.`} fails={`If it fails, ${step?.name ?? "the step"} does not start and the task asks you.`} />
+          <Beside side="after" of={agent.name} value={agent.after} onChange={(after) => set({ after })} readers={`Only ${agent.name} reads it, and it is the last thing before it finishes.`} fails={`It runs when everyone in ${step?.name ?? "the step"} is done. ${fixer ? `If it fails, the task goes back to ${fixer.name} and comes through every step after it again.` : "If it fails, the task stops and asks you, because nobody until here edits files."}`} />
+          {step && <p className="quiet">For everyone in {step.name}, <button type="button" className="link" onClick={() => onStep(step.id)}>open the step</button>.</p>}
+        </div>}
         {tab === "skill" && <SkillsOf state={state} skills={skills} none="This agent has no skill yet." />}
       </div>
       <footer className="panel-foot"><SaveState saving={saving} /></footer>
@@ -118,21 +124,4 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
       {deleting && <Confirm title={`Delete ${agent.name}?`} action="Delete" onClose={() => setDeleting(false)} onYes={() => { setDeleting(false); onClose(); onEdit((now) => removeAgent(now, agent.id)); }}>{project && !added ? `It leaves the flow of ${project.name} only. The shared flow keeps it.` : member ? `${member.name} stays in your team and in the other flows.` : "Its skill choice, instructions and rules go with it."} If you may want it later, send it to the bench instead.</Confirm>}
     </aside>
   );
-}
-
-const onResize = (tell: () => void) => { addEventListener("resize", tell); return () => removeEventListener("resize", tell); };
-/** The same limit as in styles.css. */
-const limit = () => Math.round((innerWidth * 0.6) / pageScale(document.body));
-/** The panel's width, dragged by its edge or moved with the arrow keys. The browser remembers it. */
-function useWidth(): [number, React.ReactNode] {
-  const NARROW = 352, KEY = "toscanini.panel";
-  const [width, setWidth] = useState(() => Number(localStorage.getItem(KEY)) || NARROW);
-  const start = useRef<{ x: number; width: number } | null>(null);
-  const widest = useSyncExternalStore(onResize, limit);
-  const resize = (to: number) => { const next = Math.max(NARROW, Math.min(widest, Math.round(to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
-  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={Math.min(width, widest)} aria-valuemin={NARROW} aria-valuemax={widest} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
-    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width: Math.min(width, widest) }; }}
-    onPointerMove={(event) => { if (start.current) resize(start.current.width + (start.current.x - event.clientX) / pageScale(event.currentTarget)); }}
-    onPointerUp={() => { start.current = null; }} onPointerCancel={() => { start.current = null; }} onDoubleClick={() => resize(NARROW)}
-    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(Math.min(width, widest) + by); } }} />];
 }

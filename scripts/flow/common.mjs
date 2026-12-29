@@ -104,3 +104,5 @@ export function projectRoot(folder) {
     at = dirname(at);
   }
 }
+/** Whether a folder is in the project. One that became a link to a place outside is not. */
+export const isHere = (root, dir) => { try { return !dir || existsSync(inside(root, dir)); } catch { return false; } };

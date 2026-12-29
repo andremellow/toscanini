@@ -29,7 +29,32 @@ Toscanini does not start the agents and has no AI inside. It says who goes next,
 - a step can wait for your OK, and three rejections in one step stop the task and ask you;
 - each task ends with a report of who joined and what each one said.
 
-**It has limits.** Toscanini does not run your tests. An agent does, when its instructions say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
+**It has limits.** Toscanini runs the tests of your project where your flow asks for it, with the command that your coding agent told it and you allowed. It does not know if the tests are good. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
+
+## Two flows to start with
+
+Two flows come ready, and you can change both or make your own:
+
+```mermaid
+flowchart LR
+    T([Task]) --> D[Developer] --> R[Code review] --> Q[QA] --> P([Pull request])
+    R -.->|problems| D
+    Q -.->|problems| D
+```
+
+**Small Team** is the one to start with. One agent writes the code, one reviews it with its own context, and one tries the product out. When a check fails, the task goes back to the Developer with everything that was found.
+
+**Toscanini Flow** is the complete one, for work that needs a plan first. It asks only who the work needs:
+
+| Type of work | Who takes part |
+| --- | --- |
+| Small fix | Developer, Code review, P1 Hunter, QA |
+| Bug fix, Production bug | The same four, and Test analyst |
+| New feature | Spec Kit, Architect, Developer, Code review, P1 Hunter, Test analyst, QA |
+| New feature that changes a screen | Also Designer, Design review and Journey |
+| New feature in a phone app | Also App Journey, which uses the app in a simulator |
+
+A new feature waits for your OK on the plan, before any code.
 
 The website, with the guide and the list of skills, is [toscanini.dev](https://toscanini.dev).
 
@@ -60,9 +85,11 @@ To take Toscanini off this computer, run `npm uninstall -g maestro-toscanini`. Y
 
 ```sh
 cd my-project
-toscanini init            # use a flow in this project; one comes ready
+toscanini init            # pick a flow for this project; two come ready
 toscanini studio          # see it and change it in the browser
 ```
+
+`toscanini init` asks which flow to use, with Small Team first. If the community has a skill for the technology of your project, it shows which one and asks if the agent that writes the code should follow it. Press Enter for yes. Without a terminal, as when an agent runs it, it uses Small Team, adds no skill and says which one it would suggest.
 
 You can also ask Claude Code or Codex to "start Toscanini in this project". Commit the new files, so everyone on the project gets the same flow. Then start a new conversation there and ask for work as usual:
 
@@ -70,7 +97,7 @@ You can also ask Claude Code or Codex to "start Toscanini in this project". Comm
 Implement customer invitations with expiring links.
 ```
 
-The coding agent goes through your flow: the same steps, in the same order, every time. The type of work decides who joins, so a small fix can take a shorter path. See [Using a flow in a project](docs/flows.md).
+The coding agent goes through your flow: the same steps, in the same order, every time. The type of work decides who joins, so in the Toscanini Flow a small fix takes a shorter path. See [Using a flow in a project](docs/flows.md).
 
 ## Toscanini Studio
 

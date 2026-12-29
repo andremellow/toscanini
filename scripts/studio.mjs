@@ -22,7 +22,7 @@ const DEFAULT_PORT = 4400;
 // Where the page waits for news, once the person has an account.
 const LISTENING = "https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com";
 const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
-const STORED = ["flows", "projects", "members", "lessons", "kept", "texts"];
+const STORED = ["flows", "projects", "members", "lessons", "kept", "texts", "suggestions"];
 
 const NOT_SAVED = "This is too large to save";
 /** What went wrong inside is for the log of the server, not for whoever asked. */
@@ -44,7 +44,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
   };
 
   function openRoom(person) {
-    const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, data("default-flow.json"), { passing: !!web });
+    const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, undefined, { passing: !!web });
     const sync = store.sync(web ? { connect: () => web.connect(person), place: "the web" } : { connect: connectWith(home, { fetcher }) });
     // A room on the web may have been emptied since the page was opened.
     const filled = async () => { if (web) await sync.upTo(1); };
@@ -60,7 +60,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         const flows = store.flows([]), projects = store.projects([]), team = store.team();
         return {
           version, web: !!web, sync: sync.status(), folder: web ? "" : store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), kept: store.kept(), problems: [...flows.problems, ...projects.problems, ...team.problems],
-          skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
+          skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), ready: { small: cleanFlow(data("small-team-flow.json")), complete: cleanFlow(data("default-flow.json")) }, recommended: data("recommended.json"),
         };
       },
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
@@ -82,14 +82,14 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/github/flow": async ({ input }) => { const found = await flowOnGitHub(input.link, fetcher); return { ...found, flow: strangers(found.flow) }; },
       "POST /api/check-flow": ({ input }) => ({ flow: strangers(input.flow), scripts: [] }),
       "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
-      "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
+      "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev, input.sides),
       "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
       "POST /api/projects": ({ input }) => {
         const path = resolveFolder(input.project?.path);
         if (store.unplaced().some(({ name }) => name === input.project.name)) throw new Error(`"${input.project.name}" is already here, from another computer. Run toscanini init in ${path} to connect them`);
         return store.createProject({ ...input.project, path });
       },
-      "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
+      "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev, input.sides),
       "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
       "PUT /api/kept/:id": ({ id }) => { store.settleKept(id, true); return {}; },
       "DELETE /api/kept/:id": ({ id }) => { store.settleKept(id, false); return {}; },
@@ -99,9 +99,10 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/lessons": ({ input }) => store.addLesson(input.lesson),
       "PUT /api/lessons/:id": ({ id, input }) => store.saveLesson(id, input.lesson, input.rev),
       "DELETE /api/lessons/:id": ({ id }) => { store.removeLesson(id); return {}; },
+      "PUT /api/suggestions/:id": ({ id, input }) => store.decide(id, input),
     };
 
-    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects"]) delete routes[route];
+    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects", "PUT /api/suggestions/:id"]) delete routes[route];
     // Tasks that run while Studio is open are kept, and go to the account with the rest.
     const keep = () => { try { if (collect(store)) { sync.touch(); sync.now().catch(() => {}); } } catch { /* the next time */ } };
     const timer = web ? null : setInterval(keep, every).unref();
