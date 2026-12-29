@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
-import { question, testLines } from "./learn.mjs";
+import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, canBlock, fits, fitsType, folder, joining, shares, technologiesOf, touched, whyOut } from "./join.mjs";
 import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
@@ -326,7 +326,7 @@ function asksHow(root, task, none) {
   const known = testsOf(root, task), places = none.flatMap(({ unknown }) => unknown ?? []);
   if (!places.length || task.asked?.[known ? "places" : "all"] || (task.asked?.all && !known)) return false;
   task.asked = { ...task.asked, [known ? "places" : "all"]: known ? [...new Set(places)] : true };
-  task.needs = "learn";
+  task.needs = "tests";
   return true;
 }
 /** The step that must solve what a check found: this one when someone in it edits code, or else the closest one before where someone did. */
@@ -855,7 +855,7 @@ export function say(root, task) {
 /** At the end of a task, the agent that just worked here knows best if how the tests run has changed. */
 function relearn(root, task) {
   const tests = usesTests(task.flow) && testsOf(root, task);
-  return tests ? `\n\nThen compare with what this task did. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}\n\nOnly if that is not right anymore, or a new folder has its own tests or another technology, say it for that folder, and tell the person: toscanini task learn "<folder> | <technologies> | <test command>"` : "";
+  return tests ? `\n\nThen compare with what this task did. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}\n\nOnly if that is not right anymore, or a new folder has its own tests or another technology, say it for that folder, and tell the person: toscanini task tests "<folder> | <technologies> | <test command>"` : "";
 }
 
 function next(root, task) {
@@ -896,11 +896,11 @@ Ask the person, with these findings in simple words, and end your turn. Do not d
 Change nothing meanwhile, and do not run it yourself. Run this again now. It waits for the end:
   toscanini task next${flag}`;
   }
-  if (task.needs === "learn") {
+  if (task.needs === "tests") {
     const { places } = task.asked, saved = { areas: task.areas, tests: testsOf(root, task) };
     return `${where}. ${places ? `Nobody said how the tests of ${few(places.map((path) => (path === "." ? "this project" : `\`${path}\``)))} run.` : "Toscanini runs the tests of this project in this flow, and nobody said yet how they run."}
 
-${question(saved, "toscanini task learn")}
+${question(saved, "toscanini task tests")}
 
 Then go on, also if you could not find out. The report will say that nothing ran:
   toscanini task next${flag}`;
@@ -910,7 +910,7 @@ Then go on, also if you could not find out. The report will say that nothing ran
 Look at the project, without changing anything, and name the files or folders you expect to change, existing or new. End a new folder with "/":
   toscanini task files <path> [<path>...]${flag}${task.areas.length ? `
 
-The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, say it with toscanini task learn "<folder> | <technologies> | <test command>". It counts from the next task.` : ""}`;
+The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A file outside all of them is of no known technology: it brings the agents for any technology, and one for a technology only when its own file patterns match. If the task touches only such files and that leaves a step with nobody, any technology counts there. If you will work in a folder with another technology, say it with toscanini task tests "<folder> | <technologies> | <test command>". It counts from the next task.` : ""}`;
   const agents = pending(task).map((id) => findAgent(task, id)), live = watched(root, task);
   for (const agent of agents) write(fileOf(root, task.id, `briefs/${agent.id}.md`), brief(root, task, agent));
   const lighter = !task.history.length && task.type ? agentsIn(task.flow).filter((agent) => agent.when.skips?.includes(task.type) && canBlock(agent)) : [];

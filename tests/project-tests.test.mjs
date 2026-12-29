@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { learned, parseAnswers } from "../scripts/flow/learn.mjs";
+import { learned, parseAnswers } from "../scripts/flow/tests.mjs";
 import { cleanProject, cleanTests, keepAround } from "../scripts/studio/flow.mjs";
 import { putFlow } from "../scripts/flow/project.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
@@ -20,9 +20,9 @@ test("a project that never answered is asked in its next task, and any language 
   const here = started(small(), ZORK, null);
   chmodSync(join(here.root, "check"), 0o755);
   const asked = here.begin();
-  assert.match(asked, /nobody said yet how they run/); assert.match(asked, /toscanini task learn "<folder>/);
+  assert.match(asked, /nobody said yet how they run/); assert.match(asked, /toscanini task tests "<folder>/);
   assert.doesNotMatch(asked, /package\.json|composer|Cargo|toscanini-dev/);
-  assert.match(here.ok("task", "learn", "/ | zork | ./check"), /`\/`: `\.\/check`/);
+  assert.match(here.ok("task", "tests", "/ | zork | ./check"), /`\/`: `\.\/check`/);
   assert.deepEqual(saved(here).tests, [{ dir: "/", command: "./check" }]);
   assert.deepEqual(saved(here).areas, [{ dir: "/", technology: "zork" }]);
   assert.deepEqual(studio(here, (_, { tests, areas }) => [tests, areas]), [saved(here).tests, saved(here).areas]);
@@ -32,7 +32,7 @@ test("a project that never answered is asked in its next task, and any language 
   assert.equal(here.now(), "build"); assert.match(here.task().findings[0].text, /1 zork broken/);
   here.put("app.zk", "two\n");
   const end = over(here);
-  assert.match(end, /The task is finished/); assert.match(end, /Only if that is not right anymore[\s\S]*toscanini task learn/);
+  assert.match(end, /The task is finished/); assert.match(end, /Only if that is not right anymore[\s\S]*toscanini task tests/);
   assert.doesNotMatch(here.report(), /Changed after|Product code changed/, "what Toscanini writes is not product code");
 });
 
@@ -50,7 +50,7 @@ test("a folder the answer left out is asked about once", () => {
   here.begin(); here.answers("yes", "--go-on");
   here.put("web/b.zk", "two\n"); here.put("api/a.zk", "two\n");
   assert.match(here.work("dev"), /Nobody said how the tests of `web\/b\.zk` run/);
-  here.ok("task", "learn", "web | - | -");
+  here.ok("task", "tests", "web | - | -");
   here.next(); here.work("rev");
   assert.match(here.work("tester"), /The task is finished/);
   assert.match(here.report(), /no tests in `web\/`, as somebody said/);
@@ -58,10 +58,10 @@ test("a folder the answer left out is asked about once", () => {
 
 test("a command that changed is asked about again, and the one that was there cannot be taken away by an agent", () => {
   const here = started(small(), { ...FILES, "sub/a": "" });
-  assert.match(here.ok("learn", "/ | - | -"), /Not changed: the tests of `\/` stay as `npm test`/);
-  assert.match(here.ok("learn", "sub | - | -"), /stay as `npm test`/);
+  assert.match(here.ok("tests", "/ | - | -"), /Not changed: the tests of `\/` stay as `npm test`/);
+  assert.match(here.ok("tests", "sub | - | -"), /stay as `npm test`/);
   here.begin(); here.answers("yes", "--go-on");
-  here.put("app.js", "two\n"); here.ok("task", "learn", "/ | - | node suite.cjs");
+  here.put("app.js", "two\n"); here.ok("task", "tests", "/ | - | node suite.cjs");
   assert.match(here.work("dev"), /`node suite\.cjs` \(asked for by build\)/);
 });
 
@@ -72,12 +72,12 @@ test("what the person changed in Studio reaches the project with the next task",
   assert.deepEqual(saved(here).tests, [{ dir: "/", command: "node suite.cjs" }]);
 });
 
-test("init ends with the question, until it is answered, and learn alone shows it with what is known", () => {
+test("init ends with the question, until it is answered, and tests alone shows it with what is known", () => {
   const here = started(small(), FILES, null);
-  assert.match(here.ok("init", "--yes"), /For the coding agent, now[\s\S]*toscanini learn "<folder>/);
-  here.ok("learn", "/ | - | npm test");
+  assert.match(here.ok("init", "--yes"), /For the coding agent, now[\s\S]*toscanini tests "<folder>/);
+  here.ok("tests", "/ | - | npm test");
   assert.doesNotMatch(here.ok("init", "--yes"), /For the coding agent, now/);
-  assert.match(here.ok("learn"), /What it knows today:\n- `\/`: `npm test`/);
+  assert.match(here.ok("tests"), /What it knows today:\n- `\/`: `npm test`/);
 });
 
 test("an answer has one text for each folder, and keeps what somebody corrected", () => {
@@ -102,7 +102,7 @@ test("an earlier version does not erase the commands, and a folder outside is re
 test("where Studio cannot be opened, the answer stays in the repository", () => {
   const here = started(small(), ZORK, null), home = here.env.TOSCANINI_HOME;
   here.put("../file", ""); here.env.TOSCANINI_HOME = join(here.top, "file");
-  assert.match(here.ok("learn", "/ | zork | ./check"), /only in this repository/);
+  assert.match(here.ok("tests", "/ | zork | ./check"), /only in this repository/);
   here.env.TOSCANINI_HOME = home;
   assert.deepEqual(saved(here).tests, [{ dir: "/", command: "./check" }]);
   assert.match(here.ok("doctor"), /Everything is in place/);
@@ -114,7 +114,7 @@ test("where Studio cannot be opened, the answer stays in the repository", () => 
 });
 
 test("an answer that came with the repository goes into Studio, also when the flow of the repository is another one", () => {
-  for (const command of [["learn", "sub | - | true"], ["update"]]) {
+  for (const command of [["tests", "sub | - | true"], ["update"]]) {
     const here = started(small(), { ...FILES, "sub/a": "" }, null), flow = saved(here);
     flow.flow.name = "Of the team"; flow.tests = [{ dir: "/", command: "npm test" }];
     writeFileSync(join(here.root, ".toscanini/flow.json"), JSON.stringify(flow, null, "\t"));
@@ -127,10 +127,10 @@ test("an answer that came with the repository goes into Studio, also when the fl
 test("a flow.json with other spaces takes the answer too", () => {
   const here = started(small(), FILES, null), path = join(here.root, ".toscanini/flow.json");
   writeFileSync(path, JSON.stringify(saved(here), null, "\t").replaceAll("\n", "\r\n"));
-  assert.match(here.ok("learn", "/ | - | npm test"), /`npm test`/);
+  assert.match(here.ok("tests", "/ | - | npm test"), /`npm test`/);
   assert.deepEqual([saved(here).tests, studio(here, (_, { tests }) => tests)], Array(2).fill([{ dir: "/", command: "npm test" }]));
   writeFileSync(path, JSON.stringify(saved(here)));
-  assert.match(here.ok("learn", "/ | - | node suite.cjs"), /`node suite\.cjs`\nReplaced, so tell the person: the tests of `\/` were `npm test`/);
+  assert.match(here.ok("tests", "/ | - | node suite.cjs"), /`node suite\.cjs`\nReplaced, so tell the person: the tests of `\/` were `npm test`/);
 });
 
 test("init with another flow keeps the answer that is in the repository", () => {
@@ -146,7 +146,7 @@ test("a folder the task takes away leaves its tests to the one around it, and ca
   here.begin(); here.ok("task", "files", "old", "--session", "s1"); here.answers("yes", "--go-on");
   rmSync(join(here.root, "old"), { recursive: true });
   assert.match(here.work("dev"), /`npm test`, which now does `node suite\.cjs`/);
-  assert.match(here.ok("task", "learn", "old | - | -"), /`old\/` is out of the list/);
+  assert.match(here.ok("task", "tests", "old | - | -"), /`old\/` is out of the list/);
   assert.deepEqual(saved(here).tests, [{ dir: "/", command: "npm test" }]);
 });
 
@@ -159,7 +159,7 @@ test("an agent of the top folder leaves the tests of the others to them", () => 
 
 test("a command with a secret in it is refused, and so are two for one folder", () => {
   const here = started(small(), FILES, null);
-  assert.match(here.no("learn", "/ | - | DATABASE_URL=postgres://u:p4ssw0rd@db/x npm test"), /password or a key/);
+  assert.match(here.no("tests", "/ | - | DATABASE_URL=postgres://u:p4ssw0rd@db/x npm test"), /password or a key/);
   assert.equal(saved(here).tests, undefined);
   assert.throws(() => cleanTests([{ dir: "/", command: "a" }, { dir: "./", command: "b" }]), /only once/);
 });
@@ -170,12 +170,12 @@ const inStudio = (here, change) => studio(here, (store, project) => store.savePr
 const inFiles = (here, change) => { const flow = saved(here); change(flow); writeFileSync(join(here.root, ".toscanini/flow.json"), JSON.stringify(flow, null, 2)); };
 const PLACES = { ...FILES, "web/a": "", "api/a": "", "old/a": "" };
 /** The answer is given where Studio cannot be opened. */
-const alone = (here, ...texts) => { const home = here.env.TOSCANINI_HOME; writeFileSync(join(here.top, "a-file"), ""); here.env.TOSCANINI_HOME = join(here.top, "a-file"); try { assert.match(here.ok("learn", ...texts), /only in this repository for now/); } finally { here.env.TOSCANINI_HOME = home; } };
+const alone = (here, ...texts) => { const home = here.env.TOSCANINI_HOME; writeFileSync(join(here.top, "a-file"), ""); here.env.TOSCANINI_HOME = join(here.top, "a-file"); try { assert.match(here.ok("tests", ...texts), /only in this repository for now/); } finally { here.env.TOSCANINI_HOME = home; } };
 
 test("an answer that is only in the repository survives the next one, also when Studio has others", () => {
   const here = started(small(), PLACES);
   alone(here, "web | gleam | web-tests");
-  here.ok("learn", "api | zork | api-tests");
+  here.ok("tests", "api | zork | api-tests");
   const all = [{ "/": "npm test", "web/": "web-tests", "api/": "api-tests" }, { "/": "node", web: "gleam", api: "zork" }];
   assert.deepEqual(known(saved(here)), all); assert.deepEqual(studio(here, (_, project) => known(project)), all);
 });
@@ -183,7 +183,7 @@ test("an answer that is only in the repository survives the next one, also when 
 test("what a teammate brought stays when an agent answers, and so does what Studio says", () => {
   const here = started(small(), PLACES);
   inFiles(here, (flow) => { flow.tests = [{ dir: "/", command: "npm run all" }, { dir: "web/", command: "web-tests" }]; });
-  here.ok("learn", "api | - | api-tests");
+  here.ok("tests", "api | - | api-tests");
   assert.deepEqual(known(saved(here))[0], { "/": "npm run all", "web/": "web-tests", "api/": "api-tests" });
   assert.deepEqual(studio(here, (_, project) => known(project))[0], { "/": "npm test", "web/": "web-tests", "api/": "api-tests" });
   // The two still differ, so a change in Studio is a choice for the person and does not replace what the teammate wrote.
@@ -220,7 +220,7 @@ test("when Studio and the repository both changed, nothing is kept and nobody lo
   const here = started(small(), PLACES);
   inStudio(here, () => ({ types: ["feature"] })); inFiles(here, (flow) => { flow.flow.name = "Of the team"; });
   const before = [saved(here), studio(here, (_, project) => project)];
-  assert.match(here.no("learn", "web | - | web-tests"), /nothing was kept/);
+  assert.match(here.no("tests", "web | - | web-tests"), /nothing was kept/);
   assert.deepEqual([saved(here), studio(here, (_, project) => project)], before);
   // An answer that comes with it does not make the flow of the team an old one.
   inFiles(here, (flow) => { flow.tests.push({ dir: "web/", command: "web-tests" }); });
@@ -231,14 +231,14 @@ test("when Studio and the repository both changed, nothing is kept and nobody lo
 test("an answer does not make the flow of the team an old one", () => {
   const here = started(small(), PLACES);
   inFiles(here, (flow) => { flow.flow.name = "Of the team"; });
-  here.ok("learn", "web | - | web-tests"); inStudio(here, () => ({ types: ["feature"] }));
+  here.ok("tests", "web | - | web-tests"); inStudio(here, () => ({ types: ["feature"] }));
   assert.match(here.begin(), /are different/); assert.equal(saved(here).flow.name, "Of the team");
 });
 
 test("a correction in Studio that is not in the repository yet survives an answer", () => {
   const here = started(small(), PLACES);
   inStudio(here, () => ({ tests: [{ dir: "/", command: "make all" }], areas: [{ dir: "/", technology: "gleam" }] }));
-  here.ok("learn", "web | - | web-tests");
+  here.ok("tests", "web | - | web-tests");
   const all = [{ "/": "make all", "web/": "web-tests" }, { "/": "gleam" }];
   assert.deepEqual(known(saved(here)), all); assert.deepEqual(studio(here, (_, project) => known(project)), all);
 });
@@ -265,7 +265,7 @@ test("a dry run writes nothing in Studio, and init keeps the command of Studio",
 test("a project that is not in Studio keeps the answer in its files, and says so", () => {
   const here = started(small(), PLACES, null);
   rmSync(here.env.TOSCANINI_HOME, { recursive: true });
-  assert.match(here.ok("learn", "/ | - | npm test"), /not in Studio on this computer/);
+  assert.match(here.ok("tests", "/ | - | npm test"), /not in Studio on this computer/);
   assert.deepEqual(known(saved(here))[0], { "/": "npm test" });
   assert.doesNotMatch(here.run(["doctor"]).stdout, /changed by hand|missing/);
 });
@@ -321,11 +321,11 @@ test("taken out stays out when the same answer had come to both sides", () => {
   assert.deepEqual(both(here), Array(2).fill({ "/": "npm test" }));
 });
 
-test("taken out stays out beside another flow in the repository, also when the answer came from learn", () => {
+test("taken out stays out beside another flow in the repository, also when the answer came from the command", () => {
   for (const learn of [false, true]) {
     const here = started(small(), PLACES);
     pulled(here, (flow) => { flow.flow.name = "Of the team"; if (!learn) flow.tests.push({ dir: "web/", command: "web-tests" }); });
-    if (learn) here.ok("learn", "web | - | web-tests"); else here.begin();
+    if (learn) here.ok("tests", "web | - | web-tests"); else here.begin();
     assert.equal(both(here)[1]["web/"], "web-tests");
     inStudio(here, without("web")); here.run(["update"]); here.run(["update"]);
     assert.deepEqual(both(here), [{ "/": "npm test", "web/": "web-tests" }, { "/": "npm test" }]);
@@ -338,7 +338,7 @@ test("a different answer on each side, with a change in Studio, is a choice of t
   inStudio(here, () => ({ types: ["feature"], tests: [{ dir: "/", command: "npm test" }, { dir: "web/", command: "mine" }] }));
   assert.match(here.begin(), /are different/);
   assert.equal(both(here)[0]["web/"], "of the team");
-  assert.match(here.no("learn", "old | - | true"), /nothing was kept/);
+  assert.match(here.no("tests", "old | - | true"), /nothing was kept/);
 });
 
 test("after a pulled answer both sides are the same, so a change in Studio arrives with the next task", () => {
@@ -372,10 +372,10 @@ test("without a memory of what was taken out, only a technology with an answer i
   }
 });
 
-test("learn names what it replaced on each side", () => {
+test("tests names what it replaced on each side", () => {
   const here = started(small(), PLACES);
   pulled(here, (flow) => { flow.tests = [{ dir: "/", command: "make team" }]; });
-  assert.match(here.ok("learn", "/ | - | true"), /were `make team`; in Studio, the tests of `\/` were `npm test`/);
+  assert.match(here.ok("tests", "/ | - | true"), /were `make team`; in Studio, the tests of `\/` were `npm test`/);
 });
 
 test("folders without tests ask for no files", () => {

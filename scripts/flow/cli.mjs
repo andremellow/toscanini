@@ -15,8 +15,8 @@ import { agentsIn } from "./join.mjs";
 import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink } from "../studio/runs.mjs";
-import { question, testLines } from "./learn.mjs";
-import { adopt, bring, freshen, learn, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { question, testLines } from "./tests.mjs";
+import { adopt, bring, freshen, keepTests, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
 
@@ -176,16 +176,16 @@ export async function updateCommand(root, { dryRun, from, force }) {
 }
 
 /** What the coding agent says about the project, or the question for it when there is no answer yet. */
-export async function learnCommand(root, texts, own = "toscanini learn") {
+export async function testsCommand(root, texts, own = "toscanini tests") {
   if (!texts.length) return console.log(question(readFlow(root), own));
-  const { kept, replaced } = await learn(root, texts), { tests } = readFlow(root);
+  const { kept, replaced } = await keepTests(root, texts), { tests } = readFlow(root);
   console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
 }
 
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow
 toscanini task next                             what to do now
 toscanini task files <path>...                  files the task expects to change
-toscanini task learn "<folder> | <technologies> | <test command>"...
+toscanini task tests "<folder> | <technologies> | <test command>"...
                                                 how the tests of the project run
 toscanini task ask "<question>"                 ask the person something and wait
 toscanini task answer "<words>" --again | --back <step> | --go-on | --without
@@ -245,7 +245,7 @@ export async function taskCommand(args) {
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     return console.log(warning + note + await goOn(root, task));
   }
-  if (action === "learn") return learnCommand(root, rest, "toscanini task learn");
+  if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
     const own = strange(root, values.session);
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task skip "<their reason>" --session ${own}`);

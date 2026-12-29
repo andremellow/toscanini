@@ -69,7 +69,7 @@ export function learned({ areas, tests }, answers) {
 export const testLines = (tests) => tests.map(({ dir, command }) => `- \`${shownDir(dir)}\`: ${command ? `\`${command}\`` : "no tests"}`).join("\n");
 
 /** The question for the coding agent. `run` is how it answers: inside a task the command is one it may already run. */
-export function question({ areas, tests }, run = "toscanini learn") {
+export function question({ areas, tests }, run = "toscanini tests") {
   const guess = [...new Set(areas.map(({ dir }) => shownDir(dir)))].map((dir) => `\`${dir}\` (${areas.filter((area) => shownDir(area.dir) === dir).map(({ technology }) => technology).join(", ")})`);
   return `Look at the project, without changing anything: its README, what runs on each pull request, and its own files. Find how its tests run, all of them, once, without waiting for changes. Do not guess, and do not run them. Then answer with one text for each folder that has its own way:
   ${run} "<folder> | <technologies> | <test command>" ["<folder> | ..." ...]

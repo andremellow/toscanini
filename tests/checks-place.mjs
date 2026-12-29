@@ -21,8 +21,8 @@ export const step = (id, agents, more = {}) => ({ id, name: id, kind: "custom", 
 export const flowOf = (...steps) => ({ schemaVersion: 1, name: "Small", about: "", origin: "", steps, bench: [] });
 export const small = (build = { after: { tests: true } }) => flowOf(step("build", [agent("dev", { edits: true })], build), step("review", [agent("rev", { onReject: "step:build" })]), step("qa", [agent("tester", { onReject: "step:build" })]));
 
-/** `learn` is what the coding agent said about the tests of the project. Null when nobody asked it yet. */
-export function started(flow = small(), files = FILES, learn = ["/ | - | npm test"]) {
+/** `tests` is what the coding agent said about the tests of the project. Null when nobody asked it yet. */
+export function started(flow = small(), files = FILES, tests = ["/ | - | npm test"]) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "toscanini-checks-"))), root = join(top, "shop"), home = join(top, "home"), ran = join(top, "ran");
   tops.push(top);
   mkdirSync(root); mkdirSync(home); writeFileSync(ran, "");
@@ -48,7 +48,7 @@ export function started(flow = small(), files = FILES, learn = ["/ | - | npm tes
   for (const [path, text] of Object.entries(files)) put(path, text);
   git("add", "."); git("commit", "-qm", "first");
   ok("init", "--flow", "Small", "--yes");
-  if (learn) ok("learn", ...learn);
+  if (tests) ok("tests", ...tests);
   git("add", "."); git("commit", "-qm", "toscanini");
   hook("SessionStart", { source: "startup" });
   return { top, root, env, git, put, run, ok, no, hook, says, next, answers, beside, work, now, task, times, begin: () => ok("task", "start", "Fix totals", "--type", "feature", "--session", "s1"), report: () => read(root, ".toscanini/runtime/tasks", task().id, "report.md") };

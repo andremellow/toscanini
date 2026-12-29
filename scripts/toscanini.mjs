@@ -35,7 +35,7 @@ Usage:
   toscanini login | logout             keep Studio here equal to studio.toscanini.dev
   toscanini update [--from studio|project] [--dry-run]
                                        bring the project's files up to date
-  toscanini learn ["FOLDER | TECHNOLOGIES | TEST COMMAND"...]
+  toscanini tests ["FOLDER | TECHNOLOGIES | TEST COMMAND"...]
                                        how the tests of this project run; your coding agent answers
   toscanini doctor                     check the project's files
   toscanini remove [--dry-run] [--yes] take Toscanini out of this project
@@ -453,11 +453,11 @@ async function flowCommands([command, ...args]) {
   const flow = () => import("./flow/cli.mjs");
   if (command === "hook") return (await flow()).hookCommand(args[0]);
   if (command === "task") return (await flow()).taskCommand(args);
-  if (command === "learn") {
+  if (command === "tests") {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, strict: true, options: { target: { type: "string", default: "." }, help: { type: "boolean", short: "h", default: false } } });
     const { projectRoot } = await import("./flow/common.mjs"), folder = projectRoot(values.target);
     if (!folder) throw new Error("This folder has no Toscanini flow. Run 'toscanini init' in the project.");
-    return (await flow()).learnCommand(folder, values.help ? [] : positionals);
+    return (await flow()).testsCommand(folder, values.help ? [] : positionals);
   }
   if (command === "history") return (await flow()).historyCommand(args);
   if (command === "skills") return (await import("./flow/find.mjs")).skillsCommand(args);

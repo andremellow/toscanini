@@ -895,7 +895,7 @@ test("the specialist follows the folders a task touches, planned and then real",
   const here = inFolders();
   const asked = here.ok("task", "start", "Screen", "--type", "feature", "--session", "s1");
   assert.match(asked, /toscanini task files/);
-  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*toscanini task learn/);
+  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*toscanini task tests/);
   assert.deepEqual(called(here.ok("task", "files", "odkey/ios/App.swift", "--session", "s1")), ["dev-swift"]);
   here.put("odkey/ios/App.swift", "x"); here.put("odkey/android/App.kt", "x"); here.put("README.md", "x");
   here.says("dev-swift", "VERDICT: APPROVE");
