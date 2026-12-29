@@ -4,6 +4,8 @@
 
 - What the agents reject, and a check that fails, becomes suggested lessons. When such a task ends, your coding agent looks at it with `toscanini task learn` and suggests up to three lessons, or says that nothing repeats. Nothing changes until you decide in Studio, in History: only this project, every project where that teammate works, edit it, or discard it. An agent that is not in your team yet joins it when you accept. Suggestions stay on the computer where they were made. `docs/flows.md` says more.
 - `toscanini history missed <task> --proposed "<agent>=<lesson>"` suggests that lesson too, and the problem shows it as in use after you accept it. The words are also part of the texts of that problem, and go to your account only when you turned those on.
+- Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
+- The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
 
 ## 0.10.9
 
