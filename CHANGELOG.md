@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.9
 
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.
 - Titles, and what you and the agents wrote, stay on the computer where the task ran. They go to your account only when you say so: `toscanini login` asks, `toscanini upgrade` and Studio tell whoever is already connected, and `toscanini history texts on` or `off` changes it. Off takes them out of the account again. The server keeps no text without that yes. `docs/web.md` says exactly what goes.
@@ -25,6 +25,7 @@
 - The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
 - Lessons written at the same moment keep the order they were written in.
 - The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8
 

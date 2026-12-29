@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
 import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { personWords } from "./words.mjs";
 
 function editedFiles(input) {
   const given = input.tool_input ?? {};
@@ -81,10 +82,10 @@ async function handle(root, input, tool) {
   const task = inTurn(root, () => sessionTask(root, session));
   if (!task || !["open", "waiting"].includes(task.status)) return null;
 
-  // A reply in the conversation, or a choice in a question Claude Code shows. Notices from the tool itself are not the person.
-  const words = event === "UserPromptSubmit" ? String(input.prompt ?? "") : event === "PostToolUse" && input.tool_name === "AskUserQuestion" ? answersIn(input.tool_response) : null;
-  if (words !== null) {
-    if (words.trim() && !/^\s*<(task-notification|system-reminder|cross-session-message)/.test(words)) inTurn(root, () => hear(root, readTask(root, task.id), words));
+  // A reply in the conversation, or a choice in a question Claude Code shows. What a tool or another Claude wrote is not the person.
+  const said = event === "UserPromptSubmit" ? personWords(String(input.prompt ?? "")) : event === "PostToolUse" && input.tool_name === "AskUserQuestion" ? [answersIn(input.tool_response)] : null;
+  if (said) {
+    if (said.some((words) => words.trim())) inTurn(root, () => hear(root, readTask(root, task.id), said));
     return null;
   }
   const key = input.agent_id ?? input.agent_type;
