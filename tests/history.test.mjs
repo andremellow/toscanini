@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { cleanMiss, cleanRun, plain } from "../scripts/studio/runs.mjs";
+import { cleanMiss, cleanRun, plain, runFrom } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { faultIn } from "../scripts/studio/sync.mjs";
@@ -451,4 +451,13 @@ test("what a check found shows in History, and no command, instruction or output
     assert.doesNotMatch(JSON.stringify(store.runs()), /PRIVATE/);
     assert.match(JSON.stringify(store.runs()), /Login/);
   } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
+});
+
+test("why each agent joined stays with the task, here and in the account, without folders of this computer", () => {
+  const mac = computer(createHub(memoryDrive())), task = mac.run("Login", "No"), file = mac.file(task.id), saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(oneTask(mac.store, mac.project.id, task.id).visits.map(({ agents }) => agents[0].why), ["always", "always", "always", "always"]);
+  saved.history[1].in[0].why = `for php: ${mac.root}/app/Login.php`; delete saved.history[2].in;
+  writeFileSync(file, JSON.stringify(saved));
+  const { visits } = runFrom(oneTask(mac.store, mac.project.id, task.id));
+  assert.deepEqual(visits.map(({ agents }) => agents[0].why), ["always", "for php: Login.php", undefined, "always"]);
 });

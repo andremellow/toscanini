@@ -187,6 +187,8 @@ toscanini task next                             what to do now
 toscanini task files <path>...                  files the task expects to change
 toscanini task learn "<folder> | <technologies> | <test command>"...
                                                 how the tests of the project run
+toscanini task says <subject> yes|no|unsure "<why>"   what the task changes, when \`next\` asks
+toscanini task call "<agent>" "<why>"           bring an agent that would stay out
 toscanini task ask "<question>"                 ask the person something and wait
 toscanini task answer "<words>" --again | --back <step> | --go-on | --without
 toscanini task done <agent> approve|reject "<message>"
@@ -275,6 +277,8 @@ export async function taskCommand(args) {
     if (action === "next") { going = tasks.move(root, task); return ""; }
     if (over) throw new Error(`This task is over. ${elsewhere}Start a new one.`);
     if (action === "files") { going = tasks.planFiles(root, task, rest, process.cwd()); return ""; }
+    if (action === "says") { ({ going } = tasks.says(root, task, rest[0], rest[1], rest.slice(2).join(" "))); return ""; }
+    if (action === "call") { let said; ({ going, said } = tasks.call(root, task, rest[0], rest.slice(1).join(" "))); return `${said}\n\n`; }
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return "Cancelled."; }
     if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
@@ -289,7 +293,7 @@ export async function taskCommand(args) {
     }
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
   });
-  console.log(going ? (await goOn(root, going)) + more : text);
+  console.log(going ? text + (await goOn(root, going)) + more : text);
   if (["next", "answer", "cancel"].includes(action)) await keepRuns();
 }
 

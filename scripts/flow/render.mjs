@@ -1,7 +1,7 @@
 // Turns a flow into the text each coding agent reads.
 
 import { following, REST, skillKey } from "../studio/changes.mjs";
-import { technologiesOf } from "./join.mjs";
+import { subjectOf, technologiesOf } from "./join.mjs";
 import { PREFIX } from "./common.mjs";
 
 export const START = "<!-- toscanini:flow:start -->";
@@ -53,7 +53,7 @@ function joins(flow, agent) {
   const parts = [
     skips.length ? `not for ${skips.join(", ")}` : "",
     agent.when.technologies ? `only for ${agent.when.technologies.join(" or ")}` : "",
-    agent.when.globs ? `only when a file like ${names(agent.when.globs)} changes` : "",
+    subjectOf(agent) ? `only when ${subjectOf(agent).says}, which is answered in each task and checked after the code` : agent.when.globs ? `only when a file like ${names(agent.when.globs)} changes` : "",
   ].filter(Boolean);
   return parts.length ? parts.join("; ") : "always";
 }

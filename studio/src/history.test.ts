@@ -53,6 +53,8 @@ describe("the way a task took", () => {
     expect(all).toHaveLength(flow.steps.flatMap((step) => step.agents).length);
     expect(of("p1-hunter")).toMatchObject({ ran: 2, rejected: 1, took: 120_000, tokens: 3000, why: "" });
     expect([of("developer")?.tokens, of("designer")?.why, of("qa")?.why]).toEqual([0, "no screen changes", "did not run"]);
+    const because = whoRan(flow, again.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => (agent.id === "p1-hunter" ? { ...agent, why: "for php: a.php" } : agent)) })), "finished");
+    expect([because.find(({ id }) => id === "p1-hunter")?.joined, because.find(({ id }) => id === "developer")?.joined, of("p1-hunter")?.joined]).toEqual(["for php: a.php", "", ""]);
     // A step where everybody stayed out still tells why.
     expect(whoRan(flow, [...visits, visit("qa", "passed", [], { out: [{ id: "qa", why: "no file of its patterns" }] })], "finished").find(({ id }) => id === "qa")?.why).toBe("no file of its patterns");
     expect((["open", "waiting", "cancelled"] as const).map((status) => whoRan(flow, visits, status).find(({ id }) => id === "qa")?.why)).toEqual(["not yet", "not yet", "did not run"]);

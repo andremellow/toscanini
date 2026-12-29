@@ -105,8 +105,9 @@ const guessed = ({ when }: Agent, { files }: Task) => Boolean(when.globs && file
 /** How specific an agent is: made for a technology or some files, then for some types of work, then for anything. */
 const rank = (agent: Agent, task = NOTHING_KNOWN) => (agent.when.technologies || agent.when.globs ? (guessed(agent, task) ? 0.5 : 0) : agent.when.skips ? 1 : 2);
 const parts = (step: Step, task: Task): Task[] => (step.mode === "pick-one" && task.places?.length ? task.places.map((place) => ({ ...task, outside: null, ...place })) : [task]);
-/** Where a task with only files outside every folder would leave a step with nobody for its type of work, they count as any technology. */
-const counted = (step: Step, task: Task): Task => (task.outside && !task.places?.length && !step.agents.some((agent) => fits(agent, task)) ? { ...task, technologies: task.outside.technologies } : task);
+/** Where a task with only files outside every folder would leave a step that edits code with nobody for its type of work, they count as any
+    technology, so somebody does the work. In a step that only looks they bring nobody: a specialist has nothing of its own to see there. */
+const counted = (step: Step, task: Task): Task => (task.outside && step.agents.some((agent) => agent.edits) && !task.places?.length && !step.agents.some((agent) => fits(agent, task)) ? { ...task, technologies: task.outside.technologies } : task);
 /** Who joins this task. In a "pick one" step the most specific agent that fits runs, and between equals the first one, once for each folder the task touches. Before the technology or the files are known, everyone who may be picked shows. */
 export function joining(step: Step, given: Task) {
   const task = counted(step, given);
