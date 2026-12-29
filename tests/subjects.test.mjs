@@ -28,7 +28,7 @@ function begun(flow = full(), type = "feature", areas = AREAS) {
   here.brief = (id) => read(here.root, ".toscanini/runtime/tasks", here.task().id, `briefs/${id}.md`);
   return here;
 }
-const called = (said) => [...said.matchAll(/^- toscanini-(\S+) —/gm)].map(([, id]) => id);
+const called = (said) => [...said.matchAll(/^- toscanini-(\S+)(?: \(\S+ in Codex\))? —/gm)].map(([, id]) => id);
 /** Up to the review of a change in one file. */
 function built(here, spec, file = "relay/app/Livewire/ServicePage.php") {
   here.says("clerk", `${spec}${OK}`); here.next();
@@ -267,7 +267,7 @@ test("what came from the main branch during the task is not changed by it, by me
     here.git(...(how === "rebase" ? ["rebase", "-q", "origin/main"] : ["merge", "-q", ...(how === "pull" ? ["--ff-only"] : ["--no-edit"]), "origin/main"]));
     if (how === "pull") here.put("relay/a.php", "ours");
     const review = here.work("dev");
-    assert.deepEqual([...review.matchAll(/^- toscanini-(\S+) —/gm)].map(([, id]) => id), ["coder", "php"], how);
+    assert.deepEqual([...review.matchAll(/^- toscanini-(\S+)(?: \(\S+ in Codex\))? —/gm)].map(([, id]) => id), ["coder", "php"], how);
     const brief = read(here.root, ".toscanini/runtime/tasks", here.task().id, "briefs/coder.md");
     assert.match(brief, /- relay\/a\.php/);
     assert.equal(/- relay\/both\.php/.test(brief), how !== "pull", how);
@@ -483,6 +483,29 @@ test("going back to Build forgets who agreed with a no, and a call after Build i
   assert.deepEqual(called(here.work("dev")), ["coder", "php", "guard"]);
 });
 
+test("a no that was checked is checked again after a later step edits code, also when the task goes back to that step", () => {
+  const here = begun(flowOf(
+    step("build", [agent("dev", { edits: true })]),
+    step("review", [agent("coder", back), agent("look", { ...back, when: SCREENS })], { kind: "review" }),
+    step("polish", [agent("finisher", { edits: true })]),
+    step("final", [agent("last", { onReject: "step:polish" }), agent("eyes", { when: SCREENS })], { kind: "review" }),
+  ));
+  here.tell("screens", "no", "Only a rule."); here.next(); here.files("relay/a.php"); here.put("relay/a.php", "x"); here.work("dev");
+  here.says("coder", `SCREENS: NO - Right.${OK}`);
+  assert.equal(here.task().subjects.screens.check.says, "no");
+  assert.deepEqual(called(here.next()), ["finisher"]);
+  assert.equal(here.task().subjects.screens.check, undefined);
+  here.put("relay/a.php", "polished");
+  assert.deepEqual(called(here.work("finisher")), ["last"]);
+  assert.match(here.brief("last"), /Check this in the code too/);
+  here.says("last", "SCREENS: NO - Right.\nBroken.\nVERDICT: REJECT");
+  assert.deepEqual(called(here.next()), ["finisher"]);
+  here.put("relay/a.php", "a page");
+  assert.deepEqual(called(here.work("finisher")), ["last"]);
+  here.says("last", `SCREENS: YES - Now it is a page.${OK}`);
+  assert.deepEqual(called(here.next()), ["eyes"]);
+});
+
 test("a call takes the longest name that fits, and the flow of the project says that a subject is answered", () => {
   const flow = full(), review = flow.steps[3].agents;
   review.find(({ id }) => id === "php").name = "Mobile"; review.find(({ id }) => id === "swift").name = "Mobile Principal";
@@ -494,7 +517,7 @@ test("a call takes the longest name that fits, and the flow of the project says 
 });
 
 test("in a project that is a folder of its repository, what came from the main branch is not of the task either", () => {
-  const here = begun(reviewed()), top = join(here.top, "mono"), root = join(top, "shop"), git = (cwd, ...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); };
+  const here = begun(reviewed()), top = join(here.top, "mono"), root = join(top, "shop"), git = (cwd, ...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", ...args], { cwd, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); };
   const put = (dir, file, text) => { mkdirSync(join(dir, file, ".."), { recursive: true }); writeFileSync(join(dir, file), text); };
   rmSync(join(here.root, ".git"), { recursive: true }); rmSync(join(here.root, ".toscanini/runtime"), { recursive: true });
   mkdirSync(top); renameSync(here.root, root); symlinkSync(root, here.root);

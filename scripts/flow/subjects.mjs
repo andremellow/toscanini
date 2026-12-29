@@ -128,9 +128,9 @@ export function callAgent(task, name, why) {
   return `${found[0].name} joins in ${where.join(" and ")}.`;
 }
 
-/** The code will change, so who agreed with a "no" looks again. */
-export function forgetChecks(task, to) {
-  if (task.subjects && to <= buildAt(task.flow)) for (const answer of Object.values(task.subjects)) if (answer.check?.says === "no") delete answer.check;
+/** The code changes when one of these agents works, so who agreed with a "no" before it looks again, or the next reviewer does. */
+export function forgetChecks(task, agents) {
+  if (task.subjects && agents.some((agent) => agent.edits)) for (const answer of Object.values(task.subjects)) if (answer.check?.says === "no") delete answer.check;
 }
 
 const WORDS = { yes: "yes", no: "no", unsure: "not sure" };
