@@ -21,5 +21,7 @@ For every request that changes code, in any size:
 
 Only when the person says to work without the flow, run `toscanini task skip "<their reason>"`. Never decide that yourself. Questions and reading need no task.
 
+When the person asks for a skill for an agent, run `toscanini skills search "<words in English>"` and suggest one, with a reason. Never add it yourself: the person does, in Studio. This needs no task. Without the command, read https://toscanini.dev/skills.txt.
+
 If the `toscanini` command is missing, try `~/.toscanini/bin/toscanini`. If that is missing too, tell the person, then follow `.toscanini/flow.md` by hand in the same order.
 <!-- toscanini:flow:end -->

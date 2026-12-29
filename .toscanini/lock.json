@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "toscanini": "0.10.4",
+  "toscanini": "0.10.9",
   "tools": [
     "claude",
     "codex"

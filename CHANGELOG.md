@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A new skill comes with Toscanini, Scenario review: a reviewer walks the situations a change must survive, such as a second run, another computer, an answer that arrives late, a limit that fills up and a fix that breaks something else.
+- This repository is developed with Toscanini itself. Its flow, "Toscanini on Toscanini", is in `.toscanini`, and `.toscanini/lessons.md` keeps what reached a pull request and what to look for next time.
+
 ## 0.10.9
 
 - History goes with your account: on every computer, on the web and on a phone, you see which agents ran in each task, their verdicts, times and tokens, and how many problems got through. It keeps the newest 120 tasks, also after their record in the project is gone.

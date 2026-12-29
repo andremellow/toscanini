@@ -36,7 +36,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "AskUserQuestion",
+        "matcher": "AskUserQuestion|SubagentHandback",
         "hooks": [
           {
             "type": "command",
