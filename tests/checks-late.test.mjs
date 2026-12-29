@@ -303,6 +303,24 @@ test("what changed while a check ran, or while the person looked at the last ste
   assert.equal(here.now(), "build");
 });
 
+test("what changes while the last checks run is checked again, and a command that writes in the project does not go on for ever", async () => {
+  const slow = `setTimeout(() => {}, 1500); ${FILES["suite.cjs"]}`.replace("process.exit(bad ? 1 : 0)", "process.exitCode = bad ? 1 : 0");
+  const here = started(small(), { ...FILES, "suite.cjs": slow });
+  here.begin(); here.answers("yes", "--go-on");
+  here.put("app.js", "good\n"); here.work("dev"); here.work("rev");
+  // After Build, so the last step runs the tests again. They read a file that changes before they end.
+  here.put("app.js", "still good\n"); here.says("tester");
+  const before = here.times(); let changed = false;
+  await here.beside(["task", "next", "--session", "s1"], () => { if (here.times() > before && !changed) { here.put("app.js", "BAD\n"); changed = true; } return changed; });
+  assert.equal(here.now(), "build"); assert.equal(here.times(), before + 2);
+
+  const writes = started(small(), { ...FILES, "suite.cjs": `${FILES["suite.cjs"].replace("process.exit(bad ? 1 : 0);", "")} appendFileSync("log.txt", "x");` });
+  writes.begin(); writes.answers("yes", "--go-on"); writes.put("app.js", "good\n"); writes.work("dev"); writes.work("rev");
+  const times = writes.times(); writes.work("tester");
+  assert.equal(writes.now(), "finished"); assert.equal(writes.times(), times + 3);
+  assert.match(writes.report(), /Files changed each time the last checks ran/);
+});
+
 test("asks at once when nobody edits code, and only then", () => {
   const here = started(flowOf(step("look", [agent("rev")], { after: { check: "node suite.cjs" } })), { ...FILES, "app.js": "BAD\n" });
   here.begin(); here.says("rev"); here.next(); here.answers("yes", "--go-on");

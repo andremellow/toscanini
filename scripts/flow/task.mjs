@@ -456,6 +456,8 @@ function startsWell(root, task, step) {
   return true;
 }
 
+/** How many times the last checks run again because files changed meanwhile. */
+const REPEATS = 2;
 /** After a step: its checks. In the last one, also again the ones that ran with other files, here or after a step that edits code.
     True when the task goes on, false when it waits or is not over, and otherwise what was found. */
 function endsWell(root, task, step) {
@@ -471,9 +473,18 @@ function endsWell(root, task, step) {
   };
   if (!task.runs?.end && asksHow(root, task, own().none)) return false;
   for (const [when, find] of [["end", own], ["last", again]]) {
-    const results = runChecks(root, task, when, find);
+    let results = runChecks(root, task, when, find), run = task.runs[when];
+    if (results && when === "last") delete task.moving;
+    // After the last one nothing looks again, so a pass counts only for the files that are there now. A command that writes in the project
+    // itself changes them each time, so it has a limit.
+    while (results && when === "last" && run.tree && run.tree !== picture(root, task) && !results.some((result) => stops(task, when, result))) {
+      if (run.repeats === REPEATS) { task.moving = true; break; }
+      const repeats = (run.repeats ?? 0) + 1;
+      delete task.runs.last;
+      results = runChecks(root, task, when, () => ({ ...again(), repeats }));
+      run = task.runs.last;
+    }
     if (!results) return false;
-    const run = task.runs[when];
     if (!run.kept) {
       keepRun(task, step, when, results, run.none); run.kept = true;
       // The files it was about are the ones from when it started.
@@ -604,6 +615,7 @@ function finish(root, task) {
   // What was accepted before a step is not here: the step may have solved it.
   const taken = [...new Set((task.checks ?? []).filter((check) => check.when !== "start" && accepted(task, check.when, check)).map(nameOf))];
   if (taken.length) notes.push(`The person accepted that ${taken.join(" and ")} fail${taken.length > 1 ? "" : "s"}.`);
+  if (task.moving) notes.push("Files changed each time the last checks ran, so nobody knows if those checks pass with the files as they are now. The commands may write in the project themselves.");
   if (!task.git) notes.push("This project is not in Git, so Toscanini could not see which files changed.");
   task.notes = notes;
   write(fileOf(root, task.id, "report.md"), report(task));
