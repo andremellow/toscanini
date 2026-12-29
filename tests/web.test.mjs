@@ -409,7 +409,10 @@ test("no more than a few requests of one person run at the same time, and a fail
   let open; const gate = new Promise((done) => (open = done));
   drive.after = async (...given) => { await gate; return read(...given); };
   const many = Array.from({ length: 12 }, () => call("GET", "/api/state", { cookie }));
-  await new Promise((done) => setTimeout(done, 100)); open();
+  // The refused ones answer while the others still wait: on a slow computer a fixed time was over before all of them had arrived.
+  let refused = 0; for (const one of many) one.then(() => { refused += 1; }, () => {});
+  for (let wait = 0; refused < 9 && wait < 500; wait += 1) await new Promise((done) => setTimeout(done, 10));
+  open();
   const answers = (await Promise.all(many)).map(({ status }) => status).sort();
   assert.deepEqual([answers.filter((status) => status === 200).length, answers.filter((status) => status === 429).length], [3, 9]);
   assert.equal((await call("GET", "/api/state", { cookie })).status, 200);
