@@ -3,6 +3,7 @@
 Toscanini is changed with its own flow. Its goal is a pull request that gets no P1, P2 or P3 comment.
 
 - Run tasks with the installed `toscanini`, not with the code you are changing. Where it is not installed, use a separate clone of `main`: `node <clone>/scripts/toscanini.mjs task ...`.
+- Every agent that a step names runs as a subagent of its own, also in Build: the specialist writes the code, not the main conversation. Where the hooks of this project do not run, as in a conversation that started in another folder, nothing else assures this, so put the id of its run in the message of `toscanini task done`. When one cannot be started, stop and tell the person.
 - Commit on a branch after the task finishes, and open a pull request only when the person asked for it. Never merge.
 - After the pull request is open, wait for the review. For every P1, P2 or P3, start a new task of type `review-comment` in the same branch, also when the fix looks obvious. Its last step teaches the flow, in `.toscanini/lessons.md`.
 - When the flow itself should change, tell the person the exact change. They decide.

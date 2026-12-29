@@ -1,6 +1,6 @@
 # Lessons
 
-Problems that reached a pull request of this project, and what to look for so they do not come back. The Coach adds to this file; the Planner, Bug detective, Developer and Scenario hunter read it. The PR reviewer does not, so it keeps an outside view.
+Problems that reached a pull request of this project, and what to look for so they do not come back. The Coach adds to this file; the Planner, the Bug detective, the agents of Build and the Scenario hunter read it. The PR reviewer does not, so it keeps an outside view.
 
 One entry per situation, never per line of code. When a situation comes back, make its entry clearer instead of adding another.
 
@@ -69,3 +69,9 @@ From pull request 41, P2. A reviewer's confirmed "no" was kept after a later ste
 A test can pass here only because the coding agent sets variables that other places do not have. Before saying that the tests pass, run them also in a clean environment, for example `env -i HOME="$HOME" PATH="$PATH" CI=true` before the project's test command.
 
 From pull request 41. A test that depended on the variables of Claude Code passed locally and failed on GitHub.
+
+## The files of a project can be older than Studio
+
+When something reads the files of a project to judge, count or explain, ask whether they can be older than what the person sees in Studio. A change saved there reaches the files only at the next update. Compare the two first, and when they differ, say so or stop. Test with a flow that was just changed in Studio and that the project has not taken yet.
+
+From pull request 42, P2. The request to validate a flow could judge old files of the project, different from the flow that Studio shows.
