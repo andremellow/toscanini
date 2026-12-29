@@ -15,6 +15,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
 
+/** What `plain` writes in the place of what it takes out. */
+export const TAKEN_OUT = /\[(?:code(?: left out)?|secret|email|number)\]/g;
 const LEFT_OUT = "[code left out]", BIGGEST = 40_000;
 const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
 
@@ -113,7 +115,7 @@ function cleanVisit(value, steps, agents) {
   return {
     step: step(value.step), state, ...(state === "back" ? { to: step(value.to) } : {}), ...(value.checked === true ? { checked: true } : {}), ...(value.question === undefined ? {} : { question: oneOf(value.question, ["approval", "rejected"], "a question") }),
     worked: time(value.worked, "a time"), waited: time(value.waited, "a time"),
-    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
+    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
     out: many(value.out, "who stayed out", 200).map((one) => ({ id: agent(one.id), why: words(one.why, "a reason", 500) })),
     answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100) })),
   };
@@ -186,7 +188,7 @@ export const bare = (kind, body) => ({ ...BARE[kind](body), bare: true, ...(body
 /** The filter again over every text, for a record that an earlier version wrote with a shorter list of what to take out. */
 export const filtered = (kind, body) => (kind === "miss"
   ? { ...body, task: plain(body.task, 300), title: plain(body.title, 300) || "Problem", by: plain(body.by, 100), link: plainLink(body.link), why: plain(body.why, 2000), agents: body.agents.map((agent) => ({ ...agent, why: plain(agent.why, 1000) })), learned: body.learned.map((lesson) => ({ ...lesson, text: plain(lesson.text, 1000) })) }
-  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
+  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
 /** What the account may have: with texts only when the person said yes for this very account. */
 export const shared = (kind, body, account) => (body.texts === markFor(account) ? body : bare(kind, body));
 /** For the server, which has them as text. An earlier version sends them whole without asking. */
@@ -195,20 +197,33 @@ export function sharedText(kind, text, account) {
   const body = JSON.parse(text);
   return body.texts === markFor(account) ? text : JSON.stringify(bare(kind, body));
 }
+/** The lessons of a problem as this computer knows them. What another place counts as in use is known by its words when they came, and never
+    by its place in the list: two computers may have told other lessons of the same problem. What came without words is only counted, up to what the record says: `counted` has its lessons. */
+function knownLessons(own, other, counted = other) {
+  const all = own.filter(({ text }) => text).map((lesson) => ({ ...lesson })), used = (list, of = () => true) => list.filter((lesson) => lesson.done && of(lesson)).length;
+  for (const { text, done } of other) {
+    const alike = (lesson) => lesson.text === text;
+    if (!done || !text || used(all, alike) >= used(other, alike)) continue;
+    const same = all.find((lesson) => alike(lesson) && !lesson.done);
+    if (same) same.done = true; else all.push({ text, done });
+  }
+  while (used(all) < used(counted)) all.push({ text: "", done: true });
+  return all.slice(0, 40);
+}
 /** A record together with the words this computer has of it. The numbers are the ones of the record, unless the words went further: with
     its own numbers in a tie, each of two computers would answer the other for ever. */
 export function withWords(kind, body, words) {
   if (!words) return body;
   if (RECORDS[kind].ahead(words, body)) return words;
-  if (!body.bare && RECORDS[kind].ahead(body, words)) return body;
+  if (!body.bare && RECORDS[kind].ahead(body, words)) return kind === "miss" ? { ...body, learned: knownLessons(body.learned, words.learned, body.learned) } : body;
   const { bare: _, taken, texts, from, ...numbers } = body, textOf = (list, id) => list.find((one) => one.id === id);
-  if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: body.learned.map(({ done }, at) => ({ text: words.learned[at]?.text ?? "", done })) };
+  if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: knownLessons(words.learned, body.learned) };
   return {
     ...numbers, task: words.task, title: words.title, notes: words.notes, reason: words.reason,
     visits: body.visits.map((visit, at) => {
       const mine = words.visits[at];
       if (mine?.step !== visit.step) return visit;
-      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
+      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
     }),
   };
 }
@@ -216,7 +231,7 @@ export function withWords(kind, body, words) {
 /** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
-    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map(({ words, go }) => ({ words: plain(words, longest), go })) }));
+    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map(({ words, go }) => ({ words: plain(words, longest), go })) }));
     const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000) });
     if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
   }

@@ -1,78 +1,154 @@
-// What the coding agent says about a project, folder by folder: the technologies in it and the command that runs its tests.
-// Toscanini does not guess a command from the files, so any language works the same way. It asks, keeps the answer, and runs that.
+// What an agent or a check stopped in a task can teach the next one. The coding agent reads it and suggests a lesson, and only
+// the person accepts it, in Studio.
+//
+// Codex keeps commands away from the home folder, so what is suggested is written in the record of the task, and Studio takes it
+// from there (../studio/history.mjs):
+//
+//   task.learned = { at, items: [{ agent, text, why }] }    or    { at, items: [], nothing: "<why nothing repeats>" }
 
-import { statSync } from "node:fs";
-import { cleanCommand, isId } from "../studio/flow.mjs";
-import { withoutSecrets } from "../studio/runs.mjs";
-import { inside, isHere } from "./common.mjs";
-import { folder } from "./join.mjs";
+import { join } from "node:path";
+import { plain, TAKEN_OUT } from "../studio/runs.mjs";
+import { agentsIn } from "./join.mjs";
+import { RUNTIME } from "./project.mjs";
+import { findAgent, save } from "./task.mjs";
 
-const SPLIT = /\s*\|\s*/, NOTHING = /^(-|none)?$/i;
-const place = (dir) => folder(String(dir));
-export const shownDir = (dir) => place(dir) || "/";
-/** The folders with a command, or with the answer that they have no tests, that a path is in. The closest one counts. */
-const closest = (tests, path) => tests.filter(({ dir }) => path.startsWith(place(dir))).sort((a, b) => place(b.dir).length - place(a.dir).length)[0];
+const MOST = 3, LONGEST = 600, CUT = 1500, ALL = 12_000;
+const OVER = ["finished", "cancelled"];
+const list = (value) => (Array.isArray(value) ? value : []);
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+const spoken = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
+/** A date of this time. Another one can be too large to count from. */
+const isDate = (value) => typeof value === "string" && value.length <= 40 && Date.parse(value) > 0 && Date.parse(value) < 4e12;
+const agentId = (name) => String(name ?? "").trim().replaceAll("_", "-").replace(/^toscanini-/, "");
 
-/** What to run for some files or folders, by what the agent said: the commands, the folders without tests, and what nobody spoke of. */
-export function testsFor(tests, paths) {
-  const found = new Set(), unknown = [];
-  for (const named of paths) {
-    const path = place(named), own = closest(tests, path), inner = tests.filter(({ dir }) => dir !== own?.dir && place(dir).startsWith(path));
-    for (const one of [...(own ? [own] : []), ...inner]) found.add(one);
-    if (!own && !inner.length) unknown.push(named);
-  }
-  return { tests: [...found], unknown };
+const called = (task) => (isText(task.title) ? task.title : task.id);
+
+/** What a check that failed in this visit said. Only what counted against the task is in `found`, never a check that failed before it too. */
+function failedIn({ checked, found, back }) {
+  if (checked !== true) return [];
+  const texts = list(found).filter(isText);
+  return texts.length || !back ? texts : [""];
 }
-
-/** One answer for each folder: "<folder> | <technologies> | <test command>". Only the first two bars count: a command can have more. */
-export function parseAnswers(root, texts, known = []) {
-  const answers = texts.map((text) => {
-    const [dir, technologies, ...rest] = text.trim().split(SPLIT), command = text.trim().replace(/^[^|]*\|[^|]*\|?\s*/, "");
-    if (!dir || technologies === undefined || !rest.length) throw new Error(`"${text}" needs three parts: "<folder> | <technologies> | <test command>". Use "/" for the whole project, and "-" for what it does not have.`);
-    const path = place(dir);
-    const listed = known.some((test) => place(test.dir) === path), name = path.slice(0, -1);
-    if (path.split("/").includes("..") || (path && !(isHere(root, name) && statSync(inside(root, name), { throwIfNoEntry: false })?.isDirectory()))) {
-      // One that was renamed or taken away, or became a link to another place, can still be in the list.
-      if (listed) return { dir: path, gone: true };
-      throw new Error(`There is no folder "${dir}" in this project`);
-    }
-    const named = NOTHING.test(technologies) ? [] : technologies.split(/[\s,]+/).filter(Boolean).map((name) => name.toLowerCase());
-    for (const name of named) if (!isId(name)) throw new Error(`"${name}" is not a name for a technology: use lowercase letters, digits and "-", such as c-sharp`);
-    // The name of a variable or of a file is not a secret: PASSWORD=$PASSWORD, --token "$(cat file)". Any other thing in place of one can be.
-    const bare = command.replace(/\$\(\s+/g, "$(").replace(/[\w-]+[=:\s](["']?)\$(?:\w+|\{\w+(?::?-(?:\$\w+)?|:?\?[\w ]*)?\}|\(cat [\w./~-]+\))\1(?=[\s@&;/]|$)/g, " ");
-    if (withoutSecrets(bare) !== bare) throw new Error(`This command seems to have a password or a key in it${((part) => (part ? `, in "${part}"` : ""))(bare.split(/\s+/).find((part) => withoutSecrets(part) !== part))}, and it goes into the repository. Use the name of a variable instead. If it is not a secret, the person can write the command in Studio, in the project's settings`);
-    return { dir: path || "/", technologies: named, command: NOTHING.test(command) ? "" : cleanCommand(command) };
+/** Every time an agent rejected, also when the person accepted it or it was only a warning, and every check that failed, with no `agent`.
+    Each with what came after. */
+export function rejectionsOf(task) {
+  const stepName = (id) => task.flow.steps.find((step) => step.id === id)?.name ?? id;
+  const warns = (id) => findAgent(task, id)?.onReject === "warn";
+  const found = (step, results, after) => list(results).filter((result) => result?.verdict === "reject" && findAgent(task, result.agent)).map((result) => ({
+    agent: result.agent, step: stepName(step), text: spoken(result.text), after: result.accepted ? "the person accepted it" : warns(result.agent) ? "it was only a warning" : after,
+  }));
+  const past = list(task.history).filter(Boolean).flatMap((entry) => {
+    const after = entry.back ? `the task went back to ${stepName(entry.back)}` : "the task went on";
+    return [...found(entry.step, entry.results, after), ...failedIn(entry).map((text) => ({ agent: "", step: stepName(entry.step), text: text.trim(), after }))];
   });
-  if (new Set(answers.map(({ dir }) => dir)).size !== answers.length) throw new Error("Say each folder only once. For two commands in one folder, join them with &&");
-  return answers;
+  // A task that was stopped while it waited has the last rejections only here.
+  const step = task.status === "finished" ? null : task.flow.steps[task.at];
+  const last = step ? found(step.id, list(task.joined).map((id) => ({ agent: id, ...task.results?.[id] })), task.question ? "the task stopped to ask the person" : "the task was stopped") : [];
+  // The same for a check that failed for the last time and made it wait. One from before the step failed before anybody worked in it.
+  const { check, findings } = task.question ?? {}, checked = step && check === "end" ? list(findings).map((finding) => finding?.text).filter(isText) : [];
+  return [...past, ...last, ...checked.map((text) => ({ agent: "", step: stepName(step.id), text: text.trim(), after: "the task stopped to ask the person" }))];
 }
 
-/** Puts the answers with what was known. The person may have corrected something in Studio, so a technology that is there stays, and so does
-    a command that somebody says is not needed: otherwise an agent could turn the tests off by itself. */
-export function learned({ areas, tests }, answers) {
-  const kept = [], replaced = [], known = tests ?? [], next = { areas: [...areas], tests: [...known] };
-  for (const { dir, technologies, command, gone } of answers) {
-    if (gone) { next.tests = next.tests.filter((test) => place(test.dir) !== place(dir)); replaced.push(`\`${dir}\` is out of the list, because the folder is not there`); continue; }
-    const here = areas.filter((area) => place(area.dir) === place(dir)).map(({ technology }) => technology).filter((name) => name !== "other");
-    if (!here.length && technologies.length) next.areas = [...next.areas.filter((area) => place(area.dir) !== place(dir)), ...technologies.map((technology) => ({ dir, technology }))];
-    else if (technologies.length && [...technologies].sort().join() !== [...here].sort().join()) kept.push(`\`${dir}\` stays as ${here.join(", ")}, and not ${technologies.join(", ")}`);
-    const before = closest(known, place(dir));
-    if (!command && before?.command) { kept.push(`the tests of \`${dir}\` stay as \`${before.command}\``); continue; }
-    const old = known.find((test) => place(test.dir) === place(dir));
-    if (old?.command && old.command !== command) replaced.push(`the tests of \`${dir}\` were \`${old.command}\``);
-    next.tests = [...next.tests.filter((test) => place(test.dir) !== place(dir)), { dir, command }];
+export const failedChecks = (task) => rejectionsOf(task).filter(({ agent }) => !agent).length;
+
+/** What was suggested in a task. The record can come with a repository, so what is not right is left out and nothing throws. */
+export function learnedIn(task) {
+  const { items, nothing, at } = task.learned ?? {}, agents = new Set(agentsIn(task.flow).map(({ id }) => id));
+  const good = list(items).slice(0, 50).filter((item) => item && agents.has(item.agent) && isText(item.text) && item.text.length <= 4000).slice(0, MOST);
+  return {
+    at: [at, task.finished, task.started].find(isDate),
+    items: good.map(({ agent, text, why }) => ({ agent, text, why: isText(why) ? why.slice(0, 4000) : "" })),
+    nothing: !good.length && isText(nothing) ? nothing.slice(0, 4000) : "",
+  };
+}
+const isOver = ({ status }) => OVER.includes(status);
+/** "ask" while nobody looked at what was rejected, "done" after that, and "none" when there is nothing to look at. */
+export function learnState(task) {
+  if (!isOver(task) || !rejectionsOf(task).length) return "none";
+  const { items, nothing } = learnedIn(task);
+  return items.length || nothing ? "done" : "ask";
+}
+/** The same, as Studio keeps it. */
+export function toKeep(project, task) {
+  const { at, items, nothing } = learnedIn(task), of = { project, task: task.id, at };
+  if (nothing) return [{ ...of, nothing: true, why: nothing }];
+  // A millisecond between them keeps their order.
+  const first = Date.parse(at) || Date.now();
+  return items.map(({ agent, text, why }, place) => { const { name, face, color } = findAgent(task, agent); return { ...of, at: new Date(first + place).toISOString(), agent, name, face, color, text, why }; });
+}
+
+const command = (task) => `toscanini task learn --task ${task.id}`;
+/** Said at the end of a task where something was stopped, until somebody looked at it. */
+export function hint(task) {
+  if (learnState(task) !== "ask") return "";
+  const checks = failedChecks(task), all = rejectionsOf(task).length;
+  return `\n\n${!checks ? "Agents rejected something" : checks === all ? "A check failed" : "Agents rejected something and a check failed"} in this task. Before you show the result to the person, run: ${command(task)}`;
+}
+
+function mustBeOver(task) {
+  if (!isOver(task)) throw new Error(`"${called(task)}" is not over yet. What was stopped in it can teach something when it ends.`);
+}
+
+/** The start of a long text. Of a check, also the end, which is where a command says what failed. */
+function cut(text, check) {
+  if (text.length <= CUT) return text;
+  return check ? `${text.slice(0, 500).trimEnd()}… [cut] …${text.slice(500 - CUT).trimStart()}` : `${text.slice(0, CUT).trimEnd()}… [cut]`;
+}
+/** `elsewhere` is the working copy that has the record, when it is not this one. */
+export function show(task, elsewhere = "") {
+  mustBeOver(task);
+  const all = rejectionsOf(task), { items, nothing } = learnedIn(task), name = (id) => findAgent(task, id).name;
+  if (!all.length) return `No agent rejected anything and no check failed in "${called(task)}", so there is nothing to learn from it here.`;
+  const parts = [];
+  let size = 0;
+  for (const { agent, step, after, text } of all) {
+    const part = `## ${agent ? `${name(agent)} (${agent})` : "A check failed"}, in ${step}: ${after}\n\n${cut(text, !agent) || "It gave no reason."}`;
+    if ((size += part.length) > ALL) break;
+    parts.push(part);
   }
-  next.tests.sort((a, b) => place(a.dir).localeCompare(place(b.dir)));
-  return { ...next, kept, replaced };
+  const left = all.length - parts.length;
+  const agents = task.flow.steps.flatMap((step) => step.agents.map((agent) => `- ${agent.id}: ${agent.name}, in ${step.name}`));
+  return `# What was stopped in "${called(task)}"
+
+${parts.join("\n\n")}${left ? `\n\n${left} more ${left === 1 ? "is" : "are"} not shown here. The record of the task has them all: ${join(elsewhere, RUNTIME, "tasks", task.id, "task.json")}` : ""}
+
+# What to do now
+
+Look for what can happen again, and suggest at most ${MOST} lessons, each with:
+  ${command(task)} <agent> "<lesson>" --why "<what happened>"
+
+- The lesson is for the agent that should have avoided the problem or seen it earlier, which is often not the one that rejected.
+- Write a rule for future tasks, in one or two sentences, up to ${LONGEST} characters. No code, no command output, no names of people and no data.
+- Suggest one only if the problem can happen again. If nothing repeats: ${command(task)} --nothing "<why>"
+- Do not add the lesson anywhere else yourself. The person decides in Toscanini Studio, in History.
+- Tell the person what you suggested, and that it waits for them there.
+
+The agents of this flow:
+${agents.join("\n")}${items.length ? `\n\nAlready suggested:\n${items.map((item) => `- ${name(item.agent)}: ${item.text}`).join("\n")}` : nothing ? `\n\nAlready recorded: nothing to learn, because ${nothing}` : ""}`;
 }
 
-export const testLines = (tests) => tests.map(({ dir, command }) => `- \`${shownDir(dir)}\`: ${command ? `\`${command}\`` : "no tests"}`).join("\n");
+const keep = (root, task, learned) => { task.learned = { at: new Date().toISOString(), ...learned }; save(root, task); };
+const reason = (why) => { if (!isText(why)) throw new Error('Say what happened, with --why "<what happened>"'); return plain(why, 1000); };
 
-/** The question for the coding agent. `run` is how it answers: inside a task the command is one it may already run. */
-export function question({ areas, tests }, run = "toscanini learn") {
-  const guess = [...new Set(areas.map(({ dir }) => shownDir(dir)))].map((dir) => `\`${dir}\` (${areas.filter((area) => shownDir(area.dir) === dir).map(({ technology }) => technology).join(", ")})`);
-  return `Look at the project, without changing anything: its README, what runs on each pull request, and its own files. Find how its tests run, all of them, once, without waiting for changes. Do not guess, and do not run them. Then answer with one text for each folder that has its own way:
-  ${run} "<folder> | <technologies> | <test command>" ["<folder> | ..." ...]
+export function suggest(root, task, given, words, why) {
+  mustBeOver(task);
+  const id = agentId(given), agent = agentsIn(task.flow).find((other) => other.id === id);
+  if (!agent) throw new Error(`"${given}" is not an agent of this task. They are: ${agentsIn(task.flow).map((other) => other.id).join(", ")}`);
+  if (!isText(words)) throw new Error(`Write the lesson: ${command(task)} ${id} "<lesson>" --why "<what happened>"`);
+  if (words.trim().length > LONGEST) throw new Error(`The lesson has ${words.trim().length} characters, and ${LONGEST} is the most. Say it in one or two sentences.`);
+  const text = oneLine(plain(words)), because = reason(why), { items } = learnedIn(task);
+  if (text.match(TAKEN_OUT) && !words.match(TAKEN_OUT)) throw new Error(`This lesson has code, a secret or data of a person in it: "${text}". Say it in words.`);
+  if (items.some((item) => item.agent === id && oneLine(item.text) === text)) return `This was already suggested for ${agent.name}. Nothing changed.`;
+  if (items.length >= MOST) throw new Error(`This task already has ${MOST} suggestions, which is the most.`);
+  keep(root, task, { items: [...items, { agent: id, text, why: because }] });
+  return `Suggested for ${agent.name}: "${text}"\nTell the person. It changes nothing until they accept it in Toscanini Studio, in History, in this task.`;
+}
 
-Use "/" for the whole project. The command runs inside that folder, and a folder that is not here uses the closest one around it. Technologies are plain names, for example "gleam". Put "-" where there are no tests or no technology. If a program is started another way on this computer, such as in a container, write the command that works here. No passwords, keys or full paths of this computer: this goes into the repository. Give each command to the folder it is about, and not with "cd" or "--prefix".${guess.length ? `\n\nFolders that Toscanini saw, to check: ${guess.join(", ")}.` : ""}${tests?.length ? `\n\nWhat it knows today:\n${testLines(tests)}` : ""}`;
+export function nothing(root, task, why) {
+  mustBeOver(task);
+  if (!isText(why)) throw new Error('Say why nothing repeats: --nothing "<why>"');
+  if (learnedIn(task).items.length) throw new Error("This task already has suggestions. The person decides about them in Toscanini Studio, in History.");
+  keep(root, task, { items: [], nothing: plain(why, 1000) });
+  return "Recorded: nothing to learn from this task.";
 }

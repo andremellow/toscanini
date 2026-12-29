@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { TechSelect } from "./AddAgent";
+import { TechPick } from "./AddAgent";
 import { Beside } from "./BeforeAfter";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
+import { apart, asMember, backTo, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techChoices, techName, suggestions, type Agent, type Flow, type Project, type When } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving, usePanelWidth } from "./ui";
@@ -56,7 +56,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         {member && <div className="follows">From your team, the same teammate everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
         {project && <div className="follows">{added ? `Exists only in ${project.name}.` : mine ? <>Changed in {project.name}. <button type="button" className="link" onClick={onReset}>Back to shared</button></> : `Follows the shared flow. What you change here stays in ${project.name}.`}</div>}
 
-        <SkillBox state={state} who={agent} onChange={member ? undefined : set} />
+        <SkillBox state={state} who={agent} onChange={member ? undefined : set} suggested={home ? suggestions(flow, technologies, state.recommended, state.catalog.skills).filter((offer) => offer.agent.id === agent.id) : []} />
 
         <div className="fields">
           <h3 className="wide">When it joins</h3>
@@ -65,12 +65,12 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
           <span id="technologies">In</span><div className="chips" role="group" aria-labelledby="technologies">
             {wanted.map((id) => <button key={id} type="button" className="chip on-color" aria-label={`Remove ${techName(id)}`} onClick={() => when({ technologies: wanted.filter((other) => other !== id) })}>{techName(id)} <Icon name="close" size={8} /></button>)}
             {!wanted.length && <span>any technology</span>}
-            <TechSelect label={wanted.length ? "Technology" : "Only for one"} taken={wanted} onPick={(id) => when({ technologies: [...wanted, id] })} /></div>
-          {wanted.length > 0 && <><span /><p className="hint">{wanted.map((id) => `Studio recognizes ${techName(id)} by ${CLUES[id] ?? "what you chose in Projects"}.`).join(" ")} {joins.length ? `Joins in ${listed(joins.map((other) => other.name))}.` : "None of your projects has it."} Wrong? Correct the project in <a href="#/projects">Projects</a>.</p></>}
+            <TechPick label={wanted.length ? "Technology" : "Only for one"} choices={techChoices(state.projects)} taken={wanted} onPick={(ids) => when({ technologies: [...wanted, ...ids] })} /></div>
+          {wanted.length > 0 && <><span /><p className="hint">Joins when the task changes files in a folder with {wanted.map(techName).join(" or ")}. {joins.length ? `${listed(joins.map((other) => other.name))} ${joins.length > 1 ? "have" : "has"} one.` : "None of your projects has one yet."} Your coding agent says which folder has what, and you correct it in <a href="#/projects">Projects</a>.</p></>}
           <label htmlFor="files">If</label>
           <select id="files" value={files.length ? preset?.id ?? "own" : ""} onChange={(event) => when({ globs: event.target.value === "own" ? ["src/**"] : FILE_KINDS.find((kind) => kind.id === event.target.value)?.globs ?? [] })}><option value="">anything changes</option>{FILE_KINDS.map((kind) => <option key={kind.id} value={kind.id}>{kind.phrase}</option>)}<option value="own">files from my own list change</option></select>
           {files.length > 0 && !preset && <><span /><textarea aria-label="File patterns, one per line" rows={3} className="mono" value={files.join("\n")} onChange={(event) => when({ globs: event.target.value.split("\n") })} /></>}
-          {preset && <><span /><p className="hint">Joins when the task touches files like {preset.globs.slice(-3).join(", ")}.</p></>}
+          {preset && <><span /><p className="hint">Each task answers this with a reason, in its spec or before the code. A reviewer checks a "no" in the finished code. History shows both.</p></>}
           {(never || parts > 1) && <><span /><p className={never ? "hint wrong" : "hint"}>{never ? "Off for every type of work, so it never joins." : "It joins only when all of these are true."}</p></>}
           <h3 className="wide">In the flow</h3>
           <label htmlFor="step">Step</label>

@@ -62,6 +62,28 @@ export function following(agent, technologies) {
   const list = skillsOf(agent), rest = !known.length || known.some((id) => !list.some((item) => item.for === id));
   return list.filter((item) => (item.for === REST ? rest : !item.for || known.includes(item.for)));
 }
+/** The skill of the community that fits who writes the code, for each technology that has none yet: `{ agent, technology, skill }`.
+    `recommended` says which one, by its id in the `catalog`. The skills of someone of the team are chosen in the team. */
+export function suggestions(flow, technologies, recommended, catalog) {
+  return [...new Set(technologies)].flatMap((technology) => {
+    const skill = catalog.find(({ id }) => id === recommended[technology]);
+    if (!skill) return [];
+    // Each one accepted can bring the skills for any other technology along, and an agent has a limit of 40.
+    const room = (agent) => { const list = skillsOf(agent); return list.length + new Set(technologies.filter((id) => !list.some((item) => item.for === id))).size * (1 + list.filter((item) => item.for === REST).length) <= 40; };
+    return flow.steps.flatMap((step) => {
+      const own = ({ when }) => when?.technologies?.includes(technology), able = step.agents.filter((agent) => agent.edits && (!agent.when?.technologies?.length || own(agent)));
+      // Where only one agent runs, the one made for this technology goes first.
+      const writers = step.mode === "pick-one" && able.some(own) ? able.filter(own) : able;
+      return writers.filter((agent) => !agent.member && room(agent) && !skillsOf(agent).some((item) => item.for === technology) && !following(agent, [technology]).some((item) => item.skill.id === skill.id)).map((agent) => ({ agent, technology, skill }));
+    });
+  });
+}
+/** The skills of the agent with a suggested one, only for its technology. What counts there today still does: a skill for any
+    other technology would stop, so it is also kept for this one. */
+export function withSuggestion(agent, { technology, skill: { id, title, source, repo, path, sha } }) {
+  const others = following(agent, [technology]).filter((item) => item.for === REST).map((item) => ({ ...item, for: technology }));
+  return withSkills([...skillsOf(agent), { skill: { id, title, source, repo, ...(path ? { path } : {}), sha }, for: technology }, ...others]);
+}
 /** The skills of `following`, each once. */
 export const skillsFor = (agent, technologies) => eachOnce(following(agent, technologies).map(({ skill }) => skill));
 

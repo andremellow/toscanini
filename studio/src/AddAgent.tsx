@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { State } from "./api";
-import { asMember, findAgent, newAgent, patchAgent, place, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
+import { asMember, findAgent, newAgent, patchAgent, place, techChoices, techId, techName, freeStepName, usualReject, skillKey, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType, type SkillRef } from "./model";
 import { Chosen, SkillPicker } from "./SkillPicker";
 import { Choices, Dialog, Face } from "./ui";
 
@@ -49,7 +49,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
   }
   const offered = [...new Set([...technologies, ...only])];
   return (
-    <Dialog title={beside ? `Beside ${beside.name}` : into ? `Put an agent in ${into.name}` : "New step here"} onClose={onClose}>
+    <Dialog title={beside ? `Beside ${beside.name}` : into ? `Put an agent in ${into.name}` : "New step here"} browse onClose={onClose}>
       {"gap" in where && <form className="row" onSubmit={(event) => { event.preventDefault(); onEmpty(where.gap, stepName); }}><label htmlFor="step-name">Step</label><input id="step-name" maxLength={40} value={stepName} onFocus={(event) => event.target.select()} onChange={(event) => setStepName(event.target.value)} /><button className="outline" disabled={!stepName.trim()}>Create it empty</button></form>}
       {beside && (
         <div className="ways" role="group" aria-label="How they run">
@@ -60,7 +60,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       {beside && mode === "pick-one" && (
         <div className="chips"><span>The new one runs for</span>
           {offered.map((id) => <button key={id} type="button" className="chip" aria-pressed={only.includes(id)} onClick={() => setOnly(only.includes(id) ? only.filter((other) => other !== id) : [...only, id])}>{techName(id)}</button>)}
-          <TechSelect label="Another technology" taken={offered} onPick={(id) => setOnly([...only, id])} />
+          <TechPick label="Another technology" choices={techChoices(state.projects)} taken={only} onPick={(ids) => setOnly([...only, ...ids])} />
         </div>
       )}
       {flow.bench.length > 0 && <><p className="quiet">From the bench</p><div className="chips">{flow.bench.map((agent) => <button key={agent.id} type="button" className="chip agent" onClick={() => put(agent)}><Face face={agent.face} color={agent.color} size={20} />{agent.name}</button>)}</div></>}
@@ -70,24 +70,42 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       <div className="pane">{kind === "skill"
         ? <SkillPicker state={state} chosen={skill} onChoose={(next) => { setSkill(next); if (!typed) setName(next.title); }} />
         : <><textarea aria-label="Instruction" rows={4} value={text} onChange={(event) => setText(event.target.value)} placeholder="After development, open the screen in the browser and check that it works." /><p className="quiet">This is enough. A skill usually gives better results, and you can add one later.</p></>}</div>
-      {kind === "skill" && <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />}
+      {kind === "skill" && <Chosen skill={skill} onClear={() => setSkill(null)} />}
       {type && flow.types.length > 1 && <label className="check"><input type="checkbox" checked={onlyType} onChange={(event) => setOnlyType(event.target.checked)} /><span>Only for {type.name}. You can change this later.</span></label>}
       <form className="row foot" onSubmit={add}><label htmlFor="agent-name">Name</label><input id="agent-name" maxLength={60} value={name} onChange={(event) => { setName(event.target.value); setTyped(true); }} placeholder="What is it called?" /><button className="solid" disabled={!name.trim()}>{kind === "skill" && !skill ? "Add without a skill" : "Add to flow"}</button></form>
     </Dialog>
   );
 }
 
-export function TechSelect({ label, taken, onPick }: { label: string; taken: string[]; onPick: (id: string) => void }) {
-  return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
+/** Any name can be typed. The list only helps. */
+export function TechPick({ label, taken, choices, onPick }: { label: string; taken: string[]; choices: string[]; onPick: (ids: string[]) => void }) {
+  const [text, setText] = useState(""), list = useId();
+  const field = useRef<HTMLInputElement>(null);
+  // Several can come at once, with commas. One that no name can be made of stays there, with the reason.
+  const pick = (typed: string) => {
+    const parts = typed.split(",").filter((part) => part.trim()), ids = parts.map(techId), wrong = ids.includes("");
+    field.current?.setCustomValidity(wrong ? "Use letters from A to Z or numbers" : "");
+    if (wrong) return void field.current?.reportValidity();
+    setText("");
+    const fresh = [...new Set(ids)].filter((id) => !taken.includes(id));
+    if (fresh.length) onPick(fresh);
+  };
+  return <>
+    <input ref={field} className="chip add" aria-label={label} placeholder={`+ ${label}`} list={list} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={60} value={text}
+      // One taken from the list is ready. While somebody types nothing is, because "Java" is also the start of another name.
+      onChange={(event) => { const how = (event.nativeEvent as InputEvent).inputType; if (!how || how === "insertReplacementText") pick(event.target.value); else { event.target.setCustomValidity(""); setText(event.target.value); } }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); pick(text); } else if (event.key === "Escape" && text) { event.preventDefault(); event.stopPropagation(); event.currentTarget.setCustomValidity(""); setText(""); } }} onBlur={() => pick(text)} />
+    <datalist id={list}>{choices.filter((id) => !taken.includes(id)).map((id) => <option key={id} value={techName(id)} />)}</datalist>
+  </>;
 }
 
-/** `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
-export function ChangeSkill({ state, agent, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
-  const [skill, setSkill] = useState<Skill | null>(null), there = !!skill && !fits(skill);
+/** It opens on the `current` one, if this is to change it. `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */
+export function ChangeSkill({ state, agent, current = null, fits, onClose, onPick }: { state: State; agent: Pick<Agent, "name">; current?: SkillRef | null; fits: (skill: Skill) => boolean; onClose: () => void; onPick: (skill: Skill) => void }) {
+  const [skill, setSkill] = useState<Skill | null>(current && { ...current, about: "" }), there = !!skill && ((!!current && skillKey(current) === skillKey(skill)) || !fits(skill));
   return (
-    <Dialog title={`Pick a skill for ${agent.name}`} onClose={onClose}>
+    <Dialog title={`Pick a skill for ${agent.name}`} browse onClose={onClose}>
       <div className="pane"><SkillPicker state={state} chosen={skill} onChoose={setSkill} /></div>
-      <Chosen state={state} skill={skill} onClear={() => setSkill(null)} />
+      <Chosen skill={skill} onClear={() => setSkill(null)} />
       <div className="row foot end-row"><span className="quiet" role="status">{there && `${agent.name} already has this skill.`}</span><button type="button" className="solid" disabled={!skill || there} onClick={() => skill && onPick(skill)}>Use this skill</button></div>
     </Dialog>
   );

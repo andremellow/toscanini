@@ -12,7 +12,7 @@ import { originOf } from "../scripts/flow/arrive.mjs";
 import { projectConfig } from "../scripts/flow/project.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { openStore } from "../scripts/studio/store.mjs";
+import { openStore, readyFlows } from "../scripts/studio/store.mjs";
 
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 const agent = (id, more = {}) => ({ id, name: id, color: "#000000", face: "plain", about: "", skill: null, skills: {}, when: {}, edits: false, onReject: "ask", instructions: `Do ${id}.`, rules: [], ...more });
@@ -44,7 +44,7 @@ function computer() {
   const task = (root) => ok(root, "task", "start", "X", "--type", "feature", "--session", `s${count += 1}`);
   const talk = (root) => { const out = run(root, ["hook", "claude"], JSON.stringify({ hook_event_name: "SessionStart", session_id: `t${count += 1}`, cwd: root, source: "startup" })); assert.equal(out.status, 0, out.stderr); return JSON.parse(out.stdout).hookSpecificOutput.additionalContext; };
   /** Each flow with a mark when it is only for one project, and each project with the name of its flow. */
-  const shows = () => studio((store) => { const flows = store.flows().items; return { flows: flows.filter(({ id }) => id !== "toscanini-flow").map(({ name, project }) => `${name}${project ? "*" : ""}`).sort(), projects: store.projects().items.map((project) => `${project.name}: ${flows.find(({ id }) => id === project.flow)?.name}`).sort() }; });
+  const shows = () => studio((store) => { const flows = store.flows().items; return { flows: flows.filter(({ id }) => !Object.hasOwn(readyFlows(), id)).map(({ name, project }) => `${name}${project ? "*" : ""}`).sort(), projects: store.projects().items.map((project) => `${project.name}: ${flows.find(({ id }) => id === project.flow)?.name}`).sort() }; });
   const project = (root) => studio((store) => store.projectAt(root));
   const changed = (root) => git(root, "status", "--porcelain");
   /** The person writes something in the flow that a project uses, in Studio. */
@@ -68,7 +68,7 @@ async function account(here, { broken = false } = {}) {
   mkdirSync(here.home, { recursive: true });
   writeFileSync(join(here.home, "account.json"), JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, secret: "x", account: "user_1", email: "me@example.com" }));
   const meet = () => web.sync({ passing: true, connect: () => ({ account: "user_1", exchange }) }).now();
-  return { web, meet, asked: () => asked, shows: async () => { await meet(); const flows = web.flows().items; return { flows: flows.filter(({ id }) => id !== "toscanini-flow").map(({ name, project }) => `${name}${project ? "*" : ""}`).sort(), projects: web.projects().items.map((project) => `${project.name}: ${flows.find(({ id }) => id === project.flow)?.name}`) }; } };
+  return { web, meet, asked: () => asked, shows: async () => { await meet(); const flows = web.flows().items; return { flows: flows.filter(({ id }) => !Object.hasOwn(readyFlows(), id)).map(({ name, project }) => `${name}${project ? "*" : ""}`).sort(), projects: web.projects().items.map((project) => `${project.name}: ${flows.find(({ id }) => id === project.flow)?.name}`) }; } };
 }
 /** Studio, open on a computer. */
 async function opened(here, options = {}) {
@@ -328,10 +328,10 @@ test("14: with a project of that name from another computer nothing is made or c
   // What a sync leaves on the second computer: the project, without a folder.
   const db = new Database(join(here.home, "toscanini.db")); db.exec("DELETE FROM records WHERE kind = 'folder'"); db.close();
   assert.match(here.task(root), /Studio has a project called "Shop", from another computer.*'toscanini init'/);
-  assert.deepEqual(here.shows(), { flows: [], projects: ["Shop: Toscanini Flow"] });
+  assert.deepEqual(here.shows(), { flows: [], projects: ["Shop: Small Team"] });
   here.ok(root, "init", "--yes", "--project", "Shop");
   assert.equal(here.project(root).id, first.id);
-  assert.deepEqual(here.shows(), { flows: ["Theirs*"], projects: ["Shop: Toscanini Flow"] }, "init brings the flow of the repository too");
+  assert.deepEqual(here.shows(), { flows: ["Theirs*"], projects: ["Shop: Small Team"] }, "init brings the flow of the repository too");
 });
 
 test("15: when the account cannot be reached nothing is made, and the next task with it makes it once", async () => {
@@ -348,6 +348,17 @@ test("15: when the account cannot be reached nothing is made, and the next task 
   assert.deepEqual(both.shows().flows, ["Mine"], "an open Studio waits too");
   rmSync(link); here.task(root); here.task(root);
   assert.deepEqual(here.shows(), { flows: ["Theirs*"], projects: ["shop: Theirs"] });
+});
+
+test("a flow that comes ready stays in Studio while a repository runs it, also when the account brings other flows", async () => {
+  const here = known(), hub = createHub(memoryDrive()), place = (store) => store.sync({ connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, {}) }) }).now();
+  const ready = () => here.studio((store) => store.flows().items.map(({ id }) => id).filter((id) => Object.hasOwn(readyFlows(), id)));
+  here.put(here.root, readyFlows()["small-team"]); here.task(here.root);
+  assert.deepEqual([here.shows(), ready().length], [{ flows: ["Mine"], projects: ["shop: Mine"] }, 2], "it is there already");
+  // The account of the person, from a version where only the other one came ready.
+  const theirs = openStore(computer().home, readyFlows()["toscanini-flow"]), store = openStore(here.home);
+  try { await place(theirs); await place(store); } finally { theirs.close(); store.close(); }
+  assert.ok(ready().includes("small-team"), "the repository runs it");
 });
 
 test("16: two starts at once make one project and one flow", async () => {
@@ -698,7 +709,7 @@ test("9: a replaced folder that the repository gets again in the same flow is as
     if (middle === "older lock") { const file = join(root, ".toscanini/lock.json"); writeFileSync(file, JSON.stringify({ ...JSON.parse(read(file)), toscanini: "0.0.1" })); }
     const asks = () => { assert.match(here.task(root), ASKS, name); if (middle === "update") for (const more of [[], ["--dry-run"]]) { const out = here.run(root, ["update", ...more]); assert.equal(out.status, 1, name); assert.match(out.stderr, ASKS, name); } assert.deepEqual(here.says(), theirs, name); };
     asks();
-    const learned = here.run(root, ["learn", "/ | go | go vet"]);
+    const learned = here.run(root, ["tests", "/ | go | go vet"]);
     assert.equal(learned.status, 1, name); assert.match(learned.stderr, /nothing was kept/, name);
     assert.deepEqual(has(here), { ...go, out: [[], []] }, name);
     here.save(() => ({ types: ["feature"] })); here.edit("Mine", "Newer."); asks();
@@ -756,7 +767,7 @@ test("9: a folder set to Something else in Studio was not replaced by a choice, 
     assert.deepEqual([says().types, says().areas], [["feature"], then.at(-1).areas], which);
     save({ types: ["feature", "bug-fix"] });
     here.ok(root, "update"); assert.deepEqual(says().types, ["feature", "bug-fix"], which);
-    here.ok(root, "learn", "/ | go | go vet"); assert.ok(says().tests.some(({ command }) => command === "go vet"), which);
+    here.ok(root, "tests", "/ | go | go vet"); assert.ok(says().tests.some(({ command }) => command === "go vet"), which);
   }
 });
 

@@ -20,7 +20,7 @@
 <p>You need Node.js 20 or newer, Git, and Codex or Claude Code already working. Your project can be in any language.</p>
 <h2>1. Get Toscanini</h2><p>This makes the <code>toscanini</code> command available everywhere on your computer.</p><div class="code"><pre>npm install -g maestro-toscanini
 toscanini setup</pre><button type="button" data-copy="" aria-label="Copy the install commands" hidden>Copy</button></div>
-<h2>2. Turn it on in a project</h2><p>Pick a flow, see every file it will write, and confirm. A flow comes ready, so you can start with that one.</p><div class="code"><pre>cd ~/Code/my-project
+<h2>2. Turn it on in a project</h2><p>Pick a flow, see every file it will write, and confirm. Two come ready: start with Small Team, which has a developer, a reviewer and a tester. If the community has a skill for your project’s technology, it asks if you want it. Press Enter for yes.</p><div class="code"><pre>cd ~/Code/my-project
 toscanini init</pre><button type="button" data-copy="" aria-label="Copy the project commands" hidden>Copy</button></div>
 <p>Commit the new files, and everyone on the project gets the same flow. They need Toscanini installed for the checks to work.</p>
 <h2>3. Start a new conversation</h2><p>Open a new session of your coding agent in that project. In Claude Code, accept the folder if it asks. In Codex, trust the project and then trust the Toscanini hooks with <code>/hooks</code>. Until then, Codex can skip steps.</p>

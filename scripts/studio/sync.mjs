@@ -49,7 +49,7 @@ const KINDS = {
     write(records, id, body) {
       const gone = !records.get("project", id) && records.last("project", id)?.updatedAt;
       records.put("project", id, body);
-      if (gone) for (const kind of ["run", "miss"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran.texts ? bare(kind, ran) : ran, id);
+      if (gone) for (const kind of ["run", "miss", "suggestion"]) for (const { id: record, parent, body: ran } of records.deletedAt(kind, gone)) if (parent === id) records.put(kind, record, ran.texts ? bare(kind, ran) : ran, id);
       // When it comes back after a deletion, it goes to the folder it had here, if no other project took it.
       const folder = records.last("folder", id);
       if (folder && !records.get("folder", id) && !records.list("folder").some((other) => other.body.path === folder.body.path)) records.put("folder", id, folder.body);
@@ -72,10 +72,12 @@ const record = (kind, check) => ({
     const account = records.note("account") ?? "", me = records.note("computer"), theirs = body.texts === markFor(account) && body.from !== me;
     const words = !theirs && me && records.words(kind, body.project, nameIn(kind, body));
     if (!words || !words.own) return JSON.stringify(theirs ? body : bare(kind, body));
-    const { bare: _, taken, ...whole } = withWords(kind, body, words.body);
     // The mark of a no on the web stays, also after a new yes, for the computers that did not hear it yet.
     const heard = body.taken ? { taken: body.taken } : {};
-    return JSON.stringify(yes ? { ...whole, texts: markFor(account), from: me, ...heard } : bare(kind, { ...whole, ...heard }));
+    // Without the yes the numbers stay as they came, or two computers with other lessons would answer each other for ever.
+    if (!yes) return JSON.stringify(bare(kind, { ...(RECORDS[kind].ahead(words.body, body) ? words.body : body), ...heard }));
+    const { bare: _, taken, ...whole } = withWords(kind, body.texts ? bare(kind, body) : body, words.body);
+    return JSON.stringify({ ...whole, texts: markFor(account), from: me, ...heard });
   },
   write(records, id, body) {
     const me = records.note("computer"), name = nameIn(kind, body), back = !!me && body.texts === markFor(records.note("account") ?? "") && body.from === me;
@@ -84,7 +86,11 @@ const record = (kind, check) => ({
     // This computer sent it and does not have it anymore, as after a backup.
     if (back && (!before || RECORDS[kind].ahead(body, before.body))) records.setWords(kind, body.project, name, true, value);
     const words = records.words(kind, body.project, name);
-    records.put(kind, id, words && (back || body.bare) ? { ...withWords(kind, bare(kind, value), words.body), ...(taken ? { taken } : {}) } : body, body.project);
+    if (!words || !(back || body.bare)) return void records.put(kind, id, body, body.project);
+    // The lessons stay in the record as they came, and the ones told here with the words, which now go with this record.
+    const lessons = kind === "miss" ? { learned: value.learned } : {};
+    if (kind === "miss" && RECORDS.miss.ahead(body, words.body)) records.setWords(kind, body.project, name, words.own, { ...words.body, at: body.at });
+    records.put(kind, id, { ...withWords(kind, bare(kind, value), words.body), ...lessons, ...(taken ? { taken } : {}) }, body.project);
   },
   check, name: (body) => body.title, needs: () => [] });
 Object.assign(KINDS, { run: record("run", cleanRun), miss: record("miss", cleanMiss) });
@@ -98,10 +104,11 @@ export function faultIn(kind, text) {
   try { KINDS[kind].check(JSON.parse(text)); return ""; } catch (error) { return error instanceof TypeError || error instanceof SyntaxError ? "it is not whole" : error.message; }
 }
 
-/** `connect` gives `{ account, exchange, ...about }`, or nothing when this place is not connected. `untouched` has the marks of the
-    flow every Studio starts with, in this version and before, `ready` is its text now, and `starter` its id: while nobody edited it, it gives way to the shared one. `passing` is for the
-    server on the web, which starts empty every time, so that flow is not something the person has until they make something. */
-export function createSync({ records, freeId, adopt = () => {}, connect, untouched, ready, starter, passing = false, place = "this computer" }) {
+/** `connect` gives `{ account, exchange, ...about }`, or nothing when this place is not connected. `starters` has the
+    flows every Studio starts with, by id, and `untouched` their marks, in this version and before: while nobody edited one, it
+    gives way to what the account has. `passing` is for the server on the web, which starts empty every time, so these flows are
+    not something the person has until they make something. */
+export function createSync({ records, freeId, adopt = () => {}, connect, untouched, starters, runs = () => false, passing = false, place = "this computer" }) {
   // Whether the texts of what ran here may go. The yes counts for one account and one login, and is looked up each time something is read
   // or written together. The numbers go without it.
   let yes = false;
@@ -114,16 +121,23 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     const team = [...new Set(KINDS[kind].needs(JSON.parse(body), records, id).flatMap(([other, member]) => (other === "member" && member ? member : [])))].join(" ");
     if (team || records.note(`team:${kind}:${id}`)) records.setNote(`team:${kind}:${id}`, team);
   }
-  const isUntouched = ({ kind, id, body }) => kind === "flow" && untouched.includes(markOf(body)) && !records.mark(kind, id);
+  // Only the ones that came ready, by their ids: the person can make one just like them in "New flow". And a project that uses one
+  // makes it something the person has, or a repository that runs it (`runs`).
+  const isUntouched = ({ kind, id, body }) => kind === "flow" && Object.hasOwn(starters, id) && untouched.includes(markOf(body)) && !records.mark(kind, id) && !records.list("project").some((project) => project.body.flow === id) && !runs(id);
+  /** These leave when the account has flows. Nobody deleted them, so nothing about it goes up. */
+  function giveWay() {
+    for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) })) { KINDS.flow.remove(records, id); records.remove("flow", id); records.setNote(`gave-way:${id}`, "1"); }
+  }
   const nameOf = (kind, id) => { try { return `"${KINDS[kind].name(JSON.parse(current(kind, id)))}"`; } catch { return "Something"; } };
   let problem = "", retry = false, size = 0, arrivals = 0;
 
   /** What ran in a project goes with it, also when it was not here yet as the project was deleted, or an earlier version deleted it. */
   function sweep() {
-    for (const kind of Object.keys(RECORDS)) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
+    // Suggestions never leave this computer, and go with their project too.
+    for (const kind of [...Object.keys(RECORDS), "suggestion"]) for (const { id, parent } of records.list(kind)) if (!records.get("project", parent) && records.last("project", parent)) records.remove(kind, id, records.last("project", parent).updatedAt);
   }
-  /** What is different from the last time. `aside` is what could not go up in this run. */
-  function changedHere(aside) {
+  /** What is different from the last time. `aside` is what could not go up in this run, and `met` says if the account answered already. */
+  function changedHere(aside, met) {
     const changes = [], here = new Set(), waiting = [];
     size = 0;
     // On the web everything comes from the account, where the place that deleted a project cleans up.
@@ -134,16 +148,18 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
       if (aside.has(key) || markOf(change.body) === before?.mark) continue;
       // An earlier version took it whole from another computer. That one takes its texts out of the account, and the server gives none out.
       if (!passing && isRecord(kind) && before && before.mark === markOf(JSON.stringify(record.body)) && !records.words(kind, record.body.project, nameIn(kind, record.body))?.own) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
-      if (passing && isUntouched(change)) waiting.push({ ...change, base: 0 });
+      // The account may have flows, and then these are not needed.
+      if (isUntouched(change) && (passing || !met)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
       else changes.push({ ...change, base: before?.seq ?? 0 });
     }
-    // From the first thing the person makes on the web, the flow they started with is theirs too.
-    if (changes.length) changes.push(...waiting);
     const deleted = (kind, id, base) => ({ kind, id, base, body: null, at: records.last(kind, id)?.updatedAt });
     const gone = records.marks().filter(({ kind, id, mark }) => mark && !here.has(`${kind}:${id}`)).map(({ kind, id, seq }) => deleted(kind, id, seq));
     // Deleted before this place had an account: another computer has the same flow untouched, and would bring it back.
-    if (!passing && records.last("flow", starter) && !here.has(`flow:${starter}`) && !records.mark("flow", starter)) gone.push(deleted("flow", starter, 0));
+    const early = Object.keys(starters).filter((id) => records.last("flow", id) && !here.has(`flow:${id}`) && !records.mark("flow", id) && !records.note(`gave-way:${id}`)).map((id) => deleted("flow", id, 0));
+    gone.push(...early);
+    // From the first thing the person makes or deletes on the web, the flows they started with are theirs too.
+    if (passing && (changes.length || early.length)) changes.push(...waiting);
     // A teammate who left waits while a flow or project that could not go up still names them in the shared copy.
     const held = (member) => [...aside.keys()].some((key) => (records.note(`team:${key}`) ?? "").split(" ").includes(member));
     const late = gone.filter(({ kind, id }) => !aside.has(`${kind}:${id}`) && !(kind === "member" && held(id)) && !(kind === "lesson" && held(records.last(kind, id)?.parent))).sort((a, b) => LAST.indexOf(a.kind) - LAST.indexOf(b.kind));
@@ -254,8 +270,8 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     }
     // The lessons deleted together with them too. Not what was deleted for another reason: a lesson does not bring a project back.
     for (const time of times) for (const { id, parent, body: { project } } of records.deletedAt("lesson", time)) if (records.get("member", parent) && (!project || records.get("project", project))) revive("lesson", id);
-    // Each side may have deleted the other one's last flow. The one that comes ready is the same everywhere.
-    if (!records.list("flow").some(({ body }) => !body.project)) KINDS.flow.write(records, starter, JSON.parse(ready));
+    // Each side may have deleted the other one's last flow. This one comes ready in every version.
+    if (!records.list("flow").some(({ body }) => !body.project)) KINDS.flow.write(records, "toscanini-flow", JSON.parse(starters["toscanini-flow"]));
   }
 
   const forget = (account, copy = "") => { records.forgetMarks(); records.setNote("copy", copy); records.setNote("account", account); records.setNote("since", "0"); records.setNote("sent", "{}"); };
@@ -273,13 +289,14 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     const heard = () => { const note = records.note("heard") ?? ""; return note.startsWith(heardAs()) ? Number(note.slice(heardAs().length)) : 0; };
     if (!heard() && records.note("heard")) records.together(() => records.forgetRunMarks());
     const aside = new Map();
-    let asked = false;
+    let asked = false, met = false;
     for (let round = 0; round < 50; round += 1) {
       const since = Number(records.note("since") ?? 0), before = JSON.parse(records.note("sent") ?? "{}"), changes = records.together(() => {
         look(link);
         if (!passing && !records.note("computer")) records.setNote("computer", `c-${randomBytes(8).toString("hex")}`);
         adopt(true);
-        const found = changedHere(aside);
+        met ||= since > 0;
+        const found = changedHere(aside, met);
         // Before any text goes, this computer hears whether the person took them out on the web.
         if (yes && !asked && found.some(({ kind, body }) => isRecord(kind) && body && JSON.parse(body).texts)) { asked = true; return []; }
         if (found.length) records.setNote("sent", JSON.stringify({ ...before, ...Object.fromEntries(found.map(({ kind, id, body }) => [`${kind}:${id}`, [...new Set([...(before[`${kind}:${id}`] ?? []), markOf(body)])].slice(-50)])) }));
@@ -291,6 +308,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
         // On the web what is here came from the shared copy, so it would bring back an account that was deleted.
         if (passing) throw Object.assign(new Error("This account started over. Reload the page"), { stale: true });
         records.together(() => forget(link.account, copy));
+        met = false;
         continue;
       }
       for (const { kind, id } of full) aside.set(`${kind}:${id}`, `${nameOf(kind, id)} does not fit in your account. Remove something first`);
@@ -307,10 +325,13 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
         if (news.length) { arrivals += 1; touch(); }
         records.setNote("since", String(Math.max(since, ...things.map(({ seq }) => seq))));
         records.setNote("sent", "{}"); records.setNote("heard", `${heardAs()}${records.note("since")}`);
-        if (passing && !since) for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) }) && records.list("flow").some(({ id: other, body }) => other !== id && !body.project)) { KINDS.flow.remove(records, id); records.remove("flow", id); }
+        // Only for a flow from another place. The first ones of this person, sent in this run, take nothing away.
+        const fromHere = ({ kind, id, body }) => sent.get(`${kind}:${id}`) === body || before[`${kind}:${id}`]?.includes(markOf(body));
+        if (!since && things.some((thing) => thing.kind === "flow" && thing.body !== null && !fromHere(thing) && records.get("flow", thing.id) && !records.get("flow", thing.id).body.project)) giveWay();
+        met = true;
         if (things.length || changes.some(({ body }) => body === null)) mend();
       });
-      if (!records.together(() => { look(link); return changedHere(aside); }).length) break;
+      if (!records.together(() => { look(link); return changedHere(aside, met); }).length) break;
     }
     const reasons = [...aside.values()];
     problem = reasons.length > 1 ? `${reasons[0]}, and ${reasons.length - 1} more` : reasons[0] ?? ""; retry = false;

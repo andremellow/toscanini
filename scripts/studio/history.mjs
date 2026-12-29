@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, join, resolve } from "node:path";
 import { agentsIn } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
+import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
@@ -17,7 +18,7 @@ const said = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim,
 
 const known = new Map(), read = new Map();
 /** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
-function copiesOf(path) {
+export function copiesOf(path) {
   const before = known.get(path);
   if (before && Date.now() - before.at < 30_000) return before.folders;
   const prefix = git(path, ["rev-parse", "--show-prefix"])?.trim() ?? "";
@@ -58,7 +59,7 @@ function checked(task) {
 function visitsOf(task, now = Date.now()) {
   let start = time(task.started);
   const told = new Set();
-  const visit = (step, results, out, end, state, more = {}) => {
+  const visit = (step, results, joined, out, end, state, more = {}) => {
     // An answer and the start of the next visit are often in the same millisecond, so each answer counts only once.
     const heard = task.answers.filter((answer) => answer.step === step && time(answer.at) <= end && !told.has(answer));
     for (const answer of heard) told.add(answer);
@@ -74,16 +75,18 @@ function visitsOf(task, now = Date.now()) {
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
+    const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
+    for (const agent of agents) Object.assign(agent, reason(agent.id));
     start = end;
     return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
   };
-  const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
+  const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
   if (step && task.status !== "finished") {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
-    const last = visit(step.id, done, task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
-    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0 })));
+    const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
+    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(task.in?.find(({ agent }) => agent === id)?.why ? { why: String(task.in.find(({ agent }) => agent === id).why) } : {}) })));
     if (task.status === "waiting") Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
   }
@@ -127,7 +130,7 @@ export function pastTask({ id: project }, id, projects) {
   for (const { folder: root, project: owner } of rootsOf(projects)) {
     if (owner !== project || !existsSync(join(root, TASKS, String(id)))) continue;
     const task = readRecord(root, id);
-    if (task) return detailOf(project, task);
+    if (task) return { ...detailOf(project, task), learn: learnState(task), failedChecks: failedChecks(task) };
   }
   return null;
 }
@@ -139,8 +142,13 @@ const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...hea
 export function collect(store) {
   let news = false;
   eachRecord(placed(store), ({ root, project, id, mtimeMs }) => {
-    if (store.hasRun(project, id, mtimeMs)) return;
+    // An earlier version may have kept the task, which knows nothing of what was suggested in it.
+    const ran = store.hasRun(project, id, mtimeMs), learned = store.hasLearned(project, id, mtimeMs);
+    if (ran && learned) return;
     const task = readRecord(root, id);
+    // The task counts without its suggestions, which are tried again the next time.
+    if (task && !learned) try { store.keepLearned(project, id, toKeep(project, task), mtimeMs); } catch { /* the next time */ }
+    if (ran) return;
     // An open task is told as it was at its last change, so the same record always gives the same text.
     if (task && store.keepRun(runFrom(detailOf(project, task, mtimeMs)), mtimeMs)) news = true;
   });
@@ -151,8 +159,9 @@ export function collect(store) {
 export function allTasks(store) {
   const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = (project, id) => `${project} ${refOf(id)}`;
   const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.runs(), misses = store.misses().filter(({ project }) => alive.has(project));
-  const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), ids = new Map(tasks.map(({ project, id }) => [keyOf(project, id), id]));
-  return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: ids.get(keyOf(miss.project, miss.run)) ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length };
+  const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), byKey = new Map(tasks.map((task) => [keyOf(task.project, task.id), task]));
+  return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: byKey.get(keyOf(miss.project, miss.run))?.id ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length,
+    suggestions: store.suggestions().filter(({ project }) => alive.has(project)).map((item) => { const task = byKey.get(keyOf(item.project, item.task)); return { ...item, task: task?.id ?? item.task, title: task && !task.bare ? task.title : "" }; }) };
 }
 export function oneTask(store, project, id) {
   const projects = placed(store), own = projects.find((item) => item.id === project), here = own && isId(id) && pastTask(own, id, projects);
@@ -178,7 +187,7 @@ export function agentsOver(store, project = "") {
 
 /** Records copied from another place, such as a run in the cloud: the folder of one task, or a folder with several. No link is followed. */
 export function recordsIn(folder, project) {
-  const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], problems = [];
+  const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], learned = [], problems = [];
   if (!plainFolder(top)) throw new Error(`${folder} is not a folder`);
   const file = (path) => lstatSync(join(path, "task.json"), { throwIfNoEntry: false });
   for (const path of file(top) ? [top] : readdirSync(top).map((name) => join(top, name)).filter((path) => plainFolder(path) && file(path))) {
@@ -189,7 +198,8 @@ export function recordsIn(folder, project) {
       const task = JSON.parse(readFileSync(join(path, "task.json"), "utf8"));
       if (!isId(task?.id) || !usable(task, task.id)) throw new Error("it is not the record of a task");
       found.push(runFrom(detailOf(project, checked(task), mtimeMs)));
+      learned.push(...toKeep(project, task));
     } catch (error) { problems.push(`${basename(path)}: ${error instanceof SyntaxError || error instanceof TypeError ? "it is not the record of a task" : error.message}`); }
   }
-  return { runs: found, problems };
+  return { runs: found, problems, learned };
 }

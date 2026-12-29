@@ -10,7 +10,7 @@ export type Kept = { id: string; project: string; name: string; at: string };
 export type Pass = { project: string; apiKey: string; path: string; token: string; emulator?: string; signInEmulator?: string };
 export type State = {
   version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; kept: Kept[]; problems: { name: string; message: string }[];
-  skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
+  skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; ready: { small: Flow; complete: Flow }; recommended: Record<string, string>;
 };
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
@@ -22,14 +22,22 @@ export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now. */
 export type Visit = {
   step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
-  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number }[];
+  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string }[];
 };
 /** `bare`: the title and the texts stayed on the computer where it ran. */
 export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; bare?: boolean };
-export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string };
+/** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
+    how many checks sent it back, which no agent rejected. */
+export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string; learn?: "ask" | "done" | "none"; failedChecks?: number };
 /** A problem the flow let through: who should have seen it, why nobody did, and what was learned. */
 export type Miss = { id: string; run: string; project: string; task: string; title: string; level: "P1" | "P2" | "P3"; by: string; link: string; at: string; why: string; agents: { id: string; name: string; why: string }[]; learned: { text: string; done: boolean }[]; bare?: boolean };
+/** A lesson the coding agent suggested for one agent of a task, or that there is "nothing" to learn from it. `now` is the lesson it became, as it is
+    today, and null when that was forgotten. It `works` where an agent is still the teammate who has it. `problem`: the words are also part of a problem
+    that got through. */
+export type Suggestion = { id: string; project: string; task: string; title: string; agent: string; name: string; face: string; color: string; text: string; why: string; at: string; state: "waiting" | "used" | "discarded" | "nothing"; used: string; now: { text: string; project: string; works: boolean } | null; problem: boolean };
+/** What the person chose: to use it in one project, or everywhere with no `project`, to discard it, or to put it back. */
+export type Decision = { action: "use"; text: string; project: string } | { action: "discard" | "back" };
 export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
 export type Incoming = { flow: Flow; scripts: string[] };
 
@@ -61,7 +69,7 @@ export const api = {
   news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
   pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
   activity: () => call<Activity>("GET", "/api/activity"),
-  history: () => call<{ tasks: PastTask[]; misses: Miss[]; shared: number }>("GET", "/api/history"),
+  history: () => call<{ tasks: PastTask[]; misses: Miss[]; shared: number; suggestions: Suggestion[] }>("GET", "/api/history"),
   eval: (project: string) => call<{ tasks: number; agents: AgentOver[] }>("GET", `/api/eval?project=${encodeURIComponent(project)}`),
   pastTask: ({ id, project }: { id: string; project: string }) => call<PastTaskDetail>("GET", `/api/history/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`),
   texts: (on: boolean) => call("PUT", "/api/texts", { on }),
@@ -82,6 +90,7 @@ export const api = {
   teach: (member: string, text: string, project: string) => call<Lesson>("POST", "/api/lessons", { lesson: { member, text, project } }),
   saveLesson: ({ id, rev, text, project }: Lesson) => call<Lesson>("PUT", `/api/lessons/${id}`, { rev, lesson: { text, project } }),
   forget: (id: string) => call("DELETE", `/api/lessons/${id}`, {}),
+  decide: (id: string, decision: Decision) => call("PUT", `/api/suggestions/${id}`, decision),
   skillText: (skill: SkillRef) => call<{ text: string }>("POST", "/api/skill-text", { skill }),
   skillsOnGitHub: (link: string) => call<{ skills: Skill[]; total: number }>("POST", "/api/github/skills", { link }),
   flowOnGitHub: (link: string) => call<Incoming>("POST", "/api/github/flow", { link }),

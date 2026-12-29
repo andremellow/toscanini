@@ -1,0 +1,71 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "T=\"$HOME/.toscanini/bin/toscanini\"; [ -x \"$T\" ] || T=$(command -v toscanini) || exit 0; exec \"$T\" hook codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

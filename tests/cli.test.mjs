@@ -12,7 +12,7 @@ function run(args, cwd) {
 }
 
 test("version reports the CLI and project installation state", () => {
-  assert.equal(run(["--version"]).trim(), "0.10.8");
+  assert.equal(run(["--version"]).trim(), "0.11.0");
   assert.match(run(["--help"]), /toscanini upgrade \[--from npm\|github\|FILE\]/);
 
   const target = mkdtempSync(resolve(tmpdir(), "toscanini-cli-"));
@@ -24,9 +24,9 @@ test("version reports the CLI and project installation state", () => {
   manifest.version = "0.5.0";
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
-  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.10\.8[\s\S]*Project: 0\.5\.0[\s\S]*Status: project update required/);
+  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.11\.0[\s\S]*Project: 0\.5\.0[\s\S]*Status: project update required/);
   run(["update", "--target", target]);
-  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.10\.8[\s\S]*Project: 0\.10\.8[\s\S]*Status: current/);
+  assert.match(run(["version", "--target", target]), /Toscanini CLI: 0\.11\.0[\s\S]*Project: 0\.11\.0[\s\S]*Status: current/);
 });
 
 test("analyze runs only enabled adapter analyzers", () => {
