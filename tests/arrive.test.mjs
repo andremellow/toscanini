@@ -667,6 +667,25 @@ test("a teammate of another Studio does not pass to another flow with an agent o
   assert.match(here.ok(root, "update"), /up to date/);
 });
 
+test("both sides that took away what ran after a step say the same, and nobody chooses", () => {
+  const flow = flowOf("Mine"); flow.steps[0].after = { check: "true" };
+  const { root, ...here } = known(flow);
+  // Another developer has a version that never had it, and here it was taken away in Studio.
+  const bare = JSON.parse(read(root, ".toscanini/flow.json")); delete bare.flow.steps[0].after; delete bare.flow.around;
+  here.studio((store) => { const now = store.flows().items.find(({ name }) => name === "Mine"); delete now.steps[0].after; const { rev, ...base } = store.saveFlow(now.id, now, now.rev, true), project = store.projectAt(root); store.saveProject(project.id, { ...project, base: { ...base, rev } }, project.rev, true); });
+  writeFileSync(join(root, ".toscanini/flow.json"), `${JSON.stringify(bare, null, 2)}\n`);
+  assert.doesNotMatch(here.task(root), /different/);
+  assert.doesNotMatch(here.ok(root, "update"), /different/);
+});
+
+test("a teammate of another Studio stays in flow.json on the bench too", () => {
+  const flow = withMate(flowOf("Theirs"), "ana-of-another"); flow.bench = [agent("spare", { member: "leo-of-another" })];
+  const here = computer(), root = here.repository("shop", flow), bench = () => JSON.parse(read(root, ".toscanini/flow.json")).flow.bench.map(({ member }) => member);
+  here.task(root); here.edit("Theirs", "From Studio.");
+  assert.match(here.task(root), /updated from Toscanini Studio/);
+  assert.deepEqual([memberOf(root), bench()], [["ana-of-another", ""], ["leo-of-another"]]);
+});
+
 test("this computer remembers the last 200 flows a project had", () => {
   const here = known(), { id } = here.project(here.root), old = flowOf("Old", "Old.");
   const come = (more) => here.studio((store) => { store.sawFlow(id, old); store.sawFlow(id, ...Array.from({ length: more }, (_, at) => flowOf("Other", `${more} ${at}.`))); return store.arrive({ path: here.root, config: projectConfig({ flow: old, areas: [] }) }).news; });

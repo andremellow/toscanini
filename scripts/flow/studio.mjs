@@ -34,7 +34,7 @@ export async function withStudio(work) {
 function withStrangers(store, root, config) {
   let here; try { here = readFlow(root).flow; } catch { return config; }
   if (here.name !== config.flow.name) return config;
-  const strangers = new Map(here.steps.flatMap((step) => step.agents).filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member]));
+  const strangers = new Map([...here.steps.flatMap((step) => step.agents), ...here.bench].filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member]));
   return strangers.size ? { ...config, flow: mapAgents(config.flow, (agent) => (agent.member || !strangers.has(agent.id) ? agent : { ...agent, member: strangers.get(agent.id) })) } : config;
 }
 export const planned = (root, config, store, options = {}) => plan(root, withStrangers(store, root, config), { projects: store.projects().items.filter(({ path }) => path), ...options });

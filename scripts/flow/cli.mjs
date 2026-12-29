@@ -135,7 +135,8 @@ export async function initCommand(args) {
     const more = (project) => (here && project ? withAnswers(store, root, project) : null);
     const look = () => {
       const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
-      if (!pick) return { project, config: keep || state === "same" ? readFlow(root) : project && studioConfig(store, project) };
+      // What Studio has counts too when the repository's is written: an edit there is not in the files, and would be taken as seen.
+      if (!pick) { const studio = project && studioConfig(store, project); return { project, studio: studio && flowDigest(studio), config: keep || state === "same" ? readFlow(root) : studio }; }
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
       const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
@@ -148,7 +149,7 @@ export async function initCommand(args) {
     const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
     if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
     for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
-    const { project, flow, config } = look();
+    const { project, studio, flow, config } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
@@ -161,7 +162,7 @@ export async function initCommand(args) {
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
-    if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
+    if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || now.studio !== studio || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
     if (!sameChanges(await planning(next.collected), next) || !sameChanges(classic(root) ? retireClassic(root) : null, old)) throw new Error(changed("written"));
     // An AGENTS.md with nothing left stays, empty, when the flow writes it again: CLAUDE.md can be a link to it.
     if (old) apply(root, { changes: old.changes.map((change) => (change.content === "" && next.uses.includes(change.path) ? { ...change, action: "update" } : change)) });
