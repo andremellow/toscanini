@@ -17,6 +17,9 @@
    "stars": 127020,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 26,
    "note": "Also covers planning and building. Tell the agent which phases to use."
   },
   {
@@ -34,7 +37,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 2,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/api-and-interface-design",
@@ -52,7 +58,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/documentation-and-adrs",
@@ -70,7 +79,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/frontend-ui-engineering",
@@ -90,7 +102,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 2,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/code-review-and-quality",
@@ -107,7 +122,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 4,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/code-simplification",
@@ -125,7 +143,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/security-and-hardening",
@@ -143,7 +164,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 3,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/observability-and-instrumentation",
@@ -161,7 +185,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 2,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/performance-optimization",
@@ -178,7 +205,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 3,
+   "inRepo": 26
   },
   {
    "id": "catalog:addyosmani/agent-skills/skills/ci-cd-and-automation",
@@ -196,7 +226,10 @@
    ],
    "stars": 127020,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 26
   },
   {
    "id": "catalog:Fission-AI/OpenSpec/skills/openspec-propose",
@@ -215,6 +248,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "OpenSpec",
+   "updated": "2026-12-27",
+   "files": 5,
+   "inRepo": 32,
    "note": "Needs the openspec command and a project set up with it."
   },
   {
@@ -233,6 +269,9 @@
    "stars": 358609,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 2,
+   "inRepo": 39,
    "note": "Publishes to your issue tracker and expects the author's setup skill to have run first."
   },
   {
@@ -250,7 +289,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 2,
+   "inRepo": 39
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/codebase-design",
@@ -267,7 +309,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 4,
+   "inRepo": 39
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/domain-modeling",
@@ -285,7 +330,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 4,
+   "inRepo": 39
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/improve-codebase-architecture",
@@ -304,6 +352,9 @@
    "stars": 358609,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 3,
+   "inRepo": 39,
    "note": "Works with this author's grilling, domain modeling and codebase design skills. The report loads two libraries from the web."
   },
   {
@@ -321,7 +372,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 2,
+   "inRepo": 39
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/tdd",
@@ -339,7 +393,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 4,
+   "inRepo": 39
   },
   {
    "id": "catalog:mattpocock/skills/skills/engineering/diagnosing-bugs",
@@ -356,7 +413,10 @@
    ],
    "stars": 358609,
    "license": "MIT",
-   "scripts": 1
+   "scripts": 1,
+   "updated": "2026-12-27",
+   "files": 3,
+   "inRepo": 39
   },
   {
    "id": "catalog:obra/superpowers/skills/writing-plans",
@@ -374,6 +434,9 @@
    "stars": 344555,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 1,
+   "inRepo": 15,
    "note": "Refers to other skills from the same author."
   },
   {
@@ -391,7 +454,10 @@
    ],
    "stars": 344555,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 1,
+   "inRepo": 15
   },
   {
    "id": "catalog:obra/superpowers/skills/test-driven-development",
@@ -409,7 +475,10 @@
    ],
    "stars": 344555,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 2,
+   "inRepo": 15
   },
   {
    "id": "catalog:obra/superpowers/skills/systematic-debugging",
@@ -426,7 +495,10 @@
    ],
    "stars": 344555,
    "license": "MIT",
-   "scripts": 2
+   "scripts": 2,
+   "updated": "2026-12-11",
+   "files": 6,
+   "inRepo": 15
   },
   {
    "id": "catalog:obra/superpowers/skills/verification-before-completion",
@@ -444,7 +516,10 @@
    ],
    "stars": 344555,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 1,
+   "inRepo": 15
   },
   {
    "id": "catalog:wondelai/skills/clean-architecture",
@@ -461,7 +536,10 @@
    ],
    "stars": 4297,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-25",
+   "files": 7,
+   "inRepo": 202
   },
   {
    "id": "catalog:wondelai/skills/domain-driven-design",
@@ -478,7 +556,10 @@
    ],
    "stars": 4297,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-25",
+   "files": 7,
+   "inRepo": 202
   },
   {
    "id": "catalog:wondelai/skills/ddia-systems",
@@ -496,7 +577,10 @@
    ],
    "stars": 4297,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-25",
+   "files": 8,
+   "inRepo": 202
   },
   {
    "id": "catalog:wondelai/skills/release-it",
@@ -514,7 +598,10 @@
    ],
    "stars": 4297,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-25",
+   "files": 7,
+   "inRepo": 202
   },
   {
    "id": "catalog:anthropics/skills/skills/frontend-design",
@@ -531,7 +618,10 @@
    ],
    "stars": 212825,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 2,
+   "inRepo": 20
   },
   {
    "id": "catalog:anthropics/skills/skills/webapp-testing",
@@ -551,6 +641,9 @@
    "license": "Apache-2.0",
    "scripts": 4,
    "label": "Playwright",
+   "updated": "2026-12-22",
+   "files": 6,
+   "inRepo": 20,
    "note": "Needs Python and Playwright installed."
   },
   {
@@ -568,7 +661,10 @@
    ],
    "stars": 14664,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 5,
+   "inRepo": 17
   },
   {
    "id": "catalog:jakubkrehel/skills/skills/better-accessibility",
@@ -586,7 +682,10 @@
    ],
    "stars": 14664,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 9,
+   "inRepo": 17
   },
   {
    "id": "catalog:jakubkrehel/skills/skills/better-typography",
@@ -603,7 +702,10 @@
    ],
    "stars": 14664,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 9,
+   "inRepo": 17
   },
   {
    "id": "catalog:jakubkrehel/skills/skills/better-colors",
@@ -620,7 +722,10 @@
    ],
    "stars": 14664,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 9,
+   "inRepo": 17
   },
   {
    "id": "catalog:jakubkrehel/skills/skills/better-writing",
@@ -638,7 +743,10 @@
    ],
    "stars": 14664,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 4,
+   "inRepo": 17
   },
   {
    "id": "catalog:jakubkrehel/skills/skills/interface-review",
@@ -657,6 +765,9 @@
    "stars": 14664,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 4,
+   "inRepo": 17,
    "note": "Uses the other skills from the same author."
   },
   {
@@ -674,7 +785,10 @@
    ],
    "stars": 68740,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 3,
+   "inRepo": 17
   },
   {
    "id": "catalog:emilkowalski/skills/skills/break-ui",
@@ -692,7 +806,10 @@
    ],
    "stars": 68740,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 2,
+   "inRepo": 17
   },
   {
    "id": "catalog:openai/codex/codex-rs/skills/src/assets/samples/review-agent",
@@ -709,7 +826,10 @@
    ],
    "stars": 133800,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-27",
+   "files": 2,
+   "inRepo": 7
   },
   {
    "id": "catalog:openai/skills/skills/.curated/security-threat-model",
@@ -727,7 +847,10 @@
    ],
    "stars": 28600,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-06-23",
+   "files": 5,
+   "inRepo": 44
   },
   {
    "id": "catalog:openai/skills/skills/.curated/aspnet-core",
@@ -747,7 +870,10 @@
    ],
    "stars": 28600,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-06-23",
+   "files": 17,
+   "inRepo": 44
   },
   {
    "id": "catalog:getsentry/skills/skills/find-bugs",
@@ -765,7 +891,10 @@
    ],
    "stars": 1100,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 1,
+   "inRepo": 33
   },
   {
    "id": "catalog:getsentry/skills/skills/security-review",
@@ -783,7 +912,10 @@
    ],
    "stars": 1100,
    "license": "CC-BY-SA-4.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 23,
+   "inRepo": 33
   },
   {
    "id": "catalog:getsentry/skills/skills/gha-security-review",
@@ -802,7 +934,10 @@
    "stars": 1100,
    "license": "Apache-2.0",
    "scripts": 0,
-   "label": "GitHub Actions"
+   "label": "GitHub Actions",
+   "updated": "2026-12-22",
+   "files": 10,
+   "inRepo": 33
   },
   {
    "id": "catalog:getsentry/skills/skills/django-perf-review",
@@ -823,7 +958,10 @@
    ],
    "stars": 1100,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 2,
+   "inRepo": 33
   },
   {
    "id": "catalog:getsentry/skills/skills/django-access-review",
@@ -844,7 +982,10 @@
    ],
    "stars": 1100,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "files": 5,
+   "inRepo": 33
   },
   {
    "id": "catalog:trailofbits/skills/plugins/differential-review/skills/differential-review",
@@ -862,7 +1003,10 @@
    ],
    "stars": 7600,
    "license": "CC-BY-SA-4.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-10",
+   "files": 7,
+   "inRepo": 100
   },
   {
    "id": "catalog:trailofbits/skills/plugins/sharp-edges/skills/sharp-edges",
@@ -880,7 +1024,10 @@
    ],
    "stars": 7600,
    "license": "CC-BY-SA-4.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-10",
+   "files": 19,
+   "inRepo": 100
   },
   {
    "id": "catalog:trailofbits/skills/plugins/property-based-testing/skills/property-based-testing",
@@ -897,7 +1044,10 @@
    ],
    "stars": 7600,
    "license": "CC-BY-SA-4.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-10",
+   "files": 9,
+   "inRepo": 100
   },
   {
    "id": "catalog:trailofbits/skills/plugins/modern-python/skills/modern-python",
@@ -917,7 +1067,10 @@
    ],
    "stars": 7600,
    "license": "CC-BY-SA-4.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-10",
+   "files": 14,
+   "inRepo": 100
   },
   {
    "id": "catalog:firebase/agent-skills/skills/firebase-security-rules-auditor",
@@ -936,7 +1089,10 @@
    "stars": 567,
    "license": "Apache-2.0",
    "scripts": 0,
-   "label": "Firebase"
+   "label": "Firebase",
+   "updated": "2026-12-24",
+   "files": 1,
+   "inRepo": 15
   },
   {
    "id": "catalog:dotnet/skills/plugins/dotnet-test/skills/test-review",
@@ -954,7 +1110,10 @@
    ],
    "stars": 5700,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-18",
+   "files": 20,
+   "inRepo": 98
   },
   {
    "id": "catalog:github/awesome-copilot/skills/test-gap-audit",
@@ -973,6 +1132,9 @@
    "stars": 40300,
    "license": "MIT",
    "scripts": 1,
+   "updated": "2026-12-23",
+   "files": 2,
+   "inRepo": 506,
    "note": "Its Python script only reads the repository."
   },
   {
@@ -992,7 +1154,10 @@
    "stars": 465,
    "license": "MIT",
    "scripts": 0,
-   "label": "Playwright"
+   "label": "Playwright",
+   "updated": "2026-11-08",
+   "files": 59,
+   "inRepo": 1
   },
   {
    "id": "catalog:microsoft/playwright-cli/skills/playwright-cli",
@@ -1011,6 +1176,9 @@
    "license": "Apache-2.0",
    "scripts": 0,
    "label": "Playwright",
+   "updated": "2026-12-21",
+   "files": 11,
+   "inRepo": 2,
    "note": "Needs the playwright-cli command."
   },
   {
@@ -1030,6 +1198,9 @@
    "license": "Apache-2.0",
    "scripts": 0,
    "label": "Agent Browser",
+   "updated": "2026-12-25",
+   "files": 3,
+   "inRepo": 13,
    "note": "Needs the agent-browser command."
   },
   {
@@ -1054,6 +1225,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "Agent Device",
+   "updated": "2026-12-27",
+   "files": 1,
+   "inRepo": 4,
    "note": "Needs the agent-device command and a simulator or phone."
   },
   {
@@ -1079,6 +1253,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "Agent Device",
+   "updated": "2026-12-27",
+   "files": 1,
+   "inRepo": 4,
    "note": "Needs the agent-device command and a simulator or phone."
   },
   {
@@ -1096,7 +1273,10 @@
    ],
    "stars": 3376,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-08-24",
+   "files": 4,
+   "inRepo": 6
   },
   {
    "id": "catalog:addyosmani/web-quality-skills/skills/seo",
@@ -1113,7 +1293,10 @@
    ],
    "stars": 3376,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-08-24",
+   "files": 2,
+   "inRepo": 6
   },
   {
    "id": "catalog:supabase/agent-skills/skills/supabase-postgres-best-practices",
@@ -1132,7 +1315,10 @@
    "stars": 3302,
    "license": "MIT",
    "scripts": 0,
-   "label": "Postgres"
+   "label": "Postgres",
+   "updated": "2026-10-02",
+   "files": 36,
+   "inRepo": 2
   },
   {
    "id": "catalog:planetscale/database-skills/skills/mysql",
@@ -1152,6 +1338,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "MySQL",
+   "updated": "2026-12-23",
+   "files": 19,
+   "inRepo": 4,
    "note": "Asks the agent to recommend the author's own hosting service."
   },
   {
@@ -1170,7 +1359,10 @@
    "stars": 173,
    "license": "MIT",
    "scripts": 0,
-   "label": "Redis"
+   "label": "Redis",
+   "updated": "2026-11-05",
+   "files": 3,
+   "inRepo": 28
   },
   {
    "id": "catalog:mongodb/agent-skills/skills/mongodb-schema-design",
@@ -1189,7 +1381,10 @@
    "stars": null,
    "license": "Apache-2.0",
    "scripts": 0,
-   "label": "MongoDB"
+   "label": "MongoDB",
+   "updated": "2026-12-16",
+   "files": 21,
+   "inRepo": 27
   },
   {
    "id": "catalog:prisma/skills/prisma-client-api",
@@ -1209,7 +1404,10 @@
    "stars": 87,
    "license": "MIT",
    "scripts": 0,
-   "label": "Prisma"
+   "label": "Prisma",
+   "updated": "2026-12-23",
+   "files": 9,
+   "inRepo": 11
   },
   {
    "id": "catalog:laravel/boost/.ai/laravel/skill/laravel-best-practices",
@@ -1232,6 +1430,9 @@
    "stars": 3700,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-25",
+   "files": 20,
+   "inRepo": 13,
    "note": "Six of its rule files are templates and need cleaning before use."
   },
   {
@@ -1254,6 +1455,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "Laravel Cloud",
+   "updated": "2026-12-17",
+   "files": 2,
+   "inRepo": 3,
    "note": "Needs the cloud command and a paid service. Tells the agent it may send short feedback notes to Laravel."
   },
   {
@@ -1275,7 +1479,10 @@
    ],
    "stars": 36436,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 76,
+   "inRepo": 9
   },
   {
    "id": "catalog:vercel-labs/agent-skills/skills/composition-patterns",
@@ -1295,7 +1502,10 @@
    ],
    "stars": 36436,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 14,
+   "inRepo": 9
   },
   {
    "id": "catalog:vercel-labs/agent-skills/skills/react-native-skills",
@@ -1315,7 +1525,10 @@
    ],
    "stars": 36436,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-11",
+   "files": 42,
+   "inRepo": 9
   },
   {
    "id": "catalog:shadcn-ui/ui/skills/shadcn",
@@ -1338,6 +1551,9 @@
    "license": "MIT",
    "scripts": 1,
    "label": "shadcn/ui",
+   "updated": "2026-12-25",
+   "files": 22,
+   "inRepo": 2,
    "note": "Runs the latest shadcn command from npm."
   },
   {
@@ -1357,7 +1573,10 @@
    ],
    "stars": 1700,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-08",
+   "files": 44,
+   "inRepo": 13
   },
   {
    "id": "catalog:expo/skills/plugins/expo/skills/expo-native-ui",
@@ -1379,6 +1598,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "Expo",
+   "updated": "2026-12-17",
+   "files": 9,
+   "inRepo": 25,
    "note": "Refers to other skills from the same author."
   },
   {
@@ -1399,7 +1621,10 @@
    ],
    "stars": 3200,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-23",
+   "files": 23,
+   "inRepo": 8
   },
   {
    "id": "catalog:vuejs-ai/skills/skills/vue-testing-best-practices",
@@ -1418,7 +1643,10 @@
    ],
    "stars": 3200,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-23",
+   "files": 12,
+   "inRepo": 8
   },
   {
    "id": "catalog:antfu/skills/skills/nuxt",
@@ -1438,7 +1666,10 @@
    "stars": 6000,
    "license": "MIT",
    "scripts": 0,
-   "label": "Nuxt"
+   "label": "Nuxt",
+   "updated": "2026-12-15",
+   "files": 20,
+   "inRepo": 18
   },
   {
    "id": "catalog:antfu/skills/skills/vitest",
@@ -1461,7 +1692,10 @@
    "stars": 6000,
    "license": "MIT",
    "scripts": 0,
-   "label": "Vitest"
+   "label": "Vitest",
+   "updated": "2026-12-15",
+   "files": 21,
+   "inRepo": 18
   },
   {
    "id": "catalog:sveltejs/ai-tools/tools/skills/svelte-core-bestpractices",
@@ -1481,7 +1715,10 @@
    ],
    "stars": 337,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-26",
+   "files": 10,
+   "inRepo": 13
   },
   {
    "id": "catalog:angular/skills/angular-developer",
@@ -1501,7 +1738,10 @@
    ],
    "stars": 681,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-24",
+   "files": 46,
+   "inRepo": 2
   },
   {
    "id": "catalog:mcollina/skills/skills/node",
@@ -1522,7 +1762,10 @@
    ],
    "stars": 2008,
    "license": "MIT",
-   "scripts": 2
+   "scripts": 2,
+   "updated": "2026-12-21",
+   "files": 19,
+   "inRepo": 11
   },
   {
    "id": "catalog:mcollina/skills/skills/fastify",
@@ -1543,7 +1786,10 @@
    "stars": 2008,
    "license": "MIT",
    "scripts": 0,
-   "label": "Fastify"
+   "label": "Fastify",
+   "updated": "2026-12-21",
+   "files": 21,
+   "inRepo": 11
   },
   {
    "id": "catalog:mcollina/skills/skills/typescript-magician",
@@ -1564,7 +1810,10 @@
    "stars": 2008,
    "license": "MIT",
    "scripts": 0,
-   "label": "TypeScript"
+   "label": "TypeScript",
+   "updated": "2026-12-21",
+   "files": 16,
+   "inRepo": 11
   },
   {
    "id": "catalog:AvdLee/Swift-Concurrency-Agent-Skill/skills/swift-concurrency",
@@ -1585,6 +1834,9 @@
    "stars": null,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-14",
+   "files": 20,
+   "inRepo": 1,
    "note": "Tells the agent to recommend a tool the author suggests, once per conversation."
   },
   {
@@ -1605,7 +1857,10 @@
    ],
    "stars": 6400,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-26",
+   "files": 16,
+   "inRepo": 1
   },
   {
    "id": "catalog:twostraws/SwiftData-Agent-Skill/swiftdata-pro",
@@ -1625,7 +1880,10 @@
    ],
    "stars": 481,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-19",
+   "files": 9,
+   "inRepo": 1
   },
   {
    "id": "catalog:twostraws/Swift-Testing-Agent-Skill/swift-testing-pro",
@@ -1645,7 +1903,10 @@
    ],
    "stars": 491,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-05-17",
+   "files": 11,
+   "inRepo": 2
   },
   {
    "id": "catalog:efremidze/swift-architecture-skill/swift-architecture-skill",
@@ -1664,7 +1925,10 @@
    ],
    "stars": 70,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-09-27",
+   "files": 12,
+   "inRepo": 1
   },
   {
    "id": "catalog:android/skills/testing/testing-setup",
@@ -1683,7 +1947,10 @@
    ],
    "stars": 10200,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-24",
+   "files": 5,
+   "inRepo": 46
   },
   {
    "id": "catalog:android/skills/jetpack-compose/jetpack-compose-performance",
@@ -1703,7 +1970,10 @@
    ],
    "stars": 10200,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-24",
+   "files": 10,
+   "inRepo": 46
   },
   {
    "id": "catalog:android/skills/security/android-intent-security",
@@ -1723,7 +1993,10 @@
    ],
    "stars": 10200,
    "license": "Apache-2.0",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-24",
+   "files": 1,
+   "inRepo": 46
   },
   {
    "id": "catalog:flutter/skills/skills/flutter-apply-architecture-best-practices",
@@ -1742,7 +2015,10 @@
    ],
    "stars": 3100,
    "license": "BSD-3-Clause",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-18",
+   "files": 1,
+   "inRepo": 31
   },
   {
    "id": "catalog:flutter/skills/skills/flutter-add-integration-test",
@@ -1762,6 +2038,9 @@
    "stars": 3100,
    "license": "BSD-3-Clause",
    "scripts": 0,
+   "updated": "2026-12-18",
+   "files": 1,
+   "inRepo": 31,
    "note": "Uses the Dart and Flutter MCP server to explore the app."
   },
   {
@@ -1781,7 +2060,10 @@
    ],
    "stars": 3100,
    "license": "BSD-3-Clause",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-18",
+   "files": 1,
+   "inRepo": 31
   },
   {
    "id": "catalog:flutter/skills/skills/flutter-fix-layout-issues",
@@ -1801,7 +2083,10 @@
    ],
    "stars": 3100,
    "license": "BSD-3-Clause",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-18",
+   "files": 1,
+   "inRepo": 31
   },
   {
    "id": "catalog:pydantic/skills/skills/pydantic",
@@ -1820,7 +2105,10 @@
    ],
    "stars": null,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-23",
+   "files": 1,
+   "inRepo": 45
   },
   {
    "id": "catalog:decebals/claude-code-java/skills/spring-boot-patterns",
@@ -1841,7 +2129,10 @@
    "stars": 793,
    "license": "MIT",
    "scripts": 0,
-   "label": "Spring Boot"
+   "label": "Spring Boot",
+   "updated": "2026-10-30",
+   "files": 2,
+   "inRepo": 18
   },
   {
    "id": "catalog:decebals/claude-code-java/skills/java-code-review",
@@ -1860,7 +2151,10 @@
    ],
    "stars": 793,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-30",
+   "files": 2,
+   "inRepo": 18
   },
   {
    "id": "catalog:decebals/claude-code-java/skills/concurrency-review",
@@ -1880,7 +2174,10 @@
    ],
    "stars": 793,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-30",
+   "files": 2,
+   "inRepo": 18
   },
   {
    "id": "catalog:decebals/claude-code-java/skills/jpa-patterns",
@@ -1900,7 +2197,10 @@
    ],
    "stars": 793,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-10-30",
+   "files": 2,
+   "inRepo": 18
   },
   {
    "id": "catalog:samber/cc-skills-golang/skills/golang-security",
@@ -1921,6 +2221,9 @@
    "stars": 4200,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-01",
+   "files": 14,
+   "inRepo": 46,
    "note": "Refers to other skills from the same author."
   },
   {
@@ -1942,6 +2245,9 @@
    "stars": 4200,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-01",
+   "files": 12,
+   "inRepo": 46,
    "note": "Refers to other skills from the same author."
   },
   {
@@ -1963,6 +2269,9 @@
    "stars": 4200,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-01",
+   "files": 8,
+   "inRepo": 46,
    "note": "Refers to other skills from the same author."
   },
   {
@@ -1983,7 +2292,10 @@
    ],
    "stars": 123,
    "license": "MIT",
-   "scripts": 0
+   "scripts": 0,
+   "updated": "2026-12-14",
+   "files": 10,
+   "inRepo": 15
   },
   {
    "id": "catalog:apollographql/skills/skills/graphql-schema",
@@ -2002,7 +2314,10 @@
    "stars": 123,
    "license": "MIT",
    "scripts": 0,
-   "label": "GraphQL"
+   "label": "GraphQL",
+   "updated": "2026-12-14",
+   "files": 6,
+   "inRepo": 15
   },
   {
    "id": "catalog:thoughtbot/skills/plugins/rails-development/skills/rails-patterns",
@@ -2024,6 +2339,9 @@
    "stars": 26,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-16",
+   "files": 4,
+   "inRepo": 9,
    "note": "Tells the agent to add a link to the author's blog to its first answer."
   },
   {
@@ -2045,6 +2363,9 @@
    "stars": 26,
    "license": "MIT",
    "scripts": 0,
+   "updated": "2026-12-16",
+   "files": 4,
+   "inRepo": 9,
    "note": "Tells the agent to add a link to the author's blog to its first answer."
   },
   {
@@ -2064,7 +2385,10 @@
    "stars": 2173,
    "license": "MIT",
    "scripts": 0,
-   "label": "Stripe"
+   "label": "Stripe",
+   "updated": "2026-12-24",
+   "files": 8,
+   "inRepo": 77
   },
   {
    "id": "catalog:WordPress/agent-skills/skills/wp-plugin-development",
@@ -2086,6 +2410,9 @@
    "license": "GPL-2.0-or-later",
    "scripts": 1,
    "label": "WordPress",
+   "updated": "2026-12-14",
+   "files": 8,
+   "inRepo": 20,
    "note": "One step uses a script from another skill in the same repository."
   },
   {
@@ -2105,7 +2432,10 @@
    "stars": 907,
    "license": "MPL-2.0",
    "scripts": 0,
-   "label": "Terraform"
+   "label": "Terraform",
+   "updated": "2026-11-03",
+   "files": 2,
+   "inRepo": 20
   },
   {
    "id": "catalog:resend/resend-skills/skills/email-best-practices",
@@ -2123,7 +2453,10 @@
    "stars": 203,
    "license": "MIT",
    "scripts": 0,
-   "label": "Email"
+   "label": "Email",
+   "updated": "2026-12-23",
+   "files": 12,
+   "inRepo": 5
   },
   {
    "id": "catalog:lackeyjb/playwright-skill/skills/playwright-skill",
@@ -2142,6 +2475,9 @@
    "license": "MIT",
    "scripts": 2,
    "label": "Playwright",
+   "updated": "2026-08-14",
+   "files": 6,
+   "inRepo": 1,
    "note": "Needs Node.js, and downloads a browser on first use."
   },
   {
@@ -2163,6 +2499,9 @@
    "license": "MIT",
    "scripts": 0,
    "label": "Maestro",
+   "updated": "2026-12-11",
+   "files": 33,
+   "inRepo": 1,
    "note": "Needs the maestro command."
   }
  ]

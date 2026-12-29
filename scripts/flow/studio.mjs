@@ -12,7 +12,9 @@ import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftove
 import { folder, technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
-export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
+export const studioStore = () => openStore(toscaniniHome());
+/** A file of the data that comes with Studio. */
+export const studioData = (name) => JSON.parse(readFileSync(join(packageRoot, "studio", "data", `${name}.json`), "utf8"));
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
 
 export function studioConfig(store, project) {

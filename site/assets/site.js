@@ -23,7 +23,7 @@
   var picks = all("[data-pick]");
   picks.forEach(function (button) {
     button.addEventListener("click", function () {
-      picks.forEach(function (other) { other.setAttribute("aria-pressed", String(other === button)); });
+      picks.forEach(function (other) { other.setAttribute("aria-pressed", String(other.getAttribute("data-pick") === button.getAttribute("data-pick"))); });
       all("[data-agent]").forEach(function (panel) { panel.hidden = panel.getAttribute("data-agent") !== button.getAttribute("data-pick"); });
     });
   });

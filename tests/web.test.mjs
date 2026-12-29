@@ -71,12 +71,14 @@ test("signing in goes through WorkOS and opens Studio, without this computer's f
   const arrived = await signIn();
   assert.deepEqual([arrived.status, arrived.headers.location, asked[0].url, asked[0].client_secret], [302, "/#/flows", "https://api.workos.com/user_management/authenticate", undefined]);
   const cookie = await session(), answer = await call("GET", "/api/state", { cookie }), state = JSON.parse(answer.text);
-  assert.deepEqual([answer.status, state.web, state.folder, state.flows.length, state.projects], [200, true, "", 1, []]);
+  assert.deepEqual([answer.status, state.web, state.folder, state.flows.length, state.projects], [200, true, "", 2, []]);
   assert.ok(state.skills.every(({ source }) => source === "toscanini"));
   assert.match(answer.headers["strict-transport-security"], /max-age/);
   assert.equal((await call("GET", "/", { cookie })).status, 200);
   assert.equal(JSON.parse((await call("GET", "/api/found", { cookie })).text).error, "Not found", "there is no such address");
-  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [], shared: 0 });
+  assert.deepEqual(JSON.parse((await call("GET", "/api/history", { cookie })).text), { tasks: [], misses: [], shared: 0, suggestions: [] });
+  const decision = await call("PUT", "/api/suggestions/x", { cookie, body: { action: "discard" } });
+  assert.deepEqual([decision.status, JSON.parse(decision.text).error], [404, "Not found"], "there is no such address: suggestions are only on the computer");
   assert.match(JSON.parse((await call("GET", "/api/history/x?project=y", { cookie })).text).error, /not kept/);
   for (const path of ["/api/found", "/api/activity", "/api/inspect?path=/etc"]) assert.equal((await call("GET", path, { cookie })).status, 404, path);
   assert.equal((await call("POST", "/api/projects", { cookie, body: { project: { name: "x", path: "/tmp" } } })).status, 404);
@@ -216,7 +218,7 @@ test("what an account cannot keep is refused by name, and nobody is told it was 
   const { status, body } = await call("POST", "/api/flows", { cookie, body: { flow: big } });
   assert.equal(status, 400);
   assert.match(body.error, /"Big one" is too big/);
-  assert.equal((await call("GET", "/api/state", { cookie })).body.flows.length, 1);
+  assert.equal((await call("GET", "/api/state", { cookie })).body.flows.length, 2);
   assert.match((await call("POST", "/api/flows", { cookie, body: { flow: { ...big, about: "x".repeat(2_000_000) } } })).body.error, /too large/);
 });
 
@@ -409,7 +411,10 @@ test("no more than a few requests of one person run at the same time, and a fail
   let open; const gate = new Promise((done) => (open = done));
   drive.after = async (...given) => { await gate; return read(...given); };
   const many = Array.from({ length: 12 }, () => call("GET", "/api/state", { cookie }));
-  await new Promise((done) => setTimeout(done, 100)); open();
+  // The refused ones answer while the others still wait: on a slow computer a fixed time was over before all of them had arrived.
+  let refused = 0; for (const one of many) one.then(() => { refused += 1; }, () => {});
+  for (let wait = 0; refused < 9 && wait < 500; wait += 1) await new Promise((done) => setTimeout(done, 10));
+  open();
   const answers = (await Promise.all(many)).map(({ status }) => status).sort();
   assert.deepEqual([answers.filter((status) => status === 200).length, answers.filter((status) => status === 429).length], [3, 9]);
   assert.equal((await call("GET", "/api/state", { cookie })).status, 200);
@@ -438,7 +443,7 @@ test("a thousand things open without reading the team for each one", () => {
   const store = openStore(mkdtempSync(join(tmpdir(), "toscanini-many-")));
   for (let at = 0; at < 600; at += 1) { store.createMember({ name: `M${at}` }); store.createFlow({ name: `F${at}`, steps: [], bench: [{ id: "a", name: "A" }] }); }
   const began = Date.now();
-  assert.equal(store.flows().items.length, 601);
+  assert.equal(store.flows().items.length, 602);
   assert.ok(Date.now() - began < 1500, `${Date.now() - began} ms`);
   store.close();
 });

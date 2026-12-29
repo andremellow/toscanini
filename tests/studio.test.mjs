@@ -13,11 +13,13 @@ import { answer, cancel, move, record, save, start } from "../scripts/flow/task.
 import { history, pastTask } from "../scripts/studio/history.mjs";
 import { check, isPrivate } from "../scripts/studio/network.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
-import { openStore } from "../scripts/studio/store.mjs";
-import { dress, dressProject, skillsOf } from "../scripts/studio/changes.mjs";
+import { openStore, readyFlows } from "../scripts/studio/store.mjs";
+import { dress, dressProject, skillsFor, skillsOf, suggestions, withSuggestion } from "../scripts/studio/changes.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { flowOnGitHub, frontMatter, parseLink, skillsOnGitHub } from "../scripts/studio/skills.mjs";
 
+/** The complete flow, which has every kind of step and agent. */
+const complete = (state) => state.flows.find(({ id }) => id === "toscanini-flow");
 const servers = [];
 after(() => servers.forEach((server) => server.close()));
 async function studio(options = {}) {
@@ -45,10 +47,10 @@ const project = (files) => {
 
 test("a flow is saved with its agents, and an old version cannot overwrite a new one", async () => {
   const { home, call } = await studio();
-  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const flow = complete((await call("GET", "/api/state")).body);
   flow.steps[0].agents[0].instructions = "Só pergunte uma vez.";
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).body.rev, 2);
-  assert.equal((await call("GET", "/api/state")).body.flows[0].steps[0].agents[0].instructions, "Só pergunte uma vez.");
+  assert.equal(complete((await call("GET", "/api/state")).body).steps[0].agents[0].instructions, "Só pergunte uma vez.");
   // The answer of a save may be lost. Sending the same again is fine, and something else on an old version is not.
   assert.deepEqual([await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })].map(({ status, body }) => [status, body.rev]), [[200, 2]]);
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow: { ...flow, name: "Old window" } })).status, 409);
@@ -89,7 +91,7 @@ test("flows and projects saved as files come into the database once, and the fil
 });
 
 test("a project uses a shared flow, or one of its own that no other project can follow", async () => {
-  const home = mkdtempSync(join(tmpdir(), "studio-")), store = openStore(home), folder = project({ "Package.swift": "" });
+  const home = mkdtempSync(join(tmpdir(), "studio-")), store = openStore(home, readyFlows()["toscanini-flow"]), folder = project({ "Package.swift": "" });
   const mine = store.useProject({ path: folder });
   assert.deepEqual([mine.areas, mine.flow], [[{ dir: "/", technology: "swift" }], "toscanini-flow"]);
   assert.equal(store.useProject({ path: folder, name: "Other" }).id, mine.id);
@@ -121,13 +123,13 @@ test("the page says that it knows what comes before and after, so what it leaves
 test("someone of the team is the same everywhere, with one memory", async () => {
   const { home, call } = await studio(), folder = project({ "composer.json": "{}" });
   const send = async (method, path, body) => { const answer = await call(method, path, body); assert.equal(answer.status, 200, answer.body.error); return answer.body; };
-  const flow = (await call("GET", "/api/state")).body.flows[0], step = flow.steps.findIndex(({ agents }) => agents.some(({ id }) => id === "developer"));
+  const flow = complete((await call("GET", "/api/state")).body), step = flow.steps.findIndex(({ agents }) => agents.some(({ id }) => id === "developer"));
   const place = flow.steps[step].agents[0];
   const ana = await send("POST", "/api/members", { member: { ...place, name: "Ana", instructions: "Small steps.", rules: [{ level: "block", text: "Has a test" }] } });
   Object.assign(place, { member: ana.id, instructions: "Only here.", rules: [] });
   await send("PUT", `/api/flows/${flow.id}`, { rev: 1, flow });
-  const shop = await send("POST", "/api/projects", { project: { name: "Shop", path: folder, areas: [] } });
-  const other = await send("POST", "/api/projects", { project: { name: "Other", path: project({}), areas: [] } });
+  const shop = await send("POST", "/api/projects", { project: { name: "Shop", path: folder, areas: [], flow: flow.id } });
+  const other = await send("POST", "/api/projects", { project: { name: "Other", path: project({}), areas: [], flow: flow.id } });
   assert.equal(shop.flow, "toscanini-flow");
   await send("PUT", `/api/projects/${shop.id}`, { rev: shop.rev, project: { ...shop, changes: { agents: { developer: { instructions: "In the shop." } }, added: [] } } });
   await send("PUT", `/api/members/${ana.id}`, { rev: ana.rev, member: { ...ana, name: "Ana Paula" } });
@@ -148,8 +150,7 @@ test("someone of the team is the same everywhere, with one memory", async () => 
   await send("DELETE", `/api/members/${ana.id}`, {});
   assert.deepEqual([who(shop.id).member, who(shop.id).name, who(shop.id).instructions, who(shop.id).rules.length], ["", "Ana Paula", "Small steps.\n\nIn the shop.", 1]);
   assert.deepEqual([who(other.id).instructions, who(other.id).lessons, store.lessons()], ["Small steps.\n\nOnly here.", [], []]);
-  const { flows } = (await call("GET", "/api/state")).body;
-  assert.equal(flows[0].steps[step].agents[0].instructions, "Small steps.\n\nOnly here.");
+  assert.equal(complete((await call("GET", "/api/state")).body).steps[step].agents[0].instructions, "Small steps.\n\nOnly here.");
   assert.equal((await send("POST", "/api/check-flow", { flow })).flow.steps[step].agents[0].member, "");
   store.close();
 });
@@ -175,21 +176,21 @@ test("the page gets no folder of this computer with the skills", async () => {
 
 test("a bad flow is refused and leaves the saved one alone", async () => {
   const { call } = await studio();
-  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const flow = complete((await call("GET", "/api/state")).body);
   for (const id of ["../../escape", flow.steps[1].agents[0].id]) {
     const bad = structuredClone(flow);
     bad.steps[0].agents[0].id = id;
     assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow: bad })).status, 400);
   }
-  assert.equal((await call("GET", "/api/state")).body.flows[0].rev, 1);
+  assert.equal(complete((await call("GET", "/api/state")).body).rev, 1);
 });
 
 test("a flow from the first version keeps where rejected work goes", async () => {
   const { call } = await studio();
-  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const flow = complete((await call("GET", "/api/state")).body);
   for (const agent of flow.steps.flatMap((step) => step.agents)) agent.onReject = "build";
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 200);
-  const saved = (await call("GET", "/api/state")).body.flows[0];
+  const saved = complete((await call("GET", "/api/state")).body);
   assert.ok(saved.steps.flatMap((step) => step.agents).every((agent) => agent.onReject === "step:build"));
   saved.steps[0].agents[0].onReject = "step:../x";
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 2, flow: saved })).status, 400);
@@ -197,24 +198,24 @@ test("a flow from the first version keeps where rejected work goes", async () =>
 
 test("a step can wait for the person, and one from before that does not", async () => {
   const { home, call } = await studio();
-  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const flow = complete((await call("GET", "/api/state")).body);
   assert.deepEqual(flow.steps.filter(({ approval }) => approval).map(({ name }) => name), ["Plan"]);
   for (const step of flow.steps) delete step.approval;
   flow.steps[0].approval = true;
   await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow });
-  const store = openStore(home), shop = store.useProject({ path: project({}) });
+  const store = openStore(home), shop = store.useProject({ path: project({}), flow: flow.id });
   assert.deepEqual(store.projectFlow(shop.id).steps.map(({ approval }) => approval), [true, ...Array(5).fill(undefined)]);
   store.close();
 });
 
 test("a flow from before the types of work opens with the usual ones and the same conditions", async () => {
   const { call } = await studio();
-  const flow = (await call("GET", "/api/state")).body.flows[0];
+  const flow = complete((await call("GET", "/api/state")).body);
   const now = flow.steps.flatMap((step) => step.agents).map((agent) => agent.when), types = flow.types;
   delete flow.types;
   for (const agent of flow.steps.flatMap((step) => step.agents)) agent.when = { type: agent.when.technologies ? "technology" : agent.when.globs ? "files" : "always", ...agent.when };
   assert.equal((await call("PUT", `/api/flows/${flow.id}`, { rev: 1, flow })).status, 200);
-  const saved = (await call("GET", "/api/state")).body.flows[0];
+  const saved = complete((await call("GET", "/api/state")).body);
   assert.deepEqual(saved.types, types);
   assert.deepEqual(saved.steps.flatMap((step) => step.agents).map((agent) => agent.when), now);
 });
@@ -411,9 +412,9 @@ test("a big repository on GitHub comes a few files at a time, and stops when it 
   await assert.rejects(flowOnGitHub("github.com/a/b", github(200_000)), /too large/);
 });
 
-test("the community list and the ready-made flow only have complete skills, at a fixed version", () => {
+test("the community list and the ready-made flows only have complete skills, at a fixed version", () => {
   const data = (name) => JSON.parse(readFileSync(new URL(`../studio/data/${name}`, import.meta.url), "utf8"));
-  const { skills } = data("catalog.json"), flow = cleanFlow(data("default-flow.json")), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
+  const { skills } = data("catalog.json"), flows = [data("small-team-flow.json"), data("default-flow.json"), ...data("community-flows.json").map(({ flow }) => flow)].map(cleanFlow), recommended = data("recommended.json"), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
   const known = (name) => [...model.match(new RegExp(`const ${name}: Record<string, string> = \\{([\\s\\S]*?)\\n\\};`))[1].matchAll(/([a-z]+|"[a-z-]+"): "/g)].map(([, id]) => id.replaceAll('"', ""));
   const technologies = known("TECHNOLOGIES"), topics = known("TOPICS");
   assert.equal(new Set(skills.map(({ id }) => id)).size, skills.length);
@@ -421,13 +422,72 @@ test("the community list and the ready-made flow only have complete skills, at a
     assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
     assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
     assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
+    assert.match(skill.updated, /^20\d\d-\d\d-\d\d$/, skill.id);
+    assert.ok(skill.files > skill.scripts && skill.inRepo >= 1, skill.id);
     assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
   }
-  for (const agent of [...flow.steps.flatMap((step) => step.agents), ...flow.bench]) {
+  for (const [technology, id] of Object.entries(recommended)) {
+    const skill = skills.find((item) => item.id === id);
+    assert.ok(technologies.includes(technology) && skill, `${technology}: ${id}`);
+    assert.ok(!skill.technologies.length || skill.technologies.includes(technology), `${skill.title} is not for ${technology}`);
+  }
+  for (const flow of flows) for (const agent of [...flow.steps.flatMap((step) => step.agents), ...flow.bench]) {
     const all = skillsOf(agent);
-    assert.ok(all.length, `${agent.name} has no skill`);
+    assert.ok(all.length, `${agent.name} of ${flow.name} has no skill`);
     for (const { skill } of all) if (skill.repo) assert.equal(skill.sha, skills.find(({ id }) => id === skill.id)?.sha, `${agent.name}: ${skill.title}`);
   }
+});
+
+test("a skill is suggested only to who writes the code, for a technology without one", () => {
+  const catalog = [{ id: "l", title: "Laravel best", source: "catalog", repo: "a/l", path: "", sha: "1" }, { id: "r", title: "React best", source: "catalog", repo: "a/r", path: "s", sha: "2", by: "R" }], recommended = { laravel: "l", react: "r", nextjs: "r", vue: "gone" };
+  const agent = (id, more = {}) => ({ id, name: id, skill: null, skills: {}, when: {}, edits: true, ...more }), flow = (agents, mode = "together") => ({ steps: [{ mode, agents }] });
+  const found = (value, ...technologies) => suggestions(value, technologies, recommended, catalog).map((offer) => `${offer.agent.id} ${offer.technology} ${offer.skill.id}`);
+  assert.deepEqual(found(flow([agent("dev"), agent("rev", { edits: false })]), "laravel", "react", "laravel"), ["dev laravel l", "dev react r"]);
+  assert.deepEqual(found(flow([agent("dev")]), "vue", "elixir"), [], "one that is not in the list, and a technology with none");
+  assert.deepEqual(found(flow([agent("dev", { member: "ana" })]), "laravel"), [], "the skills of a teammate are chosen in the team");
+  assert.deepEqual(found(flow([agent("dev", { skills: { laravel: { id: "own", title: "Own" } } })]), "laravel", "react"), ["dev react r"]);
+  assert.deepEqual(found(flow([agent("dev", { skill: catalog[0] })]), "laravel"), [], "the same one, already followed for everything");
+  const many = [agent("any"), agent("web", { when: { technologies: ["laravel"] } }), agent("ios", { when: { technologies: ["swift"] } })];
+  assert.deepEqual([found(flow(many, "pick-one"), "laravel"), found(flow(many), "laravel"), found(flow(many, "pick-one"), "react")], [["web laravel l"], ["any laravel l", "web laravel l"], ["any react r"]]);
+  assert.deepEqual(found(flow([agent("dev", { skills: { react: catalog[1] } })]), "react", "nextjs", "laravel"), ["dev nextjs r", "dev laravel l"], "the same skill, followed only for another technology");
+  // The most an agent can have is 40, and each yes for one with a skill for another technology brings its general ones along.
+  const lots = (count, more) => Array.from({ length: count }, (_, at) => ({ id: `s${at}`, title: "S", source: "catalog", repo: "a/s", sha: "1", ...more }));
+  assert.deepEqual([39, 40].map((count) => found(flow([agent("dev", { more: lots(count) })]), "laravel").length), [1, 0]);
+  const vue = { skills: { vue: { id: "v", title: "V", source: "catalog", repo: "a/v", sha: "1" } } };
+  assert.deepEqual([12, 13].map((count) => found(flow([agent("dev", { ...vue, more: lots(count, { for: "rest" }) })]), "laravel", "react").length), [2, 0]);
+  // After a yes, the others that fit are still there.
+  const full = agent("dev", { ...vue, more: lots(12, { for: "rest" }) }), then_ = { ...full, ...withSuggestion(full, { technology: "react", skill: catalog[1] }) };
+  assert.deepEqual([found(flow([then_]), "laravel", "react"), skillsOf({ ...then_, ...withSuggestion(then_, { technology: "laravel", skill: catalog[0] }) }).length], [["dev laravel l"], 39]);
+  // What the agent already follows still counts, and only what a flow keeps is saved.
+  const general = { id: "tdd", title: "TDD", source: "catalog", repo: "a/t", sha: "3" }, own = { ...general, id: "any" }, dev = agent("dev", { skill: own, more: [general] });
+  const now = { ...dev, ...withSuggestion(dev, { technology: "react", skill: catalog[1] }) };
+  assert.deepEqual(skillsFor(now, ["react"]).map(({ id }) => id).sort(), ["any", "r", "tdd"]);
+  assert.deepEqual(skillsFor(now, ["laravel"]).map(({ id }) => id).sort(), ["any", "tdd"]);
+  const rest = agent("dev", { skill: general, skills: { vue: own } }), then = { ...rest, ...withSuggestion(rest, { technology: "react", skill: catalog[1] }) };
+  assert.deepEqual([["react"], ["laravel"], ["vue"]].map((technologies) => skillsFor(then, technologies).map(({ id }) => id).sort()), [["r", "tdd"], ["tdd"], ["any"]], "one for any other technology still counts here");
+  assert.deepEqual(now.skills.react, { id: "r", title: "React best", source: "catalog", repo: "a/r", path: "s", sha: "2" });
+});
+
+test("the page gets both ready-made flows and what is recommended", async () => {
+  const { call } = await studio(), { ready, recommended } = (await call("GET", "/api/state")).body;
+  assert.deepEqual([ready.small.name, ready.complete.name, recommended.laravel], ["Small Team", "Toscanini Flow", "catalog:laravel/boost/.ai/laravel/skill/laravel-best-practices"]);
+});
+
+test("a Studio without flows starts with the two ready-made ones, and whoever has one gets nothing new", () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-")), ids = (store) => store.flows().items.map(({ id }) => id).sort(), at = (given) => { const store = openStore(home, given); try { return ids(store); } finally { store.close(); } };
+  assert.deepEqual([at(), at()], [["small-team", "toscanini-flow"], ["small-team", "toscanini-flow"]]);
+  const store = openStore(home);
+  assert.equal(store.usualFlow(), "small-team");
+  store.removeFlow("small-team");
+  assert.equal(store.usualFlow(), "toscanini-flow");
+  store.close();
+  assert.deepEqual(at(), ["toscanini-flow"], "one that was removed does not come back");
+  // From 0.10.8, where there was only the complete one.
+  const old = mkdtempSync(join(tmpdir(), "studio-")), before = JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.8.json", import.meta.url), "utf8")), first = openStore(old, before), kept = first.flows();
+  first.close();
+  const after = openStore(old);
+  assert.deepEqual(after.flows(), kept);
+  after.close();
 });
 
 test("more skills that make no sense are refused, in a flow, in a teammate and in what a project changes", async () => {
@@ -507,7 +567,7 @@ test("history tells the way a task took, also in another working copy, and keeps
   const copy = `${path}-copy`;
   git("worktree", "add", "-q", copy);
   const made = (await call("POST", "/api/projects", { project: { name: "P", path, areas: [] } })).body.id;
-  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [], shared: 0 });
+  assert.deepEqual((await call("GET", "/api/history")).body, { tasks: [], misses: [], shared: 0, suggestions: [] });
 
   let task = start(copy, { title: "Login", type: "feature" });
   const say = (id, verdict, text = "Fine") => record(copy, task, id, { verdict, text: `${text}\nVERDICT: ${verdict.toUpperCase()}`, witnessed: true });

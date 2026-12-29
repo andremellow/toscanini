@@ -1,6 +1,6 @@
 ---
 name: toscanini
-description: Sets up Toscanini in a project, changes which flow a project uses, or updates it. Use when the person asks to start, initialize, install, update or remove Toscanini, or asks which Toscanini flow a project follows. Use it too when a review of a pull request, or the person, finds a problem in work that went through a Toscanini flow. Also use it, in any project, when the person asks to find, compare or suggest a skill for an agent. Not for doing other tasks in a project that already has it.
+description: Sets up Toscanini in a project, changes which flow a project uses, or updates it. Use when the person asks to start, initialize, install, update or remove Toscanini, or asks which Toscanini flow a project follows. Use it too when a review of a pull request, or the person, finds a problem in work that went through a Toscanini flow, and when the person asks what to learn from a task of a flow. Also use it, in any project, when the person asks to find, compare or suggest a skill for an agent. Not for doing other tasks in a project that already has it.
 ---
 
 # Toscanini
@@ -30,7 +30,15 @@ Something found after the flow said the work was ready, such as a comment of a r
 
 1. Find the task that made the change with `toscanini history`. It may be an earlier one than the task of this pull request.
 2. Read what each agent said in that task, and find why nobody saw the problem. Say only what the records show. When the reason is not known, say so.
-3. Record it, in plain words, without code and without data of real people, such as names, emails or numbers of customers: `toscanini history missed <task> --level P2 --by "Codex" --link <address of the comment> --title "<the problem>" --why "<why it got through>" --agent "<id>=<why this agent did not see it>" --learned "<what changed because of it>"`. Use `--proposed` for a change the person did not accept yet. Recording the same address again replaces what was there.
+3. Record it, in plain words, without code and without data of real people, such as names, emails or numbers of customers: `toscanini history missed <task> --level P2 --by "Codex" --link <address of the comment> --title "<the problem>" --why "<why it got through>" --agent "<id>=<why this agent did not see it>" --learned "<what changed because of it>"`. Use `--proposed "<id>=<lesson>"` for a lesson the person did not accept yet, with the agent that should learn it: they accept it in Studio. Without an agent it is only a note. Recording the same address again replaces what was there.
+
+## What to learn from a task
+
+When agents rejected something in a task, or a check failed, `toscanini task next` says at its end to look at it. The person can ask later too, for any task that is over: "Suggest what to learn from the task <id> in Toscanini".
+
+1. In the project's folder run `toscanini task learn --task <id>`. It shows what was stopped, the agents, and how to answer. The ids are in `toscanini history`.
+2. Suggest up to 3 lessons with `toscanini task learn --task <id> <agent> "<lesson>" --why "<what happened>"`, only for what can happen again. If nothing can: `toscanini task learn --task <id> --nothing "<why>"`.
+3. Tell the person what you suggested. It waits for them in Studio, in History, and until they accept it no agent reads it.
 
 Lessons and changes to the flow belong to the person. Propose them; do not add them.
 

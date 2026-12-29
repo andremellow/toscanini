@@ -1,6 +1,6 @@
 // The commands that use a flow inside a project.
 
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,28 +8,32 @@ import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
-import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, TOOLS } from "./project.mjs";
+import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
-import { mapAgents, whole } from "../studio/changes.mjs";
-import { agentsIn } from "./join.mjs";
-import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
+import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
+import { agentsIn, technologiesOf } from "./join.mjs";
+import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
+import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
-import { plain, plainLink } from "../studio/runs.mjs";
+import { plain, plainLink, refOf } from "../studio/runs.mjs";
 import { question, testLines } from "./tests.mjs";
-import { adopt, bring, freshen, keepTests, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, bring, freshen, keepTests, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
+import { hint, nothing, show as showRejected, suggest } from "./learn.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
 
 const MANIFEST = ".toscanini/manifest.json";
 const classic = (root) => existsSync(join(root, MANIFEST));
 
-async function choose(question, options) {
+/** `names` are the options as a person would type them, when more than the name is shown. */
+async function choose(question, options, names = options) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     options.forEach((option, at) => console.log(`  ${at + 1}. ${option}`));
     for (;;) {
-      const answer = (await rl.question(`${question} [1] `)).trim() || "1", at = Number(answer) - 1;
-      if (options[at]) return at;
+      const answer = (await rl.question(`${question} [1] `)).trim() || "1", at = Number(answer) - 1, named = names.findIndex((name) => name.toLowerCase() === answer.toLowerCase());
+      if (options[at] ?? options[named]) return options[at] ? at : named;
+      console.log(`Type a number from 1 to ${options.length}, or press Enter for 1.`);
     }
   } finally { rl.close(); }
 }
@@ -76,6 +80,18 @@ async function fromElsewhere(store, root, values, talk) {
   console.log(`This folder ${values["dry-run"] ? "would be" : "will be"} connected to "${found.name}", from another computer.`);
   return found;
 }
+/** The skills for the technologies of the project, for who writes the code. With nobody to ask, they are only named. Returns the accepted ones. */
+async function suggested({ flow, config }, talk) {
+  if (!flow || !config) return [];
+  const catalog = studioData("catalog").skills, found = suggestions(config.flow, technologiesOf(config.areas), studioData("recommended"), catalog), taken = [];
+  for (const { agent, technology, skill } of found) {
+    const link = `https://github.com/${skill.repo}/tree/${skill.sha}${skill.path ? `/${skill.path}` : ""}`;
+    console.log(`\n${agent.name} can follow a skill for this project's technology (${technology}): "${skill.title}", by ${skill.by}.\n${skill.about}${skill.note ? `\nNote: ${skill.note}` : ""}\n${link}`);
+    if (!talk) console.log(`It was not added. It can be added in Studio: open the project there, and then ${agent.name}. A coding agent reading this should tell the person.`);
+    else if (await yes("Add it?")) taken.push({ agent, technology, skill });
+  }
+  return taken;
+}
 /** What was shown is what is done. A person can edit the files while a question waits. */
 const sameChanges = (a, b) => isDeepStrictEqual([a?.changes, a?.conflicts, a?.tools], [b?.changes, b?.conflicts, b?.tools]);
 const changed = (what) => `The flow or its files changed before your answer, so nothing was ${what}. Run this again.`;
@@ -92,33 +108,46 @@ export async function initCommand(args) {
     if (known && values.project && ![known.id, known.name.toLowerCase()].includes(values.project.toLowerCase())) throw new Error(`This folder is already the project "${known.name}" in Studio. To connect it to another one, remove that project in Studio first.`);
     const joined = known ? null : await fromElsewhere(store, root, values, talk);
     known ??= joined;
+    // The project before any question. An answer is about this one, and does not replace what changes in Studio meanwhile.
+    const before = known, moved = ({ project }) => project?.id !== before?.id || project?.rev !== before?.rev;
     const keep = here && !values.flow && (!known || ["project", "both"].includes(compare(root, studioConfig(store, known))));
     let pick = null;
     if (keep) {
       console.log(`This project already has the flow "${readFlow(root).flow.name}", from its repository. It stays as it is.${known ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
     } else {
-      const flows = store.flows().items;
+      // The usual one goes first, because Enter picks it.
+      const usual = store.usualFlow(), flows = store.flows().items.sort((a, b) => (b.id === usual) - (a.id === usual));
       let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === known?.flow);
       if (values.flow && !flow) throw new Error(`There is no flow called "${values.flow}". You have: ${flows.map((item) => item.name).join(", ")}`);
-      if (!flow) flow = flows.length > 1 && talk ? flows[await choose("Which flow should this project use?", flows.map((item) => item.name))] : flows.find((item) => item.id === "toscanini-flow") ?? flows[0];
+      const shared = flows.filter((item) => !item.project);
+      if (!flow) flow = shared.length > 1 && talk ? shared[await choose("Which flow should this project use?", shared.map(({ name, about }) => (about ? `${name}: ${about.split("\n")[0].slice(0, 160)}` : name)), shared.map(({ name }) => name))] : shared[0];
       if (!known || (values.flow && known.flow !== flow.id)) pick = flow.id;
     }
+    let changes = { agents: {}, added: [] };
     // The flow as it will be written. Studio itself changes only after the files are in the project.
     const more = (project) => (here && project ? withAnswers(root, project) : null);
     const look = () => {
-      const project = studioProject(store, root) ?? (joined && store.readProject(joined.id));
+      const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
+      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
       return { project, flow, config };
     };
+    // A question may have waited for long, so what it was about must still be there.
+    const seen = look();
+    if (moved(seen) || (pick && !seen.config)) throw new Error(changed("written"));
+    // In a flow only for this project there is nothing to differ from: the skill goes into the flow itself, in Studio.
+    const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
+    if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
+    for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
     const { project, flow, config } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
+    if (pick && project && project.flow !== pick && (Object.keys(project.changes.agents).length || project.changes.added.length || project.changes.layout)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -130,8 +159,9 @@ export async function initCommand(args) {
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
     const said = { areas: config.areas, ...(config.tests ? { tests: config.tests } : {}) };
+    const added = project || !pick ? project : store.useProject({ path: root, flow: pick, areas: config.areas });
     const saved = !pick ? (project ? takeAnswers(store, root, project) : adopt(store, root, config))
-      : ((made) => store.saveProject(made.id, { ...made, flow: pick, base: flow, changes: {}, ...said }, made.rev, true))(project ?? store.useProject({ path: root, flow: pick, areas: config.areas }));
+      : store.saveProject(added.id, { ...added, flow: pick, base: flow, changes, ...said }, added.rev, true);
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
@@ -194,6 +224,9 @@ toscanini task status | list
 toscanini task take <id>                        go on with a task of this conversation that is open under another session
 toscanini task cancel "<reason>"                stop a task, when the person asks
 toscanini task skip "<reason>"                  work without the flow, when the person asks
+toscanini task learn [--task <id>]              what was rejected, or failed a check, in a task that is over
+toscanini task learn <agent> "<lesson>" --why "<what happened>"    suggest a lesson, which the person accepts or not in Studio
+toscanini task learn --nothing "<why>"          say that nothing in it can happen again
 
 Add --session <id> when your coding agent shows one. Never invent one: without it, Toscanini uses the one of the conversation.`;
 
@@ -227,11 +260,29 @@ async function goOn(root, task) {
       return tasks.move(root, fresh, notices);
     });
   }
-  return tasks.inTurn(root, () => tasks.say(root, tasks.readTask(root, task.id)));
+  // Any of what goes on can be the end of the task.
+  return tasks.inTurn(root, () => { const now = tasks.readTask(root, task.id); return tasks.say(root, now) + hint(now); });
+}
+
+/** The task to learn from. It may be an old one, and in another working copy of the project, as in History. */
+function learnFrom(root, session, id, work) {
+  id ??= tasks.readSession(root, session).task;
+  if (!id) throw new Error("Say which task, with --task <id>. 'toscanini history' lists them.");
+  const none = new Error(`There is no record of a task ${id} here. It is on the computer where the task ran, or it was already deleted: a record stays for about 30 days.`);
+  if (!isId(id)) throw none;
+  // The web and the other computers know a task by an id without its title.
+  const found = [root, ...copiesOf(root)].flatMap((copy) => { const at = join(copy, RUNTIME, "tasks"); return (existsSync(at) ? readdirSync(at) : []).filter((name) => (name === id || refOf(name) === id) && existsSync(join(at, name, "task.json"))).map((name) => ({ folder: copy, name })); });
+  const { folder, name } = found.find((one) => one.name === id) ?? found[0] ?? {};
+  if (!folder) throw none;
+  return tasks.inTurn(folder, () => {
+    const task = tasks.readTask(folder, name);
+    if (!task) throw none;
+    return work(folder, task);
+  });
 }
 
 export async function taskCommand(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
   if (values.help || !action) return console.log(TASK_HELP);
   const root = projectRoot(values.target);
@@ -258,6 +309,17 @@ export async function taskCommand(args) {
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task take ${rest[0] ?? "<id>"} --session ${own}`);
     return console.log(tasks.inTurn(root, () => tasks.take(root, rest[0], session, tool)));
   }
+  if (action === "learn") {
+    const [agent, ...words] = rest, { why } = values;
+    if (values.nothing !== undefined && (agent || why !== undefined)) throw new Error("Suggest a lesson or say --nothing, not both");
+    console.log(learnFrom(root, session, values.task, (folder, task) => {
+      if (values.nothing !== undefined) return nothing(folder, task, values.nothing);
+      return agent || why !== undefined ? suggest(folder, task, agent ?? "", words.join(" "), why) : showRejected(task, folder === root ? "" : folder);
+    }));
+    // Where Studio cannot be opened, nobody knows.
+    if (await withStudio((store) => !copiesOf(root).some((copy) => store.projectAt(copy))).catch(() => false)) console.log("\nNote: Toscanini Studio on this computer does not have this project yet, so the person cannot decide there. What you suggest waits in the record of the task until they add the project, with 'toscanini init'.");
+    return keepRuns();
+  }
   if (action === "list") {
     const open = tasks.openTasks(root);
     return console.log(open.map((task) => `${task.id}  ${task.status}  ${tasks.currentStep(task)?.name ?? ""}  ${task.title}  (${task.session ? `session ${task.session}` : "no session"})`).join("\n") || "No open tasks.");
@@ -276,7 +338,7 @@ export async function taskCommand(args) {
     if (over) throw new Error(`This task is over. ${elsewhere}Start a new one.`);
     if (action === "files") { going = tasks.planFiles(root, task, rest, process.cwd()); return ""; }
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
-    if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return "Cancelled."; }
+    if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return `Cancelled.${hint(task)}`; }
     if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
     if (action === "answer") {
       const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
@@ -302,6 +364,8 @@ toscanini history missed <task> --title "<the problem>" --why "<why it got throu
     --agent "<id>=<why this agent did not see it>"    once for each agent
     --learned "<what changed because of it>"          once for each lesson that is in use
     --proposed "<what should change>"                 once for each lesson the person did not accept yet
+    --proposed "<id>=<lesson>"                        the same, for one agent: the person can accept it in Studio, in History
+                        Its words are part of the texts of the problem, which can go to the account, so no names of people and no data in it
 
 toscanini history texts on|off                   whether titles and what you and the agents wrote go to your account too
 
@@ -327,7 +391,8 @@ export async function historyCommand(args) {
     if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.bare ? `${task.type || "Task"}, ran on another computer` : task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level}${miss.bare ? "" : ` ${miss.title}`}`).join("")}`).join("\n") || "No tasks yet.");
     if (action === "add") {
       if (rest.length !== 1) throw new Error("Say one folder: the one of a task, or one with several");
-      const { runs, problems } = recordsIn(rest[0], project.id), kept = runs.filter((run) => store.keepRun(run));
+      const { runs, problems, learned } = recordsIn(rest[0], project.id), kept = runs.filter((run) => store.keepRun(run));
+      for (const suggestion of learned) store.propose(suggestion);
       for (const problem of problems) console.log(`Left out ${problem}`);
       if (!runs.length) throw new Error(`${rest[0]} has no records of tasks`);
       console.log(`${kept.length} of ${runs.length} tasks are new in ${project.name}.`);
@@ -335,15 +400,22 @@ export async function historyCommand(args) {
       const task = rest.length === 1 && oneTask(store, project.id, rest[0]);
       if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history --project "${project.name}"`);
       const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
+      const named = (item) => { const at = item.indexOf("="); return { at, id: item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "") }; };
       const missed = values.agent.map((item) => {
-        const at = item.indexOf("="), id = item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "");
+        const { at, id } = named(item);
         if (at < 1 || !agents.has(id)) throw new Error(`--agent needs "<id>=<why>", and the agents of this task are: ${[...agents.keys()].join(", ")}`);
         return { id, name: agents.get(id), why: plain(item.slice(at + 1), 1000) };
       });
       if (values.level && !/^P[123]$/.test(values.level)) throw new Error("--level is P1, P2 or P3");
       if (!values.title?.trim() || !values.why?.trim()) throw new Error("Say what the problem is with --title, and why it got through with --why");
+      // With the id of an agent before it, a lesson can be accepted in Studio. Any other text may have a "=" too.
+      const proposed = values.proposed.map((item) => { const { at, id } = named(item); return at > 0 && agents.has(id) ? { id, text: item.slice(at + 1) } : { text: item }; });
+      if (proposed.some(({ id, text }) => id && !text.trim())) throw new Error('--proposed needs the lesson after "<id>="');
       const lessons = (list, done) => list.map((item) => ({ text: plain(item, 1000), done }));
-      store.keepMiss({ run: task.id, project: project.id, task: plain(task.title, 300), title: plain(values.title, 300), level: values.level ?? "P2", by: plain(values.by ?? "", 100), link: plainLink(values.link), at: new Date().toISOString(), why: plain(values.why, 2000), agents: missed, learned: [...lessons(values.learned, true), ...lessons(values.proposed, false)] });
+      const at = new Date().toISOString(), title = plain(values.title, 300), link = plainLink(values.link);
+      const kept = [], problem = store.keepMiss({ run: task.id, project: project.id, task: plain(task.title, 300), title, level: values.level ?? "P2", by: plain(values.by ?? "", 100), link, at, why: plain(values.why, 2000), agents: missed, learned: [...lessons(values.learned, true), ...lessons(proposed.map(({ text }) => text), false)] });
+      for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
+      store.retold({ project: project.id, problem, kept });
       console.log(`Kept in the history of "${task.title}".`);
     }
     const { on, problem } = await syncNow(store);

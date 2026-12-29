@@ -46,11 +46,11 @@ export const SYMBOLS: Record<string, Drawing> = {
   star: { label: "Star", line: "M13 6.8L14.9 10.9L19.3 11.4L16 14.4L16.9 18.8L13 16.6L9.1 18.8L10 14.4L6.7 11.4L11.1 10.9Z" },
 };
 
-/** Without a color, a logo has its own. */
-export function Face({ face, color: given, size = 28, inverted = false }: { face: string; color?: string; size?: number; inverted?: boolean }) {
+/** Without a color, a logo has its own. `ink` is for a light color, where white would not be seen. */
+export function Face({ face, color: given, size = 28, inverted = false, ink: dark }: { face: string; color?: string; size?: number; inverted?: boolean; ink?: string }) {
   const logo = LOGOS[face], color = given ?? logo?.color ?? "#5B6472";
   const { line, fill, cut } = BOTS[face] ?? SYMBOLS[face] ?? BOTS.plain;
-  const [body, ink] = inverted ? ["#fff", color] : [color, "#fff"];
+  const [body, ink] = inverted ? ["#fff", color] : [color, dark ?? "#fff"];
   const width = inverted ? 1.7 : fill ? 1.8 : 2;
   const stroke = (tone: string): React.SVGProps<SVGPathElement> => ({ stroke: tone, strokeWidth: width, strokeLinecap: "round", strokeLinejoin: "round" });
   return (
