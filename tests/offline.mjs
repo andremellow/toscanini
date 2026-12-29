@@ -1,9 +1,11 @@
 // Loaded before the command in the tests, in place of the network: every repository on GitHub has the skills of the ready-made
-// flow, each with one short text.
+// flows and those that init suggests, each with one short text.
 import { readFileSync } from "node:fs";
 
-const flow = JSON.parse(readFileSync(new URL("../studio/data/default-flow.json", import.meta.url), "utf8"));
-const refs = [...flow.steps.flatMap((step) => step.agents), ...flow.bench].flatMap((agent) => [agent.skill, ...Object.values(agent.skills ?? {}), ...(agent.more ?? [])]).filter((skill) => skill?.repo);
+const data = (name) => JSON.parse(readFileSync(new URL(`../studio/data/${name}.json`, import.meta.url), "utf8"));
+const agents = [data("default-flow"), data("small-team-flow")].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]);
+const suggested = Object.values(data("recommended"));
+const refs = [...new Map([...data("catalog").skills.filter(({ id }) => suggested.includes(id)), ...agents.flatMap((agent) => [agent.skill, ...Object.values(agent.skills ?? {}), ...(agent.more ?? [])])].filter((skill) => skill?.repo).map((skill) => [skill.id, skill])).values()];
 globalThis.fetch = async (url) => {
   const [, repo] = String(url).match(/^https:\/\/(?:api\.github\.com\/repos|raw\.githubusercontent\.com)\/([^/]+\/[^/]+)/) ?? [];
   const tree = refs.filter((skill) => skill.repo === repo).map((skill) => ({ type: "blob", mode: "100644", size: 9, path: `${skill.path ? `${skill.path}/` : ""}SKILL.md` }));

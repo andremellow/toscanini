@@ -7,12 +7,14 @@ import { connectWith } from "../studio/link.mjs";
 import { markOfCommand, saysOf } from "../studio/flow.mjs";
 import { openStore } from "../studio/store.mjs";
 import { inside, json, mainCheckout, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
-import { learned, parseAnswers } from "./learn.mjs";
+import { learned, parseAnswers } from "./tests.mjs";
 import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
 import { folder, technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
-export const studioStore = () => openStore(toscaniniHome(), JSON.parse(readFileSync(join(packageRoot, "studio", "data", "default-flow.json"), "utf8")));
+export const studioStore = () => openStore(toscaniniHome());
+/** A file of the data that comes with Studio. */
+export const studioData = (name) => JSON.parse(readFileSync(join(packageRoot, "studio", "data", `${name}.json`), "utf8"));
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainCheckout(root)) ?? null;
 
 export function studioConfig(store, project) {
@@ -90,7 +92,7 @@ export function takeAnswers(store, root, project) {
 }
 
 /** Keeps what the coding agent said about the project, in the repository and in Studio. Gives, in words, what did not change and what did. */
-export async function learn(root, texts) {
+export async function keepTests(root, texts) {
   let said, here = false, there = false;
   try {
     await withStudio(async (store) => {

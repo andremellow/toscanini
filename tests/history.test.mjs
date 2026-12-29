@@ -631,7 +631,8 @@ test("two problems without their words are still two, the same address is one ev
     tell(other, { title: "Told there", why: "There", level: "P1", learned: [{ text: "Lesson", done: true }] }); await settled(other, mac, web);
     assert.deepEqual([missed(mac), missed(other), missed(web)], [3, 3, 3]);
     const mine = allTasks(mac.store).misses.find(({ link, level }) => level === "P1");
-    assert.deepEqual([mine.level, mine.learned[0].done, mine.run], ["P1", true, task.id]);
+    // Only the words say which lesson is in use. Without them it is counted.
+    assert.deepEqual([mine.level, mine.learned.filter(({ done }) => done), mine.run], ["P1", [{ text: answers[1] ? "Lesson" : "", done: true }], task.id]);
     if (!answers[1]) assert.deepEqual([mine.title, mine.why], ["Told on the Mac", "Mac why"]);
     assert.deepEqual(problems(mac).filter(([title]) => ["One", "Two"].includes(title)).length, 2);
   }

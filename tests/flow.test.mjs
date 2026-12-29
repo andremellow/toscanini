@@ -14,7 +14,7 @@ import { addTokens } from "../scripts/flow/task.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
 import { collectSkills } from "../scripts/flow/skills.mjs";
-import { REST, skillKey, withSkills } from "../scripts/studio/changes.mjs";
+import { REST, skillKey, skillsFor, withSkills } from "../scripts/studio/changes.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
@@ -26,17 +26,17 @@ import os, pty, sys, time
 asked, go, answer, *command = sys.argv[1:]
 pid, terminal = pty.fork()
 if pid == 0: os.execv(command[0], command)
-said, answered = b"", False
+said, answers, answered = b"", answer.split("\\n"), 0
 while True:
     try: part = os.read(terminal, 4096)
     except OSError: break
     if not part: break
     said += part
-    if not answered and (b"[Y/n]" in said or b"[y/N]" in said):
+    if answered < len(answers) and sum(said.count(mark) for mark in (b"[Y/n] ", b"[y/N] ", b"? [1] ")) > answered:
         open(asked, "w").close()
         while not os.path.exists(go): time.sleep(0.02)
-        os.write(terminal, answer.encode() + b"\\n")
-        answered = True
+        os.write(terminal, answers[answered].encode() + b"\\n")
+        answered += 1
 os.waitpid(pid, 0)
 sys.stdout.write(said.decode().replace("\\r\\n", "\\n") + "<end>")
 `;
@@ -45,12 +45,12 @@ function place(files = { "app.js": "one\n" }) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "toscanini-flow-"))), root = join(top, "shop"), home = join(top, "home");
   mkdirSync(root); mkdirSync(join(home, ".codex"), { recursive: true });
   const env = { ...process.env, HOME: home, TOSCANINI_HOME: join(home, ".toscanini"), CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", CLAUDE_PROJECT_DIR: "" };
-  const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
   const put = (path, text) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text); };
   const run = (args, { input, cwd = root } = {}) => spawnSync(process.execPath, ["--import", offline, cli, ...args], { cwd, encoding: "utf8", input: input ?? "", env });
   const ok = (...args) => { const out = run(args); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
   const no = (...args) => { const out = run(args); assert.notEqual(out.status, 0, out.stdout); return out.stderr; };
-  // A real terminal, because the questions are only asked there. `meanwhile` runs while the question waits. `piped` sends only the output elsewhere.
+  // A real terminal, because the questions are only asked there. `answer` has one line for each question. `meanwhile` runs while the first one waits. `piped` sends only the output elsewhere.
   const terminal = (args, answer = "", meanwhile, piped = false) => {
     const asked = join(top, "asked"), go = join(top, "go");
     for (const file of [asked, go]) rmSync(file, { force: true });
@@ -218,6 +218,7 @@ test("what a person writes while a question waits is never lost", { skip: noTerm
     assert.match(here.terminal(args, "y", () => { work(); after = all(here.root); }), /changed before your answer, so nothing was (written|removed)\. Run this again\./);
     assert.deepEqual(all(here.root), after);
   };
+  here.studio(() => {});
   waits(["init"], () => add("AGENTS.md", "One more rule."));
   here.studio((store) => assert.equal(store.projectAt(here.root), null));
   here.ok("init", "--yes");
@@ -478,6 +479,148 @@ test("init changes Studio only after the yes", { skip: noTerminal }, () => {
   other.studio((store) => store.createFlow(small()));
   assert.match(other.terminal(["init", "--flow", "Small"], "y", () => other.put(".toscanini/runtime", "")), /toscanini: /);
   other.studio((store) => assert.equal(store.projectAt(other.root), null));
+});
+
+// As a person has it: with the flows every Studio starts with.
+const untouched = (here) => { const store = openStore(here.env.TOSCANINI_HOME); try { return { flows: store.flows().items, project: store.projectAt(here.root) }; } finally { store.close(); } };
+const agentsOf = (here) => readdirSync(join(here.root, ".claude/agents")).map((name) => name.replace(/^toscanini-|\.md$/g, "")).sort();
+const LARAVEL = { "composer.json": '{ "require": { "laravel/framework": "^12" } }', artisan: "" }, laravelSkill = "laravel-best-practices";
+
+test("the first init offers the small flow, and the skill of the technology", { skip: noTerminal }, () => {
+  const here = place(LARAVEL), said = here.terminal(["init", "--for", "claude"], "9\nsmall team\n\n");
+  assert.match(said, /1\. Small Team: [\s\S]*2\. Toscanini Flow: [\s\S]*Developer can follow a skill for this project's technology \(laravel\): "[^"]+", by [\s\S]*\nNote: [^\n]+\nhttps:\/\/github\.com\/laravel\/boost\/tree\/[0-9a-f]{40}\/[\s\S]*Add it\? \[Y\/n\][\s\S]*Write these files\?/);
+  assert.match(said, /Type a number from 1 to 2/);
+  assert.deepEqual(agentsOf(here), ["code-review", "developer", "qa"]);
+  const { flows, project } = untouched(here);
+  assert.equal(project.flow, "small-team");
+  assert.deepEqual([Object.keys(project.changes.agents), project.changes.agents.developer.skills.laravel.repo], [["developer"], "laravel/boost"]);
+  assert.ok(!JSON.stringify(flows).includes(laravelSkill), "the flow, which other projects share, stays as it is");
+  const names = () => { const { flow } = readFlow(here.root); return skillsFor(flow.steps[0].agents[0], ["laravel"]).map(({ id }) => id.split("/").at(-1)).sort(); };
+  assert.deepEqual(names(), [laravelSkill, "test-driven-development"]);
+  // It stays in what comes next.
+  here.ok("update"); assert.deepEqual(names(), [laravelSkill, "test-driven-development"]);
+  assert.doesNotMatch(here.ok("init", "--yes"), /can follow a skill/); assert.deepEqual(names(), [laravelSkill, "test-driven-development"]);
+  assert.match(read(here.root, ".claude/agents/toscanini-developer.md"), new RegExp(`For laravel: .*${laravelSkill}`));
+  // Another project with the same flow starts without it.
+  const other = join(here.top, "other"); mkdirSync(other); writeFileSync(join(other, "a.js"), "");
+  here.ok("init", "--yes", "--target", other);
+  assert.ok(!read(other, ".toscanini/flow.json").includes(laravelSkill));
+});
+
+test("init adds no skill without a yes", { skip: noTerminal }, () => {
+  const no = place(LARAVEL);
+  no.terminal(["init", "--for", "claude"], "2\nn\ny");
+  assert.ok(agentsOf(no).length > 3, "the second flow of the list");
+  assert.ok(!read(no.root, ".toscanini/flow.json").includes(laravelSkill));
+  assert.deepEqual(untouched(no).project.changes.agents, {});
+  // With nobody to ask, it only says which one there is.
+  const alone = place(LARAVEL);
+  assert.match(alone.ok("init", "--dry-run"), /laravel\/boost[\s\S]*It was not added[\s\S]*Nothing was written/);
+  assert.equal(untouched(alone).project, null);
+  assert.match(alone.ok("init", "--yes", "--for", "claude"), /Flow: Small Team/);
+  assert.deepEqual([agentsOf(alone), read(alone.root, ".toscanini/flow.json").includes(laravelSkill)], [["code-review", "developer", "qa"], false]);
+  // A refusal at the end keeps nothing of the earlier answers.
+  const last = place(LARAVEL);
+  assert.match(last.terminal(["init"], "1\ny\nn"), /Nothing was written/);
+  assert.deepEqual([untouched(last).project, last.git("status", "--porcelain")], [null, ""]);
+  // A flow that came with the repository asks nothing.
+  const copy = place();
+  copy.put(".toscanini/flow.json", read(alone.root, ".toscanini/flow.json"));
+  const said = copy.terminal(["init"], "y");
+  assert.match(said, /already has the flow "Small Team"/);
+  assert.doesNotMatch(said, /Which flow|Add it\?/);
+});
+
+test("the skill of init goes where the agent is now, for each technology and in each kind of flow", { skip: noTerminal }, () => {
+  const mine = (here, work) => { const store = openStore(here.env.TOSCANINI_HOME); try { return work(store); } finally { store.close(); } };
+  const vue = { ...LARAVEL, "package.json": '{ "dependencies": { "vue": "^3" } }' };
+  // The usual flow goes first, whatever the others are called, and the flow of another project is not offered.
+  const here = place(vue), other = join(here.top, "other"); mkdirSync(other);
+  here.ok("init", "--yes", "--target", other);
+  mine(here, (store) => { store.createFlow({ ...small(), name: "Alpha" }); store.createFlow({ ...small(), name: "Theirs" }, store.projectAt(other).id); });
+  assert.match(here.ok("init", "--dry-run"), /Flow: Small Team/);
+  // This project used another flow before.
+  here.ok("init", "--yes", "--flow", "Alpha");
+  const said = here.terminal(["init", "--flow", "small team"], "\n\n");
+  assert.equal(said.match(/Add it\?/g).length, 2);
+  assert.deepEqual(Object.keys(untouched(here).project.changes.agents.developer.skills).filter((id) => ["laravel", "vue"].includes(id)).sort(), ["laravel", "vue"]);
+  assert.match(here.ok("update"), /up to date/);
+  const fresh = place(vue);
+  mine(fresh, (store) => { store.createFlow({ ...small(), name: "Alpha" }); store.createFlow({ ...small(), name: "Theirs" }, store.useProject({ path: fresh.top }).id); });
+  mine(fresh, (store) => { for (const name of ["API: v1", "API: v2"]) store.createFlow({ ...small(), name }); });
+  assert.match(fresh.terminal(["init"], "api\napi: V2\nn\nn\nn"), /Type a number[\s\S]*Flow: API: v2/);
+  const asked = fresh.terminal(["init"], "1\nn\nn\nn");
+  assert.match(asked, /1\. Small Team/); assert.doesNotMatch(asked, /Theirs/);
+
+  // Changed, or gone, while a question waits.
+  const late = place(LARAVEL), change = () => mine(late, (store) => { const flow = store.flows().items.find(({ id }) => id === "small-team"); Object.assign(flow.steps[0].agents[0], { skill: null, skills: {}, more: [] }); store.saveFlow(flow.id, flow, flow.rev); });
+  assert.match(late.terminal(["init", "--flow", "small-team"], "y\ny", change), /changed before your answer, so nothing was written/);
+  assert.match(late.terminal(["init"], "1\ny\ny", () => mine(late, (store) => store.removeFlow("small-team"))), /changed before your answer, so nothing was written/);
+  assert.deepEqual([untouched(late).project, late.git("status", "--porcelain")], [null, ""]);
+
+  const gone = place(LARAVEL);
+  assert.match(gone.terminal(["init", "--flow", "small-team"], "y\ny", () => mine(gone, (store) => store.removeFlow("small-team"))), /changed before your answer, so nothing was written/);
+  // Or the project itself did: added in Studio during any of the questions, or edited there.
+  const text = { agents: { developer: { instructions: "NEWER" } }, added: [] }, newer = (one) => assert.deepEqual([untouched(one).project.flow, untouched(one).project.changes.agents.developer.instructions], ["toscanini-flow", "NEWER"]);
+  for (const [args, answers] of [[["init"], "1\ny\ny"], [["init", "--flow", "small-team"], "y\ny"]]) {
+    const one = place(LARAVEL), add = () => mine(one, (store) => { const made = store.useProject({ path: one.root, flow: "toscanini-flow" }); store.saveProject(made.id, { ...made, changes: text }, made.rev); });
+    assert.match(one.terminal(args, answers, add), /changed before your answer, so nothing was written/);
+    newer(one);
+  }
+  const edited = place(LARAVEL), edit = () => mine(edited, (store) => { const now = store.projectAt(edited.root); store.saveProject(now.id, { ...now, changes: text }, now.rev); });
+  edited.ok("init", "--yes", "--flow", "toscanini-flow");
+  assert.match(edited.terminal(["init", "--flow", "small-team"], "y\ny", edit), /changed before your answer, so nothing was written/);
+  newer(edited);
+  // Another flow leaves behind what the project changed, and init says so first.
+  const lost = /has changes of its own in the flow it follows now, "Toscanini Flow"/;
+  assert.match(edited.ok("init", "--flow", "small-team", "--dry-run"), lost); newer(edited);
+  assert.doesNotMatch(edited.ok("init", "--flow", "toscanini-flow", "--dry-run"), lost);
+  const set = (work) => mine(edited, (store) => { const now = store.projectAt(edited.root); store.saveProject(now.id, { ...now, changes: work(now) }, now.rev); });
+  const nothing = { agents: {}, added: [] }, extra = { ...agent("extra"), color: "#000000" };
+  for (const [changes, says] of [[() => ({ ...nothing, added: [extra] }), true], [({ base }) => ({ ...nothing, layout: { steps: base.steps.toReversed().map((step) => ({ ...step, agents: step.agents.map(({ id }) => id) })), bench: [], seen: base.steps.flatMap((step) => step.agents.map(({ id }) => id)) } }), true], [() => nothing, false]]) {
+    set(changes);
+    assert.equal(lost.test(edited.ok("init", "--flow", "small-team", "--dry-run")), says, String(changes));
+  }
+  // Removed, or removed and added again: another project, with the same number of saves.
+  const swap = () => mine(edited, (store) => { store.removeProject(store.projectAt(edited.root).id); });
+  const back = () => { swap(); mine(edited, (store) => store.useProject({ path: edited.root, flow: "toscanini-flow" })); };
+  back();
+  for (const [work, flow] of [[back, "toscanini-flow"], [swap, undefined]]) {
+    assert.match(edited.terminal(["init", "--flow", "small-team"], "y\ny", work), /changed before your answer, so nothing was written/);
+    assert.equal(untouched(edited).project?.flow, flow);
+  }
+  // The question about a project from another computer is the first one, and the same goes for it.
+  const elsewhere = (flow) => {
+    const one = place(LARAVEL), id = mine(one, (store) => store.useProject({ path: mkdtempSync(join(one.top, "first-")), name: "shop", flow }).id), db = new Database(join(one.env.TOSCANINI_HOME, "toscanini.db"));
+    db.exec("DELETE FROM records WHERE kind = 'folder'"); db.close();
+    return { one, id, now: () => mine(one, (store) => store.projects().items.find((item) => item.id === id)) };
+  };
+  for (const [from, to, more] of [["toscanini-flow", "small-team", ["--flow", "small-team"]], ["small-team", "toscanini-flow", ["--flow", "small-team"]], ["toscanini-flow", "small-team", []]]) {
+    const { one, id, now } = elsewhere(from);
+    const said = one.terminal(["init", ...more], "1\ny\ny", () => mine(one, (store) => { const project = store.readProject(id); store.saveProject(id, { ...project, flow: to, changes: text }, project.rev); }));
+    assert.match(said, /changed before your answer, so nothing was written/);
+    assert.deepEqual([now().flow, now().changes.agents.developer.instructions, now().path], [to, "NEWER", ""]);
+  }
+  for (const work of [(store, one, id) => store.removeProject(id), (store, one) => store.useProject({ path: one.root, flow: "toscanini-flow" })]) {
+    const { one, id } = elsewhere("small-team");
+    assert.match(one.terminal(["init"], "1\ny\ny", () => mine(one, (store) => work(store, one, id))), /changed before your answer, so nothing was written/);
+    assert.equal(one.git("status", "--porcelain"), "");
+  }
+
+  // A flow only for this project keeps its skills in itself, so nothing is asked and the two stay equal.
+  const own = place(LARAVEL);
+  own.ok("init", "--yes");
+  mine(own, (store) => store.createFlow({ ...store.flows().items[0], name: "Shop flow" }, store.projectAt(own.root).id));
+  const answer = own.terminal(["init", "--flow", "Shop flow"], "y\nn\nn");
+  assert.match(answer, /It can be added in Studio/); assert.doesNotMatch(answer, /Add it\?/);
+  assert.match(own.ok("update"), /up to date/);
+});
+
+test("a small fix in the Toscanini Flow starts with the Developer", () => {
+  const here = place(LARAVEL);
+  here.ok("init", "--yes", "--flow", "toscanini-flow"); here.git("add", "."); here.git("commit", "-qm", "toscanini"); here.hook("SessionStart", { source: "startup" });
+  const said = here.ok("task", "start", "Typo", "--type", "small-fix", "--session", "s1") + here.ok("task", "next", "--session", "s1");
+  assert.match(said, /toscanini-developer/); assert.doesNotMatch(said, /task files/);
 });
 
 test("init stops when the flow changes in Studio before the yes", { skip: noTerminal }, () => {
@@ -895,7 +1038,7 @@ test("the specialist follows the folders a task touches, planned and then real",
   const here = inFolders();
   const asked = here.ok("task", "start", "Screen", "--type", "feature", "--session", "s1");
   assert.match(asked, /toscanini task files/);
-  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*toscanini task learn/);
+  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*toscanini task tests/);
   assert.deepEqual(called(here.ok("task", "files", "odkey/ios/App.swift", "--session", "s1")), ["dev-swift"]);
   here.put("odkey/ios/App.swift", "x"); here.put("odkey/android/App.kt", "x"); here.put("README.md", "x");
   here.says("dev-swift", "VERDICT: APPROVE");
@@ -1699,7 +1842,7 @@ test("a worktree follows the project of its main checkout", () => {
 
 test("the screen and the project agree about who joins", { skip: Number(process.versions.node.split(".")[0]) < 23 && !process.features.typescript }, async () => {
   const model = await import("../studio/src/model.ts");
-  const flows = [JSON.parse(read("studio/data/default-flow.json")), ...JSON.parse(read("studio/data/community-flows.json")).map((item) => item.flow ?? item)];
+  const flows = [JSON.parse(read("studio/data/small-team-flow.json")), JSON.parse(read("studio/data/default-flow.json")), ...JSON.parse(read("studio/data/community-flows.json")).map((item) => item.flow ?? item)];
   for (const flow of flows) for (const place_ of flow.steps) for (const type of [null, "small-fix"]) for (const technologies of [null, ["swift"], ["laravel", "react"]]) for (const files of [null, ["a/b.tsx"], ["database/migrations/x.sql", "readme.md"]]) {
     const task = { type, technologies, files };
     assert.deepEqual(joining(place_, task).map((item) => item.id), model.joining(place_, task).map((item) => item.id));

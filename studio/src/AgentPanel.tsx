@@ -3,7 +3,7 @@ import { TechSelect } from "./AddAgent";
 import { Beside } from "./BeforeAfter";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
+import { apart, asMember, backTo, CLUES, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, suggestions, switchType, techName, type Agent, type Flow, type Project, type When } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Choices, Confirm, Dialog, Face, Icon, messageOf, SaveState, type Saving, usePanelWidth } from "./ui";
@@ -56,7 +56,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
         {member && <div className="follows">From your team, the same teammate everywhere. <a href={`#/team/${member.id}`}>Open in Team</a></div>}
         {project && <div className="follows">{added ? `Exists only in ${project.name}.` : mine ? <>Changed in {project.name}. <button type="button" className="link" onClick={onReset}>Back to shared</button></> : `Follows the shared flow. What you change here stays in ${project.name}.`}</div>}
 
-        <SkillBox state={state} who={agent} onChange={member ? undefined : set} />
+        <SkillBox state={state} who={agent} onChange={member ? undefined : set} suggested={home ? suggestions(flow, technologies, state.recommended, state.catalog.skills).filter((offer) => offer.agent.id === agent.id) : []} />
 
         <div className="fields">
           <h3 className="wide">When it joins</h3>

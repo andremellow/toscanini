@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, git, inside, isHere, json, locked, mainCheckout, readJson, toscaniniHome, write } from "./common.mjs";
 import { folder } from "./join.mjs";
-import { testsFor } from "./learn.mjs";
+import { testsFor } from "./tests.mjs";
 
 const RUNNER = fileURLToPath(new URL("check-runner.mjs", import.meta.url));
 const scriptsOf = (path) => { const scripts = readJson(path)?.scripts; return scripts && typeof scripts === "object" ? scripts : {}; };
