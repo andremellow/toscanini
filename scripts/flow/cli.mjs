@@ -10,26 +10,28 @@ import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repos
 import { hookCommand } from "./hook.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
-import { mapAgents, whole } from "../studio/changes.mjs";
-import { agentsIn } from "./join.mjs";
+import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
+import { agentsIn, technologiesOf } from "./join.mjs";
 import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
 import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink, refOf } from "../studio/runs.mjs";
-import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioProject, withStudio } from "./studio.mjs";
+import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
 import { hint, nothing, show as showRejected, suggest } from "./learn.mjs";
 import * as tasks from "./task.mjs";
 
 const MANIFEST = ".toscanini/manifest.json";
 const classic = (root) => existsSync(join(root, MANIFEST));
 
-async function choose(question, options) {
+/** `names` are the options as a person would type them, when more than the name is shown. */
+async function choose(question, options, names = options) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     options.forEach((option, at) => console.log(`  ${at + 1}. ${option}`));
     for (;;) {
-      const answer = (await rl.question(`${question} [1] `)).trim() || "1", at = Number(answer) - 1;
-      if (options[at]) return at;
+      const answer = (await rl.question(`${question} [1] `)).trim() || "1", at = Number(answer) - 1, named = names.findIndex((name) => name.toLowerCase() === answer.toLowerCase());
+      if (options[at] ?? options[named]) return options[at] ? at : named;
+      console.log(`Type a number from 1 to ${options.length}, or press Enter for 1.`);
     }
   } finally { rl.close(); }
 }
@@ -76,6 +78,18 @@ async function fromElsewhere(store, root, values, talk) {
   console.log(`This folder ${values["dry-run"] ? "would be" : "will be"} connected to "${found.name}", from another computer.`);
   return found;
 }
+/** The skills for the technologies of the project, for who writes the code. With nobody to ask, they are only named. Returns the accepted ones. */
+async function suggested({ flow, config }, talk) {
+  if (!flow || !config) return [];
+  const catalog = studioData("catalog").skills, found = suggestions(config.flow, technologiesOf(config.areas), studioData("recommended"), catalog), taken = [];
+  for (const { agent, technology, skill } of found) {
+    const link = `https://github.com/${skill.repo}/tree/${skill.sha}${skill.path ? `/${skill.path}` : ""}`;
+    console.log(`\n${agent.name} can follow a skill for this project's technology (${technology}): "${skill.title}", by ${skill.by}.\n${skill.about}${skill.note ? `\nNote: ${skill.note}` : ""}\n${link}`);
+    if (!talk) console.log(`It was not added. It can be added in Studio: open the project there, and then ${agent.name}. A coding agent reading this should tell the person.`);
+    else if (await yes("Add it?")) taken.push({ agent, technology, skill });
+  }
+  return taken;
+}
 /** What was shown is what is done. A person can edit the files while a question waits. */
 const sameChanges = (a, b) => isDeepStrictEqual([a?.changes, a?.conflicts, a?.tools], [b?.changes, b?.conflicts, b?.tools]);
 const changed = (what) => `The flow or its files changed before your answer, so nothing was ${what}. Run this again.`;
@@ -92,32 +106,45 @@ export async function initCommand(args) {
     if (known && values.project && ![known.id, known.name.toLowerCase()].includes(values.project.toLowerCase())) throw new Error(`This folder is already the project "${known.name}" in Studio. To connect it to another one, remove that project in Studio first.`);
     const joined = known ? null : await fromElsewhere(store, root, values, talk);
     known ??= joined;
+    // The project before any question. An answer is about this one, and does not replace what changes in Studio meanwhile.
+    const before = known, moved = ({ project }) => project?.id !== before?.id || project?.rev !== before?.rev;
     const keep = here && !values.flow && (!known || ["project", "both"].includes(compare(root, studioConfig(store, known))));
     let pick = null;
     if (keep) {
       console.log(`This project already has the flow "${readFlow(root).flow.name}", from its repository. It stays as it is.${known ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
     } else {
-      const flows = store.flows().items;
+      // The usual one goes first, because Enter picks it.
+      const usual = store.usualFlow(), flows = store.flows().items.sort((a, b) => (b.id === usual) - (a.id === usual));
       let flow = values.flow ? flows.find((item) => item.id === values.flow || item.name.toLowerCase() === values.flow.toLowerCase()) : flows.find((item) => item.id === known?.flow);
       if (values.flow && !flow) throw new Error(`There is no flow called "${values.flow}". You have: ${flows.map((item) => item.name).join(", ")}`);
-      if (!flow) flow = flows.length > 1 && talk ? flows[await choose("Which flow should this project use?", flows.map((item) => item.name))] : flows.find((item) => item.id === "toscanini-flow") ?? flows[0];
+      const shared = flows.filter((item) => !item.project);
+      if (!flow) flow = shared.length > 1 && talk ? shared[await choose("Which flow should this project use?", shared.map(({ name, about }) => (about ? `${name}: ${about.split("\n")[0].slice(0, 160)}` : name)), shared.map(({ name }) => name))] : shared[0];
       if (!known || (values.flow && known.flow !== flow.id)) pick = flow.id;
     }
+    let changes = { agents: {}, added: [] };
     // The flow as it will be written. Studio itself changes only after the files are in the project.
     const look = () => {
-      const project = studioProject(store, root) ?? (joined && store.readProject(joined.id));
+      const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: mapAgents(flow, (agent) => whole(agent, members)), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
+      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
       return { project, flow, config };
     };
+    // A question may have waited for long, so what it was about must still be there.
+    const seen = look();
+    if (moved(seen) || (pick && !seen.config)) throw new Error(changed("written"));
+    // In a flow only for this project there is nothing to differ from: the skill goes into the flow itself, in Studio.
+    const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
+    if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
+    for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
     const { project, flow, config } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
+    if (pick && project && project.flow !== pick && (Object.keys(project.changes.agents).length || project.changes.added.length || project.changes.layout)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -128,9 +155,9 @@ export async function initCommand(args) {
     // The earlier version had its part in files the flow also uses, so what is left is read again.
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
+    const added = project || !pick ? project : store.useProject({ path: root, flow: pick, areas: config.areas });
     const saved = !pick ? project ?? adopt(store, root, config)
-      : project ? store.saveProject(project.id, { ...project, flow: pick, base: flow, changes: {} }, project.rev)
-      : store.useProject({ path: root, flow: pick, areas: config.areas });
+      : project || offers.length ? store.saveProject(added.id, { ...added, flow: pick, base: flow, changes }, added.rev) : added;
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.

@@ -44,7 +44,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
   };
 
   function openRoom(person) {
-    const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, data("default-flow.json"), { passing: !!web });
+    const folder = person ? mkdtempSync(join(home, "room-")) : home, store = openStore(folder, undefined, { passing: !!web });
     const sync = store.sync(web ? { connect: () => web.connect(person), place: "the web" } : { connect: connectWith(home, { fetcher }) });
     // A room on the web may have been emptied since the page was opened.
     const filled = async () => { if (web) await sync.upTo(1); };
@@ -60,7 +60,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
         const flows = store.flows([]), projects = store.projects([]), team = store.team();
         return {
           version, web: !!web, sync: sync.status(), folder: web ? "" : store.database, flows: flows.items, projects: projects.items, members: team.items, lessons: store.lessons(), kept: store.kept(), problems: [...flows.problems, ...projects.problems, ...team.problems],
-          skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), starter: cleanFlow(data("default-flow.json")),
+          skills: skills().map(publicSkill), catalog: data("catalog.json"), community: data("community-flows.json").map((item) => ({ ...item, flow: cleanFlow(item.flow) })), ready: { small: cleanFlow(data("small-team-flow.json")), complete: cleanFlow(data("default-flow.json")) }, recommended: data("recommended.json"),
         };
       },
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),

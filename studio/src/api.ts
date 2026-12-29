@@ -10,7 +10,7 @@ export type Kept = { id: string; project: string; name: string; at: string };
 export type Pass = { project: string; apiKey: string; path: string; token: string; emulator?: string; signInEmulator?: string };
 export type State = {
   version: string; web: boolean; sync: Sync; folder: string; flows: SavedFlow[]; projects: Project[]; members: Member[]; lessons: Lesson[]; kept: Kept[]; problems: { name: string; message: string }[];
-  skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; starter: Flow;
+  skills: Skill[]; catalog: { checked: string; skills: CatalogSkill[] }; community: Shared[]; ready: { small: Flow; complete: Flow }; recommended: Record<string, string>;
 };
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };

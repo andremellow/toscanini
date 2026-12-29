@@ -1,0 +1,18 @@
+{
+  "laravel": "catalog:laravel/boost/.ai/laravel/skill/laravel-best-practices",
+  "node": "catalog:mcollina/skills/skills/node",
+  "react": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
+  "nextjs": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
+  "vue": "catalog:vuejs-ai/skills/skills/vue-best-practices",
+  "svelte": "catalog:sveltejs/ai-tools/tools/skills/svelte-core-bestpractices",
+  "angular": "catalog:angular/skills/angular-developer",
+  "swift": "catalog:efremidze/swift-architecture-skill/swift-architecture-skill",
+  "flutter": "catalog:flutter/skills/skills/flutter-apply-architecture-best-practices",
+  "react-native": "catalog:vercel-labs/agent-skills/skills/react-native-skills",
+  "python": "catalog:trailofbits/skills/plugins/modern-python/skills/modern-python",
+  "go": "catalog:samber/cc-skills-golang/skills/golang-design-patterns",
+  "rust": "catalog:apollographql/skills/skills/rust-best-practices",
+  "rails": "catalog:thoughtbot/skills/plugins/rails-development/skills/rails-patterns",
+  "java": "catalog:decebals/claude-code-java/skills/spring-boot-patterns",
+  "dotnet": "catalog:openai/skills/skills/.curated/aspnet-core"
+}

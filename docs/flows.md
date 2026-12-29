@@ -2,6 +2,14 @@
 
 A flow is designed once in Toscanini Studio and used by any number of projects. `toscanini init`, run inside a project, puts it there as text, for Claude Code and Codex.
 
+## The flows that come ready
+
+A Studio with no flow starts with two. **Small Team** has Developer, Code review and QA, for any type of work, with no plan to approve. **Toscanini Flow** is the complete one: a small fix brings four agents, a bug fix five, and a new feature seven, or ten when it changes a screen. In a phone app, App Journey joins every new feature, because not every screen can be known by the name of its file. Only a new feature has a plan, and waits for your OK on it.
+
+A Studio that already has a flow gets nothing by itself, and a flow you have never changes with an upgrade. To get one of these, choose New flow in Studio. With an account, a new computer takes the flows of the account in place of the two it came with, unless you edited one or a project uses it.
+
+`toscanini init` in a terminal asks which flow to use. Then it looks at the technologies of the project: for each one where the agent that writes the code has no skill, it names one from the community list, with its link, and asks if you want it. What you accept counts only for this project and this technology, beside the skills the agent has. Without a terminal, or with `--yes`, it takes the first flow and only names the skills. In Studio, the same suggestion is in the agent, when you open the flow of a project.
+
 ## What goes into the project
 
 | File | What it is |
