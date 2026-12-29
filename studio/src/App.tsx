@@ -4,7 +4,7 @@ import { AgentPanel } from "./AgentPanel";
 import { api, Refused, saves, type State } from "./api";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
-import { ApplyDialog, PublishDialog } from "./FlowDialogs";
+import { ApplyDialog, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
 import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
 import { History } from "./History";
@@ -218,7 +218,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const selected = shown.agent ?? null, stepId = shown.step ?? null;
   const setSelected = (agent: string | null) => setShown({ agent }), setStepId = (step: string | null) => setShown({ step });
   const [adding, setAdding] = useState<Place | null>(null);
-  const [dialog, setDialog] = useState<"" | "settings" | "apply" | "publish">("");
+  const [dialog, setDialog] = useState<"" | "settings" | "apply" | "publish" | "validate">("");
   const [typeId, setTypeId] = useState(""); // the type of work whose flow is on screen
   const [typeDialog, setTypeDialog] = useState<"" | "new" | "edit">("");
   const [sample, setSample] = useState<Sample | null>(null);
@@ -297,6 +297,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
           <span className="space" />
           <button type="button" className="outline" disabled={!past.length} onClick={undo}><Icon name="undo" size={12} />Undo</button>
           <button type="button" className="outline" aria-pressed={!!sample} onClick={() => simulate(!sample)}>Simulate a task</button>
+          <button type="button" className="outline" onClick={() => setDialog("validate")}>Validate my flow</button>
           <button type="button" className="outline" onClick={() => setDialog("publish")}>Share</button>
         </div>
         {!sample && <div className="tools types" role="group" aria-label="Type of work">
@@ -342,6 +343,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
       {adding && <AddAgent type={sample ? null : type} state={state} flow={doc} where={adding} technologies={techs} onClose={() => setAdding(null)} onEmpty={(gap, name) => { edit((now) => addStep(now, gap, name)); setAdding(null); }} onDone={(next, id) => { edit(() => next); setAdding(null); setSelected(id); }} />}
       {dialog === "settings" && <FlowSettings flow={doc} users={followers.map((other) => other.name)} last={!flow.project && shared.length === 1} onClose={() => setDialog("")} onEdit={(patch) => edit((now) => ({ ...now, ...patch }))} onDelete={async () => { await api.removeFlow(flow.id); go("#/flows"); await reload(); }} />}
       {dialog === "apply" && <ApplyDialog flow={flow} projects={behind} onClose={() => setDialog("")} onApply={(ids) => { behind.filter((other) => ids.includes(other.id)).forEach((other) => onProject({ ...other, ...follow(other, flow) })); setDialog(""); }} />}
+      {dialog === "validate" && <ValidateDialog flow={doc} home={home} name={project ? `${project.name} flow` : flow.name} onClose={() => setDialog("")} />}
       {dialog === "publish" && <PublishDialog flow={doc} members={state.members} name={project ? `${project.name} flow` : flow.name} onClose={() => setDialog("")} />}
     </main>
   );

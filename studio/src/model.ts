@@ -271,6 +271,44 @@ export function techNotes(flow: Flow, technologies: string[] | null, catalog: Pi
   return [...loose, ...alone.map((id) => ({ agent: "", text: `Nobody in this flow is for ${techName(id)}, which this project has` }))];
 }
 
+const onReject = (flow: Flow, agent: Agent) => { const to = rejectStep(flow, agent); return to ? `goes back to ${to.name}` : agent.onReject === "warn" ? "only warns" : "asks me"; };
+/** What the person gives to their own coding agent so it judges the flow. Toscanini asks no AI, and what comes back changes nothing by itself.
+    The texts of the agents stay out, because the agent reads them in the project. */
+export function validationRequest(flow: Flow, home: Pick<Project, "name" | "path" | "areas"> | null) {
+  const line = (text: string) => text.replace(/\s+/g, " ").trim();
+  const agentLine = (agent: Agent) => {
+    const skills = skillsOf(agent).map(({ skill, for: when }) => `${line(skill.title)}${skillLink(skill) ? ` <${skillLink(skill)}>` : ""}${when ? ` (${skillWhen(when).toLowerCase()})` : ""}`);
+    return `   - ${line(agent.name)}${agent.edits ? ", changes code" : ""}. Joins: ${[condition(agent) && `if ${condition(agent)}`, typesOf(flow, agent)].filter(Boolean).join(", ") || "always"}. Skills: ${skills.join("; ") || "none"}. If it rejects: ${onReject(flow, agent)}.${around(agent) ? ` Also ${around(agent)}.` : ""}${agent.about ? ` ${line(agent.about)}` : ""}`;
+  };
+  // A command can hold something private, so only that it exists is said.
+  const around = ({ before, after }: { before?: Around; after?: Around }) => [["before", before] as const, ["after", after] as const].flatMap(([side, one]) => {
+    const has = [one?.text?.trim() && "an instruction", one?.tests && "the project's tests", one?.check?.trim() && "a command"].filter(Boolean) as string[];
+    return has.length ? [`${side} it, ${listed(has)}`] : [];
+  }).join("; ");
+  const areas = home?.areas.filter((area) => area.technology !== "other") ?? [];
+  return `Validate my Toscanini flow "${line(flow.name)}"${home ? ` for the project ${line(home.name)}` : ""}. Read and advise only: do not change files, flows or settings, and do not start a Toscanini task.
+
+The flow, as it is in Toscanini Studio now:
+${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.length > 1 ? (step.mode === "pick-one" ? " (only the agent that fits best runs, one for each folder)" : " (all that fit run)") : ""}${step.approval ? ", then it waits for my OK" : ""}${around(step) ? `. Toscanini adds ${around(step)}` : ""}\n${step.agents.map(agentLine).join("\n") || "   - nobody"}`).join("\n")}
+
+${areas.length ? `Technologies, by folder: ${areas.map((area) => `${area.dir} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins.
+
+${home ? `Look at, in the project's folder:
+- \`.toscanini/flow.json\` for the instructions and rules of each agent, and \`.toscanini/skills\` for the text of their skills
+- \`.toscanini/runtime/tasks/*/report.md\`, the newest 10, for who joined, why, who rejected and what came back
+- \`toscanini history\` for what got through and was found later
+- the code itself, to check that the technologies and the folders above are right` : "This flow is not of one project, so judge it for any project that would follow it. Read the skills at their links."}
+
+Then tell me, with the evidence of each point (the task, the file or the line of the skill):
+1. Who joins for nothing, and who is missing. Compare why each one joined with what the task changed.
+2. Skills that do not fit their agent: made for another technology, another kind of work, or saying the opposite of its instructions.
+3. Agents that do the same work twice, and work that nobody does.
+4. Rules that block for taste, and problems that only warn.
+5. What makes it slow, and the shortest version of this flow that would have found the same problems.
+
+Finish with at most 5 changes, the most useful first. For each one say what to change, on which agent or step in Studio, why, and what could get worse. Say it when the flow is already good, and when there is too little history to know. I decide what changes.`;
+}
+
 // ---- changing a flow
 
 export type Place = { gap: number; name?: string } | { beside: string } | { step: string } | { bench: true };

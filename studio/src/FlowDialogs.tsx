@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { agentsOf, apart, bare, clashes, isBehind, mapAgents, skillsOf, techName, techsOf, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { useRef, useState } from "react";
+import { agentsOf, apart, bare, clashes, isBehind, mapAgents, skillsOf, techName, techsOf, validationRequest, type Flow, type Member, type Project, type SavedFlow } from "./model";
 import { Dialog, Face } from "./ui";
 
 export function Faces({ flow }: { flow: Flow }) {
@@ -15,6 +15,24 @@ export function ApplyDialog({ flow, projects, onClose, onApply }: { flow: SavedF
         {projects.filter((project) => isBehind(project, flow)).map((project) => { const kept = clashes(project, flow); return <label key={project.id} className="check"><input type="checkbox" checked={ids.includes(project.id)} onChange={() => setIds(ids.includes(project.id) ? ids.filter((id) => id !== project.id) : [...ids, project.id])} /><span><strong>{project.name}</strong> <span className="quiet">{kept.length ? `Keeps its own version of ${kept.join(", ")}.` : "Gets everything."}</span></span></label>; })}
         <div className="row foot"><button className="solid" disabled={!ids.length}>Apply</button><button type="button" className="outline" onClick={onClose}>Not now</button></div>
       </form>
+    </Dialog>
+  );
+}
+
+/** The request for the person's own coding agent. Studio sends nothing anywhere. */
+export function ValidateDialog({ flow, home, name, onClose }: { flow: Flow; home: Project | null; name: string; onClose: () => void }) {
+  const text = validationRequest({ ...flow, name }, home), box = useRef<HTMLTextAreaElement>(null);
+  const [copied, setCopied] = useState("");
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied("Copied. Paste it in your coding agent."); }
+    // Without permission, or on a page that is not secure, the person copies it.
+    catch { box.current?.focus(); box.current?.select(); setCopied("It is selected. Copy it with your keyboard or the menu."); }
+  };
+  return (
+    <Dialog title={`Validate ${name}`} wide onClose={onClose}>
+      <p>Your own Codex or Claude Code judges this flow: who joins for nothing, who is missing, skills that do not fit. Paste this request {home ? <>in a conversation in the folder of <strong>{home.name}</strong></> : "in a conversation with it"}. It only advises, and you change what you want here.</p>
+      <textarea ref={box} className="mono request" aria-label="The request for your coding agent" readOnly rows={14} value={text} />
+      <div className="row foot"><button type="button" className="solid" onClick={copy}>Copy the request</button><span className="quiet" role="status">{copied}</span></div>
     </Dialog>
   );
 }
