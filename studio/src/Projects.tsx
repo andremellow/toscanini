@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type Activity, type FoundFolder, type State } from "./api";
 import { Faces } from "./FlowDialogs";
 import { NewFlow, Tech } from "./Flows";
-import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, TECHNOLOGIES, type Area, type FolderTests, type Project, type SavedFlow } from "./model";
+import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, techChoices, techId, techName, type Area, type FolderTests, type Project, type SavedFlow } from "./model";
 import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
 
 export const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
@@ -83,10 +83,18 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
   );
 }
 
+/** The name as it is typed, and its id for who saves it. */
+function TechName({ label, value, onChange }: { label: string; value: string; onChange: (id: string) => void }) {
+  const [text, setText] = useState(value === "other" ? "" : techName(value)), id = useId();
+  // A row that was taken out leaves its place to the next one.
+  if ((techId(text) || "other") !== value) setText(value === "other" ? "" : techName(value));
+  return <><input aria-label={label} placeholder="Which? Any name works" list={id} maxLength={60} autoCapitalize="off" autoCorrect="off" spellCheck={false} value={text} onChange={(event) => { setText(event.target.value); onChange(techId(event.target.value) || "other"); }} onBlur={() => setText(value === "other" ? "" : techName(value))} /><datalist id={id}>{techChoices([]).map((one) => <option key={one} value={techName(one)} />)}</datalist></>;
+}
+
 function Areas({ areas, onChange }: { areas: Area[]; onChange: (areas: Area[]) => void }) {
   return (
     <div className="areas">
-      {areas.map((area, at) => <div key={at} className="row"><input className="mono" aria-label="Folder inside the project" value={area.dir} onChange={(event) => onChange(areas.with(at, { ...area, dir: event.target.value }))} /><select aria-label={`Technology of ${area.dir}`} value={area.technology} onChange={(event) => onChange(areas.with(at, { ...area, technology: event.target.value }))}>{!Object.hasOwn(TECHNOLOGIES, area.technology) && <option>{area.technology}</option>}{Object.entries(TECHNOLOGIES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select><button type="button" className="link" aria-label={`Remove ${area.dir}`} onClick={() => onChange(areas.toSpliced(at, 1))}>Remove</button></div>)}
+      {areas.map((area, at) => <div key={at} className="row"><input className="mono" aria-label="Folder inside the project" value={area.dir} onChange={(event) => onChange(areas.with(at, { ...area, dir: event.target.value }))} /><TechName label={`Technology of ${area.dir}`} value={area.technology} onChange={(technology) => onChange(areas.with(at, { ...area, technology }))} /><button type="button" className="link" aria-label={`Remove ${area.dir}`} onClick={() => onChange(areas.toSpliced(at, 1))}>Remove</button></div>)}
       <button type="button" className="link" onClick={() => onChange([...areas, { dir: areas.length ? "" : "/", technology: "other" }])}>Add a technology</button>
     </div>
   );

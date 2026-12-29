@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio takes any name for a technology, on an agent and on a folder of a project. The ready names are only suggestions, so a language Studio never heard of works like the others.
+- "Worth a look" says when an agent that joins for any technology only follows skills for some, and when a flow with specialists has nobody for a technology of the project.
 - Agents that join if screens, the database or payments change do not depend on file names anymore. The spec answers with a reason, and a reviewer checks each "no" in the finished code. An agent can also call one that would stay out.
 - `toscanini task next`, the report and History say why each agent joined, not only why the others stayed out.
 - What came from the main branch during a task, by a merge, a pull or a rebase, does not count as changed by the task.

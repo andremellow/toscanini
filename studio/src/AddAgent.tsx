@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { State } from "./api";
-import { asMember, findAgent, newAgent, patchAgent, place, techName, TECHNOLOGIES, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
+import { asMember, findAgent, newAgent, patchAgent, place, techChoices, techId, techName, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
 import { Chosen, SkillPicker } from "./SkillPicker";
 import { Choices, Dialog, Face } from "./ui";
 
@@ -60,7 +60,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       {beside && mode === "pick-one" && (
         <div className="chips"><span>The new one runs for</span>
           {offered.map((id) => <button key={id} type="button" className="chip" aria-pressed={only.includes(id)} onClick={() => setOnly(only.includes(id) ? only.filter((other) => other !== id) : [...only, id])}>{techName(id)}</button>)}
-          <TechSelect label="Another technology" taken={offered} onPick={(id) => setOnly([...only, id])} />
+          <TechPick label="Another technology" choices={techChoices(state.projects)} taken={offered} onPick={(id) => setOnly([...only, id])} />
         </div>
       )}
       {flow.bench.length > 0 && <><p className="quiet">From the bench</p><div className="chips">{flow.bench.map((agent) => <button key={agent.id} type="button" className="chip agent" onClick={() => put(agent)}><Face face={agent.face} color={agent.color} size={20} />{agent.name}</button>)}</div></>}
@@ -77,8 +77,17 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
   );
 }
 
-export function TechSelect({ label, taken, onPick }: { label: string; taken: string[]; onPick: (id: string) => void }) {
-  return <select className="chip add" aria-label={label} value="" onChange={(event) => event.target.value && onPick(event.target.value)}><option value="">+ {label}</option>{Object.entries(TECHNOLOGIES).filter(([id]) => !taken.includes(id) && id !== "other").map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select>;
+/** Any name can be typed. The list only helps. */
+export function TechPick({ label, taken, choices, onPick }: { label: string; taken: string[]; choices: string[]; onPick: (id: string) => void }) {
+  const [text, setText] = useState(""), list = useId();
+  const pick = (typed: string) => { const id = techId(typed); setText(""); if (id && !taken.includes(id)) onPick(id); };
+  return <>
+    <input className="chip add" aria-label={label} placeholder={`+ ${label}`} list={list} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={60} value={text}
+      // One taken from the list is ready. While somebody types nothing is, because "Java" is also the start of another name.
+      onChange={(event) => { const how = (event.nativeEvent as InputEvent).inputType; if (!how || how === "insertReplacementText") pick(event.target.value); else setText(event.target.value); }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); pick(text); } else if (event.key === "Escape" && text) { event.stopPropagation(); setText(""); } }} onBlur={() => pick(text)} />
+    <datalist id={list}>{choices.filter((id) => !taken.includes(id)).map((id) => <option key={id} value={techName(id)} />)}</datalist>
+  </>;
 }
 
 /** `fits` says whether a skill would change anything, so one that is already there is said and not taken in silence. */

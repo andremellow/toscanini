@@ -49,17 +49,19 @@ export type Changes = { agents: Record<string, Partial<Agent>>; added: Agent[]; 
 export type FolderTests = { dir: string; command: string };
 export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; /** How the tests of each folder run, as the coding agent said or the person wrote. An empty command says there are none. Nobody said it yet when this is not here. */ tests?: FolderTests[]; types: string[] | null; flow: string; base: Flow; changes: Changes; around?: boolean };
 
+/** Only names and logos that are ready. Any other name works the same: nothing depends on being here. */
 export const TECHNOLOGIES: Record<string, string> = {
   laravel: "Laravel", php: "PHP", react: "React", nextjs: "Next.js", vue: "Vue", svelte: "Svelte", node: "Node", swift: "Swift", kotlin: "Kotlin",
   flutter: "Flutter", "react-native": "React Native", python: "Python", django: "Django", ruby: "Ruby", rails: "Rails", java: "Java", go: "Go", rust: "Rust", angular: "Angular", dotnet: ".NET", elixir: "Elixir", other: "Something else",
 };
-/** How a project's technologies are recognized. It mirrors technologiesIn in scripts/studio/projects.mjs. */
-export const CLUES: Record<string, string> = {
-  laravel: "laravel/framework, illuminate/* or orchestra/testbench in composer.json", php: "a composer.json", react: "react in package.json", nextjs: "next in package.json", vue: "vue in package.json", svelte: "svelte in package.json", node: "a package.json",
-  swift: "an Xcode project or a Package.swift", kotlin: "Kotlin in build.gradle", flutter: "a pubspec.yaml", "react-native": "react-native in package.json", python: "a pyproject.toml or requirements.txt", django: "a manage.py",
-  ruby: "a Gemfile", rails: "rails in the Gemfile", java: "a pom.xml or build.gradle", go: "a go.mod", rust: "a Cargo.toml", angular: "@angular/core in package.json", dotnet: "a .sln or .csproj file", elixir: "a mix.exs",
-};
 export const techName = (id: string) => TECHNOLOGIES[id] ?? id;
+/** The id of a technology from what somebody typed: one that is ready, by its name or id, or a new one. Empty when nothing is left of it. */
+export function techId(typed: string) {
+  const name = typed.trim().toLowerCase(), ready = Object.keys(TECHNOLOGIES).find((id) => id === name || TECHNOLOGIES[id].toLowerCase() === name);
+  return ready ?? name.replace(/#/g, "-sharp").replace(/\+\+/g, "-plus-plus").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-+|-+$/g, "");
+}
+/** What to offer where somebody chooses a technology: the ones of these projects first, then the ready names. */
+export const techChoices = (projects: Pick<Project, "areas">[]) => [...new Set([...projects.flatMap((project) => project.areas.map((area) => area.technology)), ...Object.keys(TECHNOLOGIES)])].filter((id) => id !== "other");
 
 export const FILE_KINDS = [
   { id: "screens", label: "Screens", phrase: "screens change", sample: "resources/views/orders.blade.php", globs: ["**/views/**", "**/components/**", "**/screens/**", "**/pages/**", "**/ui/**", "**/*.blade.php", "**/*.tsx", "**/*.vue", "**/*.svelte", "**/*View.swift", "**/*.dart"] },
@@ -151,7 +153,7 @@ export const isTechnology = (when: string) => when !== "" && when !== REST;
 /** When a skill counts, in words. */
 export const skillWhen = (when: string) => (!when ? "Always" : when === REST ? "Any other technology" : `Only for ${techName(when)}`);
 /** The choices for one skill of a list. Any other technology only means something beside a skill for one. */
-export const whenChoices = (list: Following[], item: Following) => [...new Set([item.for, "", ...(list.some((other) => other !== item && isTechnology(other.for)) ? [REST] : []), ...Object.keys(TECHNOLOGIES).filter((id) => id !== "other")])];
+export const whenChoices = (list: Following[], item: Following, technologies = techChoices([])) => [...new Set([item.for, "", ...(list.some((other) => other !== item && isTechnology(other.for)) ? [REST] : []), ...technologies])];
 /** Adds a skill, or puts it in the place of `old`. The list may have changed meanwhile, from the web, and whoever is no longer
     there cannot be replaced. Gives null when it changes nothing: the same skill at the same time twice says nothing new. */
 export function pickSkill(list: Following[], skill: SkillRef, old: Following | null): Following[] | null {
@@ -249,6 +251,24 @@ export function notes(flow: Flow): Note[] {
     }),
     ...skippedNotes(flow, step),
   ]).concat(nobodyBuilds(flow), ownReviews(flow));
+}
+
+/** What a look at the technologies shows, without asking any AI: a skill for one technology on an agent that joins for all of them, and
+    a technology of the project with nobody for it, in a flow that has somebody for others. `catalog` says what each skill is for. */
+export function techNotes(flow: Flow, technologies: string[] | null, catalog: Pick<CatalogSkill, "id" | "technologies">[]): Note[] {
+  const about = (skill: SkillRef) => catalog.find((other) => other.id === skill.id)?.technologies ?? [];
+  const loose = flow.steps.flatMap((step) => step.agents).flatMap((agent) => {
+    const list = skillsOf(agent), all = list.map((item) => (isTechnology(item.for) ? [item.for] : about(item.skill)));
+    // With one skill for any technology, or one for each of some, joining for all of them is what the person wants.
+    if (agent.when.technologies?.length || !all.length || all.some((some) => !some.length) || list.some((item) => isTechnology(item.for))) return [];
+    const some = [...new Set(all.flat())], here = technologies?.filter((id) => !some.includes(id));
+    if (here && !here.length) return [];
+    return [{ agent: agent.id, text: `${agent.name} follows only skills for ${listed(some.map(techName))}, and joins for any technology` }];
+  });
+  const special = agentsOf({ ...flow, bench: [] }).filter((agent) => agent.when.technologies?.length || skillsOf(agent).some((item) => isTechnology(item.for)));
+  const covered = special.flatMap((agent) => [...(agent.when.technologies ?? []), ...skillsOf(agent).map((item) => item.for)]);
+  const alone = special.length ? (technologies ?? []).filter((id) => id !== "other" && !covered.includes(id)) : [];
+  return [...loose, ...alone.map((id) => ({ agent: "", text: `Nobody in this flow is for ${techName(id)}, which this project has` }))];
 }
 
 // ---- changing a flow

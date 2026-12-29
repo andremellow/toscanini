@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import starter from "../data/default-flow.json";
 import { labelsOf } from "./labels";
-import { everywhere, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -411,5 +411,24 @@ describe("before and after", () => {
   it("joins two steps with what both had", () => {
     const twice = patchStep(flow, "qa", { name: "Build", before: { text: "b" }, after: { tests: true, check: "x" } }), one = find(joinSteps(twice, "Build"), "build");
     expect([one.before, one.after]).toEqual([{ text: "b" }, { tests: true, check: "x" }]);
+  });
+});
+
+describe("technologies by any name", () => {
+  it("keeps what somebody types, and knows the ready ones by name", () => {
+    expect(["Go", " next.js ", ".NET", "Gleam", "C#", "C++", "F#", "COBOL 85", "Ação", "--", "react-native", "React Native"].map(techId)).toEqual(["go", "nextjs", "dotnet", "gleam", "c-sharp", "c-plus-plus", "f-sharp", "cobol-85", "acao", "", "react-native", "react-native"]);
+    expect(techChoices([{ areas: [{ dir: "/", technology: "gleam" }, { dir: "a/", technology: "other" }, { dir: "b/", technology: "go" }] }]).slice(0, 3)).toEqual(["gleam", "go", "laravel"]);
+    expect(techChoices([])).not.toContain("other");
+    expect(whenChoices([], { skill: { id: "a", title: "A", source: "github" }, for: "" }, ["gleam"])).toEqual(["", "gleam"]);
+  });
+  it("says when a skill is for one technology and the agent joins for any, and when nobody is for one the project has", () => {
+    const skill = (id: string) => ({ id, title: id, source: "catalog" as const }), catalog = [{ id: "swift", technologies: ["swift"] }, { id: "any", technologies: [] }];
+    const flow = (agent: Partial<ReturnType<typeof newAgent>>) => ({ ...starter as unknown as Flow, bench: [], steps: [{ id: "review", name: "Review", kind: "review" as const, mode: "together" as const, agents: [{ ...newAgent(starter as unknown as Flow, "Ana", {}), ...agent }] }] });
+    const texts = (agent: Partial<ReturnType<typeof newAgent>>, technologies: string[] | null) => techNotes(flow(agent), technologies, catalog).map(({ text }) => text);
+    expect(texts({ skill: skill("swift") }, null)).toEqual(["Ana follows only skills for Swift, and joins for any technology"]);
+    expect(texts({ skill: skill("swift") }, ["swift", "gleam"])).toEqual(["Ana follows only skills for Swift, and joins for any technology"]);
+    expect(texts({ skill: skill("swift") }, ["swift"])).toEqual([]);
+    expect(texts({ skill: skill("swift"), when: { technologies: ["swift"] } }, ["swift", "gleam", "other"])).toEqual(["Nobody in this flow is for gleam, which this project has"]);
+    for (const fine of [{ skill: skill("any") }, { skill: skill("unknown") }, {}, { skill: skill("any"), skills: { gleam: skill("swift") } }]) expect(texts(fine, ["gleam"])).toEqual([]);
   });
 });
