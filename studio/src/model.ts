@@ -54,12 +54,21 @@ export const TECHNOLOGIES: Record<string, string> = {
   laravel: "Laravel", php: "PHP", react: "React", nextjs: "Next.js", vue: "Vue", svelte: "Svelte", node: "Node", swift: "Swift", kotlin: "Kotlin",
   flutter: "Flutter", "react-native": "React Native", python: "Python", django: "Django", ruby: "Ruby", rails: "Rails", java: "Java", go: "Go", rust: "Rust", angular: "Angular", dotnet: ".NET", elixir: "Elixir", other: "Something else",
 };
-export const techName = (id: string) => TECHNOLOGIES[id] ?? id;
-/** The id of a technology from what somebody typed: one that is ready, by its name or id, or a new one. Empty when nothing is left of it. */
+export const techName = (id: string) => (Object.hasOwn(TECHNOLOGIES, id) ? TECHNOLOGIES[id] : id);
+/** The id of a technology from what somebody typed: one that is ready, by its name or id, or a new one. Empty when nothing is left of it.
+    "Node.js", "NodeJS" and "node" are the same one, and so are "Next JS" and "Next.js": who typed another one would never match the project. */
 export function techId(typed: string) {
-  const name = typed.trim().toLowerCase(), ready = Object.keys(TECHNOLOGIES).find((id) => id === name || TECHNOLOGIES[id].toLowerCase() === name);
+  const name = typed.trim().toLowerCase(), key = name.replace(/[\s._-]+/g, "").replace(/^golang$/, "go");
+  const forms = (id: string) => [id, TECHNOLOGIES[id].toLowerCase()].map((form) => form.replace(/[\s._-]+/g, ""));
+  const ids = Object.keys(TECHNOLOGIES), ready = ids.find((id) => forms(id).includes(key)) ?? ids.find((id) => forms(id).some((form) => key === `${form}js` || form === `${key}js`));
+  // This one is taken by "any other technology", where a skill says when it counts.
+  if (key === REST) return "rest-api";
   return ready ?? name.replace(/#/g, "-sharp").replace(/\+\+/g, "-plus-plus").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-+|-+$/g, "");
 }
+/** What a field for one technology accepts, said by the browser when it does not. */
+export const TECH_PATTERN = { pattern: "[^,]*[A-Za-z0-9\u00C0-\u024F][^,]*", title: "One technology, with letters from A to Z or numbers" };
+/** The folder of a project from what somebody typed, also when it is the whole path on this computer. */
+export const insideOf = (root: string, dir: string) => { const at = dir.trim(), top = root.replace(/\/+$/, ""); return top && (at === top || at.startsWith(`${top}/`)) ? at.slice(top.length + 1) || "/" : at || "/"; };
 /** What to offer where somebody chooses a technology: the ones of these projects first, then the ready names. */
 export const techChoices = (projects: Pick<Project, "areas">[]) => [...new Set([...projects.flatMap((project) => project.areas.map((area) => area.technology)), ...Object.keys(TECHNOLOGIES)])].filter((id) => id !== "other");
 
@@ -257,18 +266,20 @@ export function notes(flow: Flow): Note[] {
     a technology of the project with nobody for it, in a flow that has somebody for others. `catalog` says what each skill is for. */
 export function techNotes(flow: Flow, technologies: string[] | null, catalog: Pick<CatalogSkill, "id" | "technologies">[]): Note[] {
   const about = (skill: SkillRef) => catalog.find((other) => other.id === skill.id)?.technologies ?? [];
+  const meant = (item: Following) => (isTechnology(item.for) ? [item.for] : item.for === REST ? [] : about(item.skill));
   const loose = flow.steps.flatMap((step) => step.agents).flatMap((agent) => {
-    const list = skillsOf(agent), all = list.map((item) => (isTechnology(item.for) ? [item.for] : about(item.skill)));
-    // With one skill for any technology, or one for each of some, joining for all of them is what the person wants.
-    if (agent.when.technologies?.length || !all.length || all.some((some) => !some.length) || list.some((item) => isTechnology(item.for))) return [];
+    const list = skillsOf(agent), all = list.map(meant);
+    // With a skill for any technology, joining for all of them is right.
+    if (agent.when.technologies?.length || !all.length || all.some((some) => !some.length)) return [];
     const some = [...new Set(all.flat())], here = technologies?.filter((id) => !some.includes(id));
     if (here && !here.length) return [];
     return [{ agent: agent.id, text: `${agent.name} follows only skills for ${listed(some.map(techName))}, and joins for any technology` }];
   });
   const special = agentsOf({ ...flow, bench: [] }).filter((agent) => agent.when.technologies?.length || skillsOf(agent).some((item) => isTechnology(item.for)));
-  const covered = special.flatMap((agent) => [...(agent.when.technologies ?? []), ...skillsOf(agent).map((item) => item.for)]);
+  // A skill counts only where its agent joins.
+  const covered = agentsOf({ ...flow, bench: [] }).flatMap((agent) => (agent.when.technologies?.length ? agent.when.technologies : skillsOf(agent).flatMap(meant)));
   const alone = special.length ? (technologies ?? []).filter((id) => id !== "other" && !covered.includes(id)) : [];
-  return [...loose, ...alone.map((id) => ({ agent: "", text: `Nobody in this flow is for ${techName(id)}, which this project has` }))];
+  return [...loose, ...(alone.length ? [{ agent: "", text: `Nobody in this flow is for ${alone.map(techName).join(" or ")}, which this project has` }] : [])];
 }
 
 const onReject = (flow: Flow, agent: Agent) => { const to = rejectStep(flow, agent); return to ? `goes back to ${to.name}` : agent.onReject === "warn" ? "only warns" : "asks me"; };
@@ -276,9 +287,10 @@ const onReject = (flow: Flow, agent: Agent) => { const to = rejectStep(flow, age
     The texts of the agents stay out, because the agent reads them in the project. */
 export function validationRequest(flow: Flow, home: Pick<Project, "name" | "path" | "areas"> | null) {
   const line = (text: string) => text.replace(/\s+/g, " ").trim();
-  const agentLine = (agent: Agent) => {
+  const agentLine = (step: Step) => (agent: Agent) => {
+    const last = step.mode === "pick-one" && step.agents.length > 1 && !condition(agent) && "where nobody more specific fits";
     const skills = skillsOf(agent).map(({ skill, for: when }) => `${line(skill.title)}${skillLink(skill) ? ` <${skillLink(skill)}>` : ""}${when ? ` (${skillWhen(when).toLowerCase()})` : ""}`);
-    return `   - ${line(agent.name)}${agent.edits ? ", changes code" : ""}. Joins: ${[condition(agent) && `if ${condition(agent)}`, typesOf(flow, agent)].filter(Boolean).join(", ") || "always"}. Skills: ${skills.join("; ") || "none"}. If it rejects: ${onReject(flow, agent)}.${around(agent) ? ` Also ${around(agent)}.` : ""}${agent.about ? ` ${line(agent.about)}` : ""}`;
+    return `   - ${line(agent.name)}${agent.edits ? ", changes code" : ""}. Joins: ${[condition(agent) && `if ${condition(agent)}`, last, typesOf(flow, agent)].filter(Boolean).join(", ") || "always"}. Skills: ${skills.join("; ") || "none"}. If it rejects: ${onReject(flow, agent)}.${around(agent) ? ` Also ${around(agent)}.` : ""}${agent.about ? ` ${line(agent.about)}` : ""}`;
   };
   // A command can hold something private, so only that it exists is said.
   const around = ({ before, after }: { before?: Around; after?: Around }) => [["before", before] as const, ["after", after] as const].flatMap(([side, one]) => {
@@ -289,9 +301,9 @@ export function validationRequest(flow: Flow, home: Pick<Project, "name" | "path
   return `Validate my Toscanini flow "${line(flow.name)}"${home ? ` for the project ${line(home.name)}` : ""}. Read and advise only: do not change files, flows or settings, and do not start a Toscanini task.
 
 The flow, as it is in Toscanini Studio now:
-${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.length > 1 ? (step.mode === "pick-one" ? " (only the agent that fits best runs, one for each folder)" : " (all that fit run)") : ""}${step.approval ? ", then it waits for my OK" : ""}${around(step) ? `. Toscanini adds ${around(step)}` : ""}\n${step.agents.map(agentLine).join("\n") || "   - nobody"}`).join("\n")}
+${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.length > 1 ? (step.mode === "pick-one" ? " (only the agent that fits best runs, one for each folder)" : " (all that fit run)") : ""}${step.approval ? ", then it waits for my OK" : ""}${around(step) ? `. Toscanini adds ${around(step)}` : ""}\n${step.agents.map(agentLine(step)).join("\n") || "   - nobody"}`).join("\n")}
 
-${areas.length ? `Technologies, by folder: ${areas.map((area) => `${area.dir} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins.
+${areas.length ? `Technologies, by folder: ${areas.map((area) => `${insideOf(home?.path ?? "", area.dir)} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins, except in a step where only the one that fits best runs.
 
 ${home ? `Look at, in the project's folder:
 - \`.toscanini/flow.json\` for the instructions and rules of each agent, and \`.toscanini/skills\` for the text of their skills

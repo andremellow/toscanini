@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { api, type Activity, type FoundFolder, type State } from "./api";
 import { Faces } from "./FlowDialogs";
 import { NewFlow, Tech } from "./Flows";
-import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, techChoices, techId, techName, type Area, type FolderTests, type Project, type SavedFlow } from "./model";
+import { bare, countChanges, insideOf, isBehind, NO_CHANGES, runs, sharedFlows, TECH_PATTERN, techChoices, techId, techName, type Area, type FolderTests, type Project, type SavedFlow } from "./model";
 import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
 
 export const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
@@ -85,10 +85,10 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
 
 /** The name as it is typed, and its id for who saves it. */
 function TechName({ label, value, onChange }: { label: string; value: string; onChange: (id: string) => void }) {
-  const [text, setText] = useState(value === "other" ? "" : techName(value)), id = useId();
+  const [text, setText] = useState(value === "other" ? "" : techName(value)), [shown, setShown] = useState(value), id = useId();
   // A row that was taken out leaves its place to the next one.
-  if ((techId(text) || "other") !== value) setText(value === "other" ? "" : techName(value));
-  return <><input aria-label={label} placeholder="Which? Any name works" list={id} maxLength={60} autoCapitalize="off" autoCorrect="off" spellCheck={false} value={text} onChange={(event) => { setText(event.target.value); onChange(techId(event.target.value) || "other"); }} onBlur={() => setText(value === "other" ? "" : techName(value))} /><datalist id={id}>{techChoices([]).map((one) => <option key={one} value={techName(one)} />)}</datalist></>;
+  if (shown !== value) { setShown(value); if ((techId(text) || "other") !== value) setText(value === "other" ? "" : techName(value)); }
+  return <><input {...TECH_PATTERN} aria-label={label} placeholder="Which? Any name works" list={id} maxLength={60} autoCapitalize="off" autoCorrect="off" spellCheck={false} value={text} onChange={(event) => { setText(event.target.value); onChange(techId(event.target.value) || "other"); }} onBlur={() => { if (value !== "other") setText(techName(value)); }} /><datalist id={id}>{techChoices([]).map((one) => <option key={one} value={techName(one)} />)}</datalist></>;
 }
 
 function Areas({ areas, onChange }: { areas: Area[]; onChange: (areas: Area[]) => void }) {
@@ -121,7 +121,7 @@ function EditProject({ project, owned, onClose, onSave, onRemove }: { project: P
   if (asking) return <Confirm title={`Take ${project.name} out of Studio?`} action="Take out" onClose={() => setAsking(false)} onYes={() => { setAsking(false); onRemove().catch((error) => setProblem(messageOf(error))); }}>The folder stays as it is. {owned ? "The flow made only for it goes with it." : "What you changed in the flow only for it goes with it."} So does what your team learned only there.</Confirm>;
   return (
     <Dialog title={project.name} onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); onSave({ ...project, name: name.trim(), areas: areas.map((area) => ({ ...area, dir: area.dir.trim() || "/" })), ...(tests ? { tests: tests.map((test) => ({ dir: test.dir.trim() || "/", command: test.command.trim() })) } : {}) }); }}>
+      <form onSubmit={(event) => { event.preventDefault(); onSave({ ...project, name: name.trim(), areas: areas.map((area) => ({ ...area, dir: insideOf(project.path, area.dir) })), ...(tests ? { tests: tests.map((test) => ({ dir: insideOf(project.path, test.dir), command: test.command.trim() })) } : {}) }); }}>
         <label className="stack">Name<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <h3>Technologies, by folder</h3><Areas areas={areas} onChange={setAreas} />
         <h3>Tests, by folder</h3><TestsBy tests={tests} onChange={setTests} />

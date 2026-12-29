@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { State } from "./api";
 import { asMember, findAgent, newAgent, patchAgent, place, techChoices, techId, techName, freeStepName, usualReject, type Agent, type Flow, type Mode, type Place, type Skill, type WorkType } from "./model";
 import { Chosen, SkillPicker } from "./SkillPicker";
@@ -60,7 +60,7 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
       {beside && mode === "pick-one" && (
         <div className="chips"><span>The new one runs for</span>
           {offered.map((id) => <button key={id} type="button" className="chip" aria-pressed={only.includes(id)} onClick={() => setOnly(only.includes(id) ? only.filter((other) => other !== id) : [...only, id])}>{techName(id)}</button>)}
-          <TechPick label="Another technology" choices={techChoices(state.projects)} taken={offered} onPick={(id) => setOnly([...only, id])} />
+          <TechPick label="Another technology" choices={techChoices(state.projects)} taken={only} onPick={(ids) => setOnly([...only, ...ids])} />
         </div>
       )}
       {flow.bench.length > 0 && <><p className="quiet">From the bench</p><div className="chips">{flow.bench.map((agent) => <button key={agent.id} type="button" className="chip agent" onClick={() => put(agent)}><Face face={agent.face} color={agent.color} size={20} />{agent.name}</button>)}</div></>}
@@ -78,14 +78,23 @@ export function AddAgent({ state, flow, where, technologies, type, onClose, onDo
 }
 
 /** Any name can be typed. The list only helps. */
-export function TechPick({ label, taken, choices, onPick }: { label: string; taken: string[]; choices: string[]; onPick: (id: string) => void }) {
+export function TechPick({ label, taken, choices, onPick }: { label: string; taken: string[]; choices: string[]; onPick: (ids: string[]) => void }) {
   const [text, setText] = useState(""), list = useId();
-  const pick = (typed: string) => { const id = techId(typed); setText(""); if (id && !taken.includes(id)) onPick(id); };
+  const field = useRef<HTMLInputElement>(null);
+  // Several can come at once, with commas. One that no name can be made of stays there, with the reason.
+  const pick = (typed: string) => {
+    const parts = typed.split(",").filter((part) => part.trim()), ids = parts.map(techId), wrong = ids.includes("");
+    field.current?.setCustomValidity(wrong ? "Use letters from A to Z or numbers" : "");
+    if (wrong) return void field.current?.reportValidity();
+    setText("");
+    const fresh = [...new Set(ids)].filter((id) => !taken.includes(id));
+    if (fresh.length) onPick(fresh);
+  };
   return <>
-    <input className="chip add" aria-label={label} placeholder={`+ ${label}`} list={list} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={60} value={text}
+    <input ref={field} className="chip add" aria-label={label} placeholder={`+ ${label}`} list={list} autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={60} value={text}
       // One taken from the list is ready. While somebody types nothing is, because "Java" is also the start of another name.
-      onChange={(event) => { const how = (event.nativeEvent as InputEvent).inputType; if (!how || how === "insertReplacementText") pick(event.target.value); else setText(event.target.value); }}
-      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); pick(text); } else if (event.key === "Escape" && text) { event.stopPropagation(); setText(""); } }} onBlur={() => pick(text)} />
+      onChange={(event) => { const how = (event.nativeEvent as InputEvent).inputType; if (!how || how === "insertReplacementText") pick(event.target.value); else { event.target.setCustomValidity(""); setText(event.target.value); } }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); pick(text); } else if (event.key === "Escape" && text) { event.preventDefault(); event.stopPropagation(); event.currentTarget.setCustomValidity(""); setText(""); } }} onBlur={() => pick(text)} />
     <datalist id={list}>{choices.filter((id) => !taken.includes(id)).map((id) => <option key={id} value={techName(id)} />)}</datalist>
   </>;
 }
