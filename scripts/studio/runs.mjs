@@ -1,7 +1,7 @@
 // A task that ran, as it is kept in Studio and in the account of the person: who ran, what each one said, and how long it took.
 // The code stays where the task ran. What agents wrote goes through `plain` before it is kept.
 //
-//   run    one task, with the flow as it was, without instructions, rules and skills
+//   run    one task, with the flow as it was, without instructions, commands, rules and skills
 //   miss   a problem the flow let through, who should have seen it, why nobody did, and what was learned
 //
 // Agents quote real things when they find a problem, so a text can have the data of somebody. Without the yes of the person only the
@@ -44,7 +44,7 @@ const SECRETS = [
   // Long, with capitals, small letters and numbers mixed: no word and no Git id is like that.
   [/(?<![\w/.+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{28,}(?![\w/.])/g, "[secret]"],
 ];
-const withoutSecrets = (text) => SECRETS.reduce((left, [secret, instead]) => left.replace(secret, instead), text);
+export const withoutSecrets = (text) => SECRETS.reduce((left, [secret, instead]) => left.replace(secret, instead), text);
 /** An address without who enters, and without what looks like a secret in it. The rest stays: it can be all that tells one comment from another. */
 export function plainLink(link) {
   if (!link) return "";
@@ -113,7 +113,7 @@ function cleanVisit(value, steps, agents) {
   const state = oneOf(value.state, STATES, "a state"), ran = many(value.agents, "who ran", 200);
   if (new Set(ran.map(({ id }) => id)).size !== ran.length) refuse("who ran");
   return {
-    step: step(value.step), state, ...(state === "back" ? { to: step(value.to) } : {}), ...(value.question === undefined ? {} : { question: oneOf(value.question, ["approval", "rejected"], "a question") }),
+    step: step(value.step), state, ...(state === "back" ? { to: step(value.to) } : {}), ...(value.checked === true ? { checked: true } : {}), ...(value.question === undefined ? {} : { question: oneOf(value.question, ["approval", "rejected"], "a question") }),
     worked: time(value.worked, "a time"), waited: time(value.waited, "a time"),
     agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
     out: many(value.out, "who stayed out", 200).map((one) => ({ id: agent(one.id), why: words(one.why, "a reason", 500) })),
@@ -165,16 +165,16 @@ export const RECORDS = {
 
 /** The flow as the drawing needs it. */
 const slim = (flow) => {
-  const thin = (agent) => ({ ...agent, about: "", skill: null, skills: {}, more: undefined, when: {}, instructions: "", rules: [], member: "" });
-  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(thin) })), bench: [] });
+  const thin = (agent) => ({ ...agent, about: "", skill: null, skills: {}, more: undefined, when: {}, instructions: "", rules: [], member: "", before: undefined, after: undefined });
+  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, before: undefined, after: undefined, agents: step.agents.map(thin) })), bench: [], around: undefined });
 };
 const moment = (value) => (value === null ? null : new Date(value).toISOString());
 /** The same record without any text somebody wrote. Every field is named here, so one that is new stays out until somebody puts it in. */
 const BARE = {
   run: ({ task, project, type, status, started, finished, flow, visits }) => ({
     task: refOf(task), project, title: "Task", type, status, started: moment(started), finished: moment(finished), flow: slim(flow),
-    visits: visits.map(({ step, state, to, question, worked, waited, agents, out, answers }) => ({
-      step, state, ...(to === undefined ? {} : { to }), ...(question === undefined ? {} : { question }), worked, waited,
+    visits: visits.map(({ step, state, to, checked, question, worked, waited, agents, out, answers }) => ({
+      step, state, ...(to === undefined ? {} : { to }), ...(checked === true ? { checked } : {}), ...(question === undefined ? {} : { question }), worked, waited,
       agents: agents.map(({ id, verdict, accepted, seen, took, tokens }) => ({ id, verdict, accepted, seen, text: "", took, ...(tokens === undefined ? {} : { tokens }) })),
       out: out.map(({ id }) => ({ id, why: "" })), answers: answers.map(({ go }) => ({ words: "", go: isId(go) ? go : "" })),
     })), notes: [], reason: "",

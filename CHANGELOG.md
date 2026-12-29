@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.
+- The two flows that come with Toscanini run the project's tests after Build. A flow you already have stays as it is: turn it on in its Build step. Toscanini asks you before it runs a command for the first time on each computer, and again when it changes.
+- Your coding agent says how the tests of each folder run, and its technologies by any name, so no language is special. `toscanini init` ends with the question, a project that never answered gets it in its next task, and each task ends by checking that it is still right. `toscanini tests` does it at any time, and Studio shows the commands in the settings of the project, where you can change them.
+- Studio: a step opens in the side panel, like an agent, and not in a window. It shows the step in order: before, who works in it, after, and your OK. Upgrade the server first and then every computer of the account: an earlier version does not show or run what comes before and after.
 - What the agents reject, and a check that fails, becomes suggested lessons. When such a task ends, your coding agent looks at it with `toscanini task learn` and suggests up to three lessons, or says that nothing repeats. Nothing changes until you decide in Studio, in History: only this project, every project where that teammate works, edit it, or discard it. An agent that is not in your team yet joins it when you accept. Suggestions stay on the computer where they were made. `docs/flows.md` says more.
 - `toscanini history missed <task> --proposed "<agent>=<lesson>"` suggests that lesson too, and the problem shows it as in use after you accept it. The words are also part of the texts of that problem, and go to your account only when you turned those on.
 - Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
@@ -37,7 +41,7 @@
 - The icon is the conductor, our logo, and not a small face: in the Mac app, in the browser tab of Studio and of the website, and on a phone's home screen. An app you already made gets it when you make it again.
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
-- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent. The version with fixed agents has its own page, `docs/earlier-version.md`.
 - What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8

@@ -45,7 +45,7 @@ function place(files = { "app.js": "one\n" }) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "toscanini-flow-"))), root = join(top, "shop"), home = join(top, "home");
   mkdirSync(root); mkdirSync(join(home, ".codex"), { recursive: true });
   const env = { ...process.env, HOME: home, TOSCANINI_HOME: join(home, ".toscanini"), CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", CLAUDE_PROJECT_DIR: "" };
-  const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  const git = (...args) => { const out = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", ...args], { cwd: root, encoding: "utf8" }); assert.equal(out.status, 0, out.stderr); return out.stdout; };
   const put = (path, text) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text); };
   const run = (args, { input, cwd = root } = {}) => spawnSync(process.execPath, ["--import", offline, cli, ...args], { cwd, encoding: "utf8", input: input ?? "", env });
   const ok = (...args) => { const out = run(args); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
@@ -1038,7 +1038,7 @@ test("the specialist follows the folders a task touches, planned and then real",
   const here = inFolders();
   const asked = here.ok("task", "start", "Screen", "--type", "feature", "--session", "s1");
   assert.match(asked, /toscanini task files/);
-  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*"Technologies, by folder"/);
+  assert.match(asked, /`odkey\/ios\/` \(swift\)[\s\S]*toscanini task tests/);
   assert.deepEqual(called(here.ok("task", "files", "odkey/ios/App.swift", "--session", "s1")), ["dev-swift"]);
   here.put("odkey/ios/App.swift", "x"); here.put("odkey/android/App.kt", "x"); here.put("README.md", "x");
   here.says("dev-swift", "VERDICT: APPROVE");

@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
-import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify } from "./flow.mjs";
+import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
@@ -40,7 +40,9 @@ const EARLIER = [
   "ynAWriMJHrKiQ_O8jrZmxp_okwRl3QYp6aJGI_-lyXg", // 0.10.0
   "ptrCcLCUsvBpHS7AvZIE3UqpDmJvwI8KgPFGCbWWE5g", // 0.10.1
   "LUoYz9RklMG6vPIvjH1mMcfZX5Joi63S3FJrL8zkiLg", // 0.10.2 to 0.10.6
-  "5Vg_KRkM-U2p11FC8cuDF1gD52HUukmxxtB7iW8bWaI", // 0.10.7 and 0.10.8
+  "5Vg_KRkM-U2p11FC8cuDF1gD52HUukmxxtB7iW8bWaI", // 0.10.7 to 0.10.9
+  "jUKOw9MOICSAjtLkuGBO6BDuMTNogUscatQHfImyfn4", // Small Team, before it ran the tests
+  "SjUorCWfZoe02t3f9ZcE90KwSZFtmo0lPGNOJfqKBG0", // after 0.10.9, before it ran the tests
 ];
 const readyMade = (name) => JSON.parse(readFileSync(new URL(`../../studio/data/${name}.json`, import.meta.url), "utf8"));
 /** The flows every Studio starts with, by id. The first one is for who is starting. */
@@ -270,8 +272,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (project) readProject(project);
       return writeFlow(freeId("flow", value?.name), value, 1, project);
     }),
-    saveFlow: (id, value, rev) => together(() => {
-      const current = readFlow(id);
+    // With `sides`, who saves knows what comes before and after a step, so what is not there was taken away. The mark `around` says it from then on.
+    saveFlow: (id, given, rev, sides = false) => together(() => {
+      const current = readFlow(id), value = sides && current.around ? { ...given, around: true } : given;
       // The answer of the same save may have been lost on the way.
       if (current.rev !== rev && same(bareFlow(current), cleanFlow(value))) return current;
       checkRev(current.rev, rev);
@@ -304,8 +307,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       canFollow(flow, "");
       return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
     }),
-    saveProject: (id, value, rev) => together(() => {
-      const current = readProject(id);
+    saveProject: (id, sent, rev, sides = false) => together(() => {
+      const current = readProject(id), given = { ...sent, out: takenOut(current, sent) }, marked = current.around || current.base.around;
+      const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);
       canFollow(readFlow(value.flow), id);
@@ -342,7 +346,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         for (const project of this.projects().items) {
           const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
           if (!used([...agentsOf(base), ...now])) continue;
-          const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, ...own } = leave(all); return { ...change, ...own }; };
+          const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, before, after, ...own } = leave(all); return { ...change, ...own }; };
           writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
         }
         for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);

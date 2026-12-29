@@ -9,7 +9,7 @@
 
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, rmdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { cleanFlow, isId } from "../studio/flow.mjs";
+import { cleanFlow, cleanTests, isId } from "../studio/flow.mjs";
 import { digest, git, inside, json, locked, mainCheckout, PREFIX, readJson, real, toscaniniHome, version, write } from "./common.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
@@ -17,7 +17,7 @@ import { collectSkills } from "./skills.mjs";
 
 export const TOOLS = ["claude", "codex"];
 const LOCK = ".toscanini/lock.json";
-const FLOW = ".toscanini/flow.json";
+export const FLOW = ".toscanini/flow.json";
 export const RUNTIME = ".toscanini/runtime";
 /** Everything Toscanini writes while a task runs, checked before the first of it is written. */
 export function checkRuntime(root) {
@@ -53,12 +53,18 @@ export function readFlow(root) {
     return config;
   } catch (error) { throw new Error(`${FLOW} cannot be used: ${error.message}. Restore it from Git and run this again.`); }
 }
+/** Writes only the flow, where nothing else can be reached. The record of what Toscanini wrote follows it. */
+export function putFlow(root, config) {
+  const lock = readLock(root), text = json(config);
+  write(inside(root, FLOW), text);
+  if (lock) write(inside(root, LOCK), json({ ...lock, digest: flowDigest(config), files: { ...lock.files, [FLOW]: digest(text) } }));
+}
 export const typesOf = (saved) => (saved.types ? saved.flow.types.filter((type) => saved.types.includes(type.id)) : saved.flow.types);
-export const flowDigest = ({ flow, areas, types }) => digest(JSON.stringify([flow, areas, types]));
+export const flowDigest = ({ flow, areas, types, tests }) => digest(JSON.stringify([flow, areas, types, ...(tests ? [tests] : [])]));
 
 /** Only what the agents need, always in the same order, so equal flows are equal text. */
-export function projectConfig({ flow, areas = [], types = null }) {
-  return { schemaVersion: 1, flow: cleanFlow(flow), areas: areas.map(({ dir, technology }) => ({ dir, technology })), types: types?.length ? types : null };
+export function projectConfig({ flow, areas = [], types = null, tests }) {
+  return { schemaVersion: 1, flow: cleanFlow(flow), areas: areas.map(({ dir, technology }) => ({ dir, technology })), types: types?.length ? types : null, ...(tests ? { tests: cleanTests(tests) } : {}) };
 }
 
 // ---- Toscanini's part of files that belong to the person
@@ -245,7 +251,7 @@ export function apply(root, { changes, config, tools, needs }, studio) {
     }
     return true;
   });
-  if (done && config) remember(root, { project: flowDigest(config), studio: studio ? flowDigest(studio) : null });
+  if (done && config) remember(root, applied(config, studio));
   return done;
 }
 
@@ -259,7 +265,10 @@ export function ignored(root, paths) {
 
 // What each side had when this computer last wrote the project. They differ after the person kept the repository's flow.
 const memory = () => join(toscaniniHome(), "applied.json");
-function remember(root, value) {
+/** What to remember of both sides: which flow each had, and what the repository said of its folders then. */
+export const applied = (config, studio) => ({ project: flowDigest(config), studio: studio ? flowDigest(studio) : null, was: { areas: config.areas, tests: config.tests } });
+export const lastApplied = (root) => { const applied = readJson(memory(), {}); return applied[root] ?? applied[mainCheckout(root)] ?? null; };
+export function remember(root, value) {
   locked(join(toscaniniHome(), "locks"), () => write(memory(), json({ ...readJson(memory(), {}), [root]: value })));
 }
 
@@ -275,8 +284,7 @@ export function compare(root, fromStudio) {
   if (!fromStudio) return "none";
   const here = flowDigest(readFlow(root)), there = flowDigest(fromStudio);
   if (here === there) return "same";
-  const applied = readJson(memory(), {});
-  const last = applied[root] ?? applied[mainCheckout(root)];
+  const last = lastApplied(root);
   if (!last?.studio) return "both";
   if (last.studio === there) return "project";
   // An older version wrote the flow with fewer fields, and remembered it that way.

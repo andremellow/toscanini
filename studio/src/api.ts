@@ -18,7 +18,7 @@ export type Activity = Record<string, { missing: boolean; installed: boolean; la
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now. */
 export type Visit = {
-  step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; worked: number; waited: number;
+  step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string }[];
 };
@@ -73,11 +73,11 @@ export const api = {
   found: () => call<{ folders: FoundFolder[] }>("GET", "/api/found"),
   inspect: (path: string) => call<Inspection>("GET", `/api/inspect?path=${encodeURIComponent(path)}`),
   createFlow: (flow: Flow, project = "") => call<SavedFlow>("POST", "/api/flows", { flow, project }),
-  saveFlow: (id: string, rev: number, flow: Flow) => call<SavedFlow>("PUT", `/api/flows/${id}`, { rev, flow }),
+  saveFlow: (id: string, rev: number, flow: Flow) => call<SavedFlow>("PUT", `/api/flows/${id}`, { rev, flow, sides: true }),
   removeFlow: (id: string) => call("DELETE", `/api/flows/${id}`, {}),
   settleKept: (id: string, use: boolean) => call(use ? "PUT" : "DELETE", `/api/kept/${id}`, {}),
   createProject: (project: { name: string; path: string; areas: Area[] }) => call<Project>("POST", "/api/projects", { project }),
-  saveProject: (project: Project) => call<Project>("PUT", `/api/projects/${project.id}`, { rev: project.rev, project }),
+  saveProject: (project: Project) => call<Project>("PUT", `/api/projects/${project.id}`, { rev: project.rev, project, sides: true }),
   removeProject: (id: string) => call("DELETE", `/api/projects/${id}`, {}),
   createMember: (member: Omit<Member, "id" | "rev">) => call<Member>("POST", "/api/members", { member }),
   saveMember: ({ id, rev, ...member }: Member) => call<Member>("PUT", `/api/members/${id}`, { rev, member }),

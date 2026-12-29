@@ -12,7 +12,7 @@ import { decideInOrder } from "./Learn";
 import { Projects } from "./Projects";
 import { Skills } from "./Skills";
 import { Team, type TeamActions } from "./Team";
-import { StepDialog } from "./StepDialog";
+import { StepPanel } from "./StepPanel";
 import { TypeDialog } from "./TypeDialog";
 import { Face, Icon, messageOf, SaveState, type Saving, usePhone } from "./ui";
 
@@ -220,10 +220,12 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   // A flow made only for one project is edited as it is, so there is nothing to compare it with.
   const project = flow.project ? null : home;
   const Drawing = usePhone() ? Column : Canvas;
-  const [selected, setSelected] = useState<string | null>(null);
+  // One panel at a time: an agent or a step.
+  const [shown, setShown] = useState<{ agent?: string | null; step?: string | null }>({});
+  const selected = shown.agent ?? null, stepId = shown.step ?? null;
+  const setSelected = (agent: string | null) => setShown({ agent }), setStepId = (step: string | null) => setShown({ step });
   const [adding, setAdding] = useState<Place | null>(null);
   const [dialog, setDialog] = useState<"" | "settings" | "apply" | "publish">("");
-  const [stepId, setStepId] = useState<string | null>(null);
   const [typeId, setTypeId] = useState(""); // the type of work whose flow is on screen
   const [typeDialog, setTypeDialog] = useState<"" | "new" | "edit">("");
   const [sample, setSample] = useState<Sample | null>(null);
@@ -287,7 +289,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const techs = home ? areas : techsOf(doc);
 
   return (
-    <main className={chosen ? "flow with-panel" : "flow"}>
+    <main className={chosen || open ? "flow with-panel" : "flow"}>
       <div className="desk">
         <div className="tools">
           <label className="which"><Face face={doc.icon} color={doc.color} size={30} />
@@ -326,7 +328,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
         </section>}
         {!project && behind.length > 0 && <div className="bar"><span>Your changes are in this flow, but not in {listed(behind.map((other) => other.name))} yet.</span><button type="button" className="blue" onClick={() => setDialog("apply")}>Apply to projects</button></div>}
         {project && late && <div className="bar"><span>The shared flow has changes: {listed(news(project.base, flow))}.{kept.length > 0 && ` This project keeps its own version of ${listed(kept)}.`}</span><button type="button" className="blue" onClick={() => store({ ...project, ...follow(project, flow) })}>Update this project</button></div>}
-        <Drawing zoomable flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} onSelect={setSelected} onAdd={setAdding}
+        <Drawing zoomable flow={doc} project={project} task={task} running={running} type={sample ? null : type} onSwitch={(id, on) => edit((now) => { const agent = findAgent(now, id); return agent && type ? switchType(now, agent, type.id, on) : now; })} selected={chosen?.id ?? null} openStep={open?.id ?? null} onSelect={setSelected} onAdd={setAdding}
           onMove={(id, where) => edit((now) => { const agent = findAgent(now, id); return agent ? place(now, agent, where) : now; })}
           onMode={(item) => edit((now) => patchStep(now, item.id, { mode: item.mode === "together" ? "pick-one" : "together" }))}
           onStep={setStepId} onMoveStep={(id, gap) => edit((now) => moveStep(now, id, gap))} />
@@ -338,12 +340,12 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
           {!doc.bench.length && <span className="quiet">nobody</span>}
         </div>
       </div>
-      {chosen && <AgentPanel key={chosen.id} team={team} home={home} saving={saving} state={state} flow={doc} project={project} technologies={areas} agent={chosen} onEdit={edit} onClose={() => setSelected(null)}
+      {chosen && <AgentPanel key={chosen.id} team={team} home={home} saving={saving} state={state} flow={doc} project={project} technologies={areas} agent={chosen} onEdit={edit} onStep={setStepId} onClose={() => setSelected(null)}
         onReset={() => { if (!project) return; const { [chosen.id]: _, ...agents } = project.changes.agents; store({ ...project, changes: { ...project.changes, agents } }); }} />}
+      {open && <StepPanel key={open.id} flow={doc} step={open} saving={saving} onEdit={edit} onAgent={setSelected} onClose={() => setStepId(null)} />}
       {typeDialog && <TypeDialog flow={doc} type={typeDialog === "edit" ? type : null} onClose={() => setTypeDialog("")}
         onSave={(name, like) => { const next = typeDialog === "edit" && type ? renameType(doc, type.id, name) : addType(doc, name, like); edit(() => next); if (typeDialog === "new") setTypeId(next.types.at(-1)!.id); setTypeDialog(""); }}
         onDelete={() => { if (type) edit((now) => removeType(now, type.id)); setTypeId(""); setTypeDialog(""); }} />}
-      {open && <StepDialog key={open.id} flow={doc} step={open} onEdit={edit} onClose={() => setStepId(null)} />}
       {adding && <AddAgent type={sample ? null : type} state={state} flow={doc} where={adding} technologies={techs} onClose={() => setAdding(null)} onEmpty={(gap, name) => { edit((now) => addStep(now, gap, name)); setAdding(null); }} onDone={(next, id) => { edit(() => next); setAdding(null); setSelected(id); }} />}
       {dialog === "settings" && <FlowSettings flow={doc} users={followers.map((other) => other.name)} last={!flow.project && shared.length === 1} onClose={() => setDialog("")} onEdit={(patch) => edit((now) => ({ ...now, ...patch }))} onDelete={async () => { await api.removeFlow(flow.id); go("#/flows"); await reload(); }} />}
       {dialog === "apply" && <ApplyDialog flow={flow} projects={behind} onClose={() => setDialog("")} onApply={(ids) => { behind.filter((other) => ids.includes(other.id)).forEach((other) => onProject({ ...other, ...follow(other, flow) })); setDialog(""); }} />}

@@ -16,9 +16,11 @@ import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/histo
 import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink, refOf } from "../studio/runs.mjs";
-import { adopt, bring, freshen, lessonsFor, planned, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
+import { question, testLines } from "./tests.mjs";
+import { adopt, bring, freshen, keepTests, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
 import { hint, nothing, show as showRejected, suggest } from "./learn.mjs";
 import * as tasks from "./task.mjs";
+import { waitFor } from "./checks.mjs";
 
 const MANIFEST = ".toscanini/manifest.json";
 const classic = (root) => existsSync(join(root, MANIFEST));
@@ -123,12 +125,13 @@ export async function initCommand(args) {
     }
     let changes = { agents: {}, added: [] };
     // The flow as it will be written. Studio itself changes only after the files are in the project.
+    const more = (project) => (here && project ? withAnswers(root, project) : null);
     const look = () => {
       const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
       if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? inspectFolder(root).areas, types: project?.types ?? null });
+      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
       return { project, flow, config };
     };
     // A question may have waited for long, so what it was about must still be there.
@@ -155,9 +158,10 @@ export async function initCommand(args) {
     // The earlier version had its part in files the flow also uses, so what is left is read again.
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
     if (joined) store.placeProject(joined.id, root);
+    const said = { areas: config.areas, ...(config.tests ? { tests: config.tests } : {}) };
     const added = project || !pick ? project : store.useProject({ path: root, flow: pick, areas: config.areas });
-    const saved = !pick ? project ?? adopt(store, root, config)
-      : project || offers.length ? store.saveProject(added.id, { ...added, flow: pick, base: flow, changes }, added.rev) : added;
+    const saved = !pick ? (project ? takeAnswers(store, root, project) : adopt(store, root, config))
+      : store.saveProject(added.id, { ...added, flow: pick, base: flow, changes, ...said }, added.rev, true);
     apply(root, { changes: [], config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
@@ -165,6 +169,8 @@ export async function initCommand(args) {
     const out = ignored(root, next.changes.map((change) => change.path));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
     console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);
+    // A person in a terminal has nothing to do: the first task asks their coding agent.
+    if (!config.tests) console.log(talk ? "\nYour coding agent will say how the tests of this project run, in the first task." : `\nFor the coding agent, now: Toscanini does not know yet how the tests of this project run.\n\n${question(config)}`);
   });
 }
 
@@ -187,7 +193,7 @@ function retireClassic(root) {
 
 export async function updateCommand(root, { dryRun, from, force }) {
   await withStudio(async (store) => {
-    const project = studioProject(store, root), studio = project && studioConfig(store, project), state = compare(root, studio);
+    const project = dryRun ? studioProject(store, root) : takeAnswers(store, root, studioProject(store, root)), studio = project && studioConfig(store, project), state = compare(root, studio);
     if (from && !["studio", "project"].includes(from)) throw new Error("--from accepts studio or project");
     if (from === "studio" && !studio) throw new Error("This project is not in Studio on this computer. Run 'toscanini init'.");
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
@@ -199,11 +205,20 @@ export async function updateCommand(root, { dryRun, from, force }) {
   });
 }
 
+/** What the coding agent says about the project, or the question for it when there is no answer yet. */
+export async function testsCommand(root, texts, own = "toscanini tests") {
+  if (!texts.length) return console.log(question(readFlow(root), own));
+  const { kept, replaced } = await keepTests(root, texts), { tests } = readFlow(root);
+  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
+}
+
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow
 toscanini task next                             what to do now
 toscanini task files <path>...                  files the task expects to change
+toscanini task tests "<folder> | <technologies> | <test command>"...
+                                                how the tests of the project run
 toscanini task ask "<question>"                 ask the person something and wait
-toscanini task answer "<words>" --again | --back <step> | --go-on
+toscanini task answer "<words>" --again | --back <step> | --go-on | --without
 toscanini task done <agent> approve|reject "<message>"
 toscanini task status | list
 toscanini task take <id>                        go on with a task of this conversation that is open under another session
@@ -229,6 +244,26 @@ function unstarted(root, session) {
   return Boolean(session) && !process.env.CODEX_THREAD_ID && session === process.env.CLAUDE_CODE_SESSION_ID && (!known.seen || Boolean(known.unstarted));
 }
 
+/** Coding agents often stop a command after two minutes, so a longer check is waited for in more than one. */
+const PATIENCE = 90_000;
+/** Goes on with a task while all it needs is the end of what Toscanini runs, and then says what comes now. */
+async function goOn(root, task) {
+  const until = Date.now() + PATIENCE;
+  while (task.status === "open" && task.needs === "checks") {
+    const { file, count } = tasks.goingOn(root, task), state = await waitFor(file, count, until);
+    if (state === "running") break;
+    task = tasks.inTurn(root, () => {
+      const fresh = tasks.readTask(root, task.id), notices = fresh.notices ?? [], going = tasks.goingOn(root, fresh);
+      // Another command may have gone on with it meanwhile.
+      if (fresh.status !== "open" || fresh.needs !== "checks" || going?.file !== file) return fresh;
+      if (state === "gone") going.run.gone = true;
+      return tasks.move(root, fresh, notices);
+    });
+  }
+  // Any of what goes on can be the end of the task.
+  return tasks.inTurn(root, () => { const now = tasks.readTask(root, task.id); return tasks.say(root, now) + hint(now); });
+}
+
 /** The task to learn from. It may be an old one, and in another working copy of the project, as in History. */
 function learnFrom(root, session, id, work) {
   id ??= tasks.readSession(root, session).task;
@@ -247,7 +282,7 @@ function learnFrom(root, session, id, work) {
 }
 
 export async function taskCommand(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
   if (values.help || !action) return console.log(TASK_HELP);
   const root = projectRoot(values.target);
@@ -259,8 +294,9 @@ export async function taskCommand(args) {
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    return console.log(warning + note + tasks.inTurn(root, () => tasks.say(root, task)));
+    return console.log(warning + note + await goOn(root, task));
   }
+  if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
     const own = strange(root, values.session);
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task skip "<their reason>" --session ${own}`);
@@ -288,30 +324,34 @@ export async function taskCommand(args) {
     const open = tasks.openTasks(root);
     return console.log(open.map((task) => `${task.id}  ${task.status}  ${tasks.currentStep(task)?.name ?? ""}  ${task.title}  (${task.session ? `session ${task.session}` : "no session"})`).join("\n") || "No open tasks.");
   }
-  // Any of these can be the end of the task.
-  const saying = (task) => tasks.say(root, task) + hint(task);
+  let going, more = "";
   const text = tasks.inTurn(root, () => {
     const open = tasks.openTasks(root);
     const task = (session && tasks.sessionTask(root, session)) || (open.length === 1 && !session ? open[0] : null);
     if (!task && session && tasks.readSession(root, session).skip) throw new Error(`There is no open task in session ${session}. The person asked to work without the flow, so go on without it. ${tasks.openElsewhere(root, session)}Only if the person asks for the flow again: toscanini task start "<title>" --type <type>`);
     if (!task) throw new Error(open.length > 1 && !session ? "More than one task is open here. Say which with --session" : `There is no open task${session ? ` in session ${session}` : ""}. ${session ? tasks.openElsewhere(root, session) : ""}Start one: toscanini task start "<title>" --type <type>`);
     // This one was over before the command, so the work of the conversation may be in another.
-    const over = ["finished", "cancelled"].includes(task.status), elsewhere = over && session ? tasks.openElsewhere(root, session) : "", more = elsewhere && `\n\n${elsewhere.trim()}`;
+    const over = ["finished", "cancelled"].includes(task.status), elsewhere = over && session ? tasks.openElsewhere(root, session) : "";
+    more = elsewhere && `\n\n${elsewhere.trim()}`;
     if (action === "status") return `${task.title}: ${task.status}\n${tasks.report(task)}${more}`;
-    if (action === "next") return saying(tasks.move(root, task)) + more;
+    if (action === "next") { going = tasks.move(root, task); return ""; }
     if (over) throw new Error(`This task is over. ${elsewhere}Start a new one.`);
-    if (action === "files") return saying(tasks.planFiles(root, task, rest, process.cwd()));
+    if (action === "files") { going = tasks.planFiles(root, task, rest, process.cwd()); return ""; }
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return `Cancelled.${hint(task)}`; }
     if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
     if (action === "answer") {
-      const go = [values.again && "again", values.back, values["go-on"] && "on"].filter(Boolean);
-      if (go.length !== 1) throw new Error("Choose one: --again, --back <step> or --go-on");
-      return saying(tasks.answer(root, task, rest.join(" "), { go: go[0] }));
+      const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
+      if (go.length !== 1) throw new Error("Choose one: --again, --back <step>, --go-on or --without");
+      // Toscanini hears the person only in their own conversation, and a yes to a command stays for later.
+      const own = strange(root, values.session);
+      if (own && values["go-on"] && task.question?.allow) throw new Error(`This conversation is ${own}, and the task is under another session, where nobody can tell what the person said. Take it first: toscanini task take ${task.id} --session ${own}`);
+      going = tasks.answer(root, task, rest.join(" "), { go: go[0] });
+      return "";
     }
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
   });
-  console.log(text);
+  console.log(going ? (await goOn(root, going)) + more : text);
   if (["next", "answer", "cancel"].includes(action)) await keepRuns();
 }
 

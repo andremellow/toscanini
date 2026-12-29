@@ -82,14 +82,14 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/github/flow": async ({ input }) => { const found = await flowOnGitHub(input.link, fetcher); return { ...found, flow: strangers(found.flow) }; },
       "POST /api/check-flow": ({ input }) => ({ flow: strangers(input.flow), scripts: [] }),
       "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
-      "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev),
+      "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev, input.sides),
       "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
       "POST /api/projects": ({ input }) => {
         const path = resolveFolder(input.project?.path);
         if (store.unplaced().some(({ name }) => name === input.project.name)) throw new Error(`"${input.project.name}" is already here, from another computer. Run toscanini init in ${path} to connect them`);
         return store.createProject({ ...input.project, path });
       },
-      "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev),
+      "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev, input.sides),
       "DELETE /api/projects/:id": ({ id }) => { store.removeProject(id); return {}; },
       "PUT /api/kept/:id": ({ id }) => { store.settleKept(id, true); return {}; },
       "DELETE /api/kept/:id": ({ id }) => { store.settleKept(id, false); return {}; },

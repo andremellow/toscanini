@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
-import { agentsOf, bare, condition, listed, mapAgents, runs, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { agentsOf, bare, beside, condition, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, type Flow, type Member, type Project, type SavedFlow } from "./model";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { Confirm, Dialog, Face, Icon, messageOf, Problem, showPicked, usePhone } from "./ui";
@@ -25,12 +25,14 @@ export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; m
           <li key={step.id}><h3>{step.name}{step.agents.length > 1 && <span className="quiet"> {step.mode === "pick-one" ? "only the one that fits each folder" : step.agents.filter((agent) => agent.edits).length > 1 ? "one after the other" : "at the same time"}</span>}</h3>
             {step.agents.map((agent) => { const when = [condition(agent) && `if ${condition(agent)}`, typesOf(flow, agent)].filter(Boolean).join(", "); return (
               <div key={agent.id} className="peek-agent"><Face face={agent.face} color={agent.color} size={26} /><p><strong>{agent.name}</strong>{when && <span className="when">{when}</span>}{agent.edits && <span className="when">edits files</span>}<br />{agent.about || agent.instructions.split("\n")[0].slice(0, 160) || "Nothing to follow yet"}</p></div>); })}
+            {[step, ...step.agents].flatMap((one) => (["before", "after"] as const).flatMap((side) => (beside(one[side]) ? [<p key={`${one.id} ${side}`} className="aside">{side === "before" ? "Before" : "After"} {one.name}: {beside(one[side])}</p>] : [])))}
             {step.approval && <p className="stops">{step.agents.length ? "Then it waits for your OK" : "It waits for your OK"}</p>}
             {!step.agents.length && <p className="quiet">Nobody yet</p>}</li>
         ))}
       </ol>
       {flow.bench.length > 0 && <p className="quiet">On the bench: {listed(flow.bench.map((agent) => agent.name))}.</p>}
       {skills.length > 0 && <p className="quiet">Skills: {skills.join(", ")}.</p>}
+      {[...flow.steps, ...agents].some((one) => runsThere(one.before).length || runsThere(one.after).length) && <p className="quiet">Toscanini runs those tests and commands during a task, after you allow each one on that computer.</p>}
       {scripts && <p className="quiet">{scripts.length ? `The repository has ${count(scripts.length, "script")}: ${scripts.slice(0, 5).join(", ")}${scripts.length > 5 ? "…" : ""}. They are not copied.` : "No scripts."} Nothing runs when you bring it in.</p>}
     </div>
   );

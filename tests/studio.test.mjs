@@ -109,6 +109,17 @@ test("a project uses a shared flow, or one of its own that no other project can 
   store.close();
 });
 
+test("the page says that it knows what comes before and after, so what it leaves out was taken away", async () => {
+  const { call } = await studio(), flow = (await call("GET", "/api/state")).body.flows[0], bare = structuredClone(flow);
+  delete bare.around; for (const step of bare.steps) delete step.after;
+  const shop = (await call("POST", "/api/projects", { project: { name: "Shop", path: project({}), areas: [] } })).body;
+  const put = async (path, body) => (await call("PUT", path, body)).body;
+  const one = await put(`/api/flows/${flow.id}`, { rev: flow.rev, flow: bare, sides: true });
+  assert.deepEqual([one.around, one.steps.some((step) => step.after)], [true, false]);
+  const saved = await put(`/api/projects/${shop.id}`, { rev: shop.rev, project: { ...shop, base: bare }, sides: true });
+  assert.deepEqual([saved.around, saved.base.around, saved.base.steps.some((step) => step.after)], [true, true, false]);
+});
+
 test("someone of the team is the same everywhere, with one memory", async () => {
   const { home, call } = await studio(), folder = project({ "composer.json": "{}" });
   const send = async (method, path, body) => { const answer = await call(method, path, body); assert.equal(answer.status, 200, answer.body.error); return answer.body; };

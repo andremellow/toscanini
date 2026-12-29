@@ -29,6 +29,9 @@
       "name": "Build",
       "kind": "build",
       "mode": "together",
+      "after": {
+        "tests": true
+      },
       "agents": [
         {
           "id": "developer",

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
@@ -62,4 +62,21 @@ export function SaveState({ saving, full = false }: { saving: Saving; full?: boo
       {full && <label className="switch"><input type="checkbox" role="switch" checked={auto} onChange={(event) => saving.setAuto(event.target.checked)} />Auto save</label>}
     </div>
   );
+}
+
+const onResize = (tell: () => void) => { addEventListener("resize", tell); return () => removeEventListener("resize", tell); };
+/** The same limit as in styles.css. */
+const limit = () => Math.round((innerWidth * 0.6) / pageScale(document.body));
+/** The panel's width, dragged by its edge or moved with the arrow keys. The browser remembers it. */
+export function usePanelWidth(): [number, React.ReactNode] {
+  const NARROW = 352, KEY = "toscanini.panel";
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(KEY)) || NARROW);
+  const start = useRef<{ x: number; width: number } | null>(null);
+  const widest = useSyncExternalStore(onResize, limit, limit);
+  const resize = (to: number) => { const next = Math.max(NARROW, Math.min(widest, Math.round(to))); setWidth(next); localStorage.setItem(KEY, String(next)); };
+  return [width, <div className="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuenow={Math.min(width, widest)} aria-valuemin={NARROW} aria-valuemax={widest} tabIndex={0} title="Drag to make the panel wider. Double-click to go back."
+    onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = { x: event.clientX, width: Math.min(width, widest) }; }}
+    onPointerMove={(event) => { if (start.current) resize(start.current.width + (start.current.x - event.clientX) / pageScale(event.currentTarget)); }}
+    onPointerUp={() => { start.current = null; }} onPointerCancel={() => { start.current = null; }} onDoubleClick={() => resize(NARROW)}
+    onKeyDown={(event) => { const by = { ArrowLeft: 24, ArrowRight: -24 }[event.key]; if (by) { event.preventDefault(); resize(Math.min(width, widest) + by); } }} />];
 }

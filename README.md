@@ -29,7 +29,7 @@ Toscanini does not start the agents and has no AI inside. It says who goes next,
 - a step can wait for your OK, and three rejections in one step stop the task and ask you;
 - each task ends with a report of who joined and what each one said.
 
-**It has limits.** Toscanini does not run your tests. An agent does, when its instructions say so. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
+**It has limits.** Toscanini runs the tests of your project where your flow asks for it, with the command that your coding agent told it and you allowed. It does not know if the tests are good. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
 
 ## Two flows to start with
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Activity, type FoundFolder, type State } from "./api";
 import { Faces } from "./FlowDialogs";
 import { NewFlow, Tech } from "./Flows";
-import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, TECHNOLOGIES, type Area, type Project, type SavedFlow } from "./model";
+import { bare, countChanges, isBehind, NO_CHANGES, runs, sharedFlows, TECHNOLOGIES, type Area, type FolderTests, type Project, type SavedFlow } from "./model";
 import { Confirm, Dialog, Face, messageOf, Problem } from "./ui";
 
 export const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
@@ -63,7 +63,7 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
       <div><strong>{project.name}</strong><span className="quiet path">{project.path || (state.web ? "" : "On another computer")}</span>
         {!now ? null : now.missing ? <span className="problem">The folder is not there anymore</span> : now.last ? <span>{now.last.role.replace(/[-_]/g, " ")}: {now.last.state} <span className="quiet">{ago(now.last.at)}</span></span> : <span className="quiet">{now.installed ? "No tasks yet" : "Toscanini is not installed here"}</span>}
         {now?.last && <a href={`#/history/${project.id}`} aria-label={`History of ${project.name}`}>History</a>}
-        <button type="button" className="link" aria-label={`Edit ${project.name}`} onClick={() => setOpen("edit")}>Name and folders</button></div>
+        <button type="button" className="link" aria-label={`Edit ${project.name}`} onClick={() => setOpen("edit")}>Name, folders and tests</button></div>
       <div className="uses">
         <label htmlFor={`flow-${project.id}`}>Flow</label>
         <div className="row"><Face face={running.icon} color={running.color} size={28} /><select id={`flow-${project.id}`} value={flow?.id ?? ""} onChange={(event) => choose(event.target.value)}>
@@ -86,8 +86,19 @@ function Row({ state, project, now, reload, onProject }: { state: State; project
 function Areas({ areas, onChange }: { areas: Area[]; onChange: (areas: Area[]) => void }) {
   return (
     <div className="areas">
-      {areas.map((area, at) => <div key={at} className="row"><input className="mono" aria-label="Folder inside the project" value={area.dir} onChange={(event) => onChange(areas.with(at, { ...area, dir: event.target.value }))} /><select aria-label={`Technology of ${area.dir}`} value={area.technology} onChange={(event) => onChange(areas.with(at, { ...area, technology: event.target.value }))}>{Object.entries(TECHNOLOGIES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select><button type="button" className="link" aria-label={`Remove ${area.dir}`} onClick={() => onChange(areas.toSpliced(at, 1))}>Remove</button></div>)}
+      {areas.map((area, at) => <div key={at} className="row"><input className="mono" aria-label="Folder inside the project" value={area.dir} onChange={(event) => onChange(areas.with(at, { ...area, dir: event.target.value }))} /><select aria-label={`Technology of ${area.dir}`} value={area.technology} onChange={(event) => onChange(areas.with(at, { ...area, technology: event.target.value }))}>{!Object.hasOwn(TECHNOLOGIES, area.technology) && <option>{area.technology}</option>}{Object.entries(TECHNOLOGIES).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select><button type="button" className="link" aria-label={`Remove ${area.dir}`} onClick={() => onChange(areas.toSpliced(at, 1))}>Remove</button></div>)}
       <button type="button" className="link" onClick={() => onChange([...areas, { dir: areas.length ? "" : "/", technology: "other" }])}>Add a technology</button>
+    </div>
+  );
+}
+
+function TestsBy({ tests, onChange }: { tests: FolderTests[] | undefined; onChange: (tests: FolderTests[]) => void }) {
+  const list = tests ?? [];
+  return (
+    <div className="areas">
+      <p className="quiet">{tests ? "Toscanini runs these where a flow says to run the project's tests. Leave the command empty where there are no tests." : "Your coding agent says how they run, in its next task here. You can also write it yourself."}</p>
+      {list.map((test, at) => <div key={at} className="row"><input className="mono" aria-label="Folder of these tests" value={test.dir} onChange={(event) => onChange(list.with(at, { ...test, dir: event.target.value }))} /><input className="mono" spellCheck={false} autoCapitalize="off" autoCorrect="off" maxLength={1000} aria-label={`Test command of ${test.dir}`} placeholder="No tests" value={test.command} onChange={(event) => onChange(list.with(at, { ...test, command: event.target.value }))} /><button type="button" className="link" aria-label={`Remove the tests of ${test.dir}`} onClick={() => onChange(list.toSpliced(at, 1))}>Remove</button></div>)}
+      <button type="button" className="link" onClick={() => onChange([...list, { dir: list.length ? "" : "/", command: "" }])}>Add a test command</button>
     </div>
   );
 }
@@ -95,16 +106,19 @@ function Areas({ areas, onChange }: { areas: Area[]; onChange: (areas: Area[]) =
 function EditProject({ project, owned, onClose, onSave, onRemove }: { project: Project; owned: number; onClose: () => void; onSave: (project: Project) => void; onRemove: () => Promise<void> }) {
   const [name, setName] = useState(project.name);
   const [areas, setAreas] = useState(project.areas);
+  const [tests, setTests] = useState(project.tests);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState("");
+  const places = (tests ?? []).map(({ dir }) => dir.trim().replace(/^(\.?\/+)+|\/+$/g, "")), twice = new Set(places).size !== places.length;
   if (asking) return <Confirm title={`Take ${project.name} out of Studio?`} action="Take out" onClose={() => setAsking(false)} onYes={() => { setAsking(false); onRemove().catch((error) => setProblem(messageOf(error))); }}>The folder stays as it is. {owned ? "The flow made only for it goes with it." : "What you changed in the flow only for it goes with it."} So does what your team learned only there.</Confirm>;
   return (
     <Dialog title={project.name} onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); onSave({ ...project, name: name.trim(), areas: areas.map((area) => ({ ...area, dir: area.dir.trim() || "/" })) }); }}>
+      <form onSubmit={(event) => { event.preventDefault(); onSave({ ...project, name: name.trim(), areas: areas.map((area) => ({ ...area, dir: area.dir.trim() || "/" })), ...(tests ? { tests: tests.map((test) => ({ dir: test.dir.trim() || "/", command: test.command.trim() })) } : {}) }); }}>
         <label className="stack">Name<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <h3>Technologies, by folder</h3><Areas areas={areas} onChange={setAreas} />
-        <Problem>{problem}</Problem>
-        <div className="row foot"><button className="solid" disabled={!name.trim()}>Save</button><span className="space" /><button type="button" className="link" onClick={() => setAsking(true)}>Take out of Studio</button></div>
+        <h3>Tests, by folder</h3><TestsBy tests={tests} onChange={setTests} />
+        <Problem>{problem || (twice ? "Two test commands are for the same folder. Join them with &&, or change one folder." : "")}</Problem>
+        <div className="row foot"><button className="solid" disabled={!name.trim() || twice}>Save</button><span className="space" /><button type="button" className="link" onClick={() => setAsking(true)}>Take out of Studio</button></div>
       </form>
     </Dialog>
   );

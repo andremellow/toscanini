@@ -40,7 +40,10 @@ export type Agent = {
   when: When; edits: boolean; onReject: Reject; instructions: string; rules: Rule[];
   /** Set when this is someone of the team. Then the name, face and skills come from there, and instructions and rules only count here. */
   member: string;
+  before?: Around; after?: Around;
 };
+/** What comes before or after an agent or a step: an instruction for who works there, and what Toscanini itself runs, the project's own tests or a command. */
+export type Around = { text?: string; tests?: boolean; check?: string };
 /** Someone of the team: the same person, with the same memory, in every flow and project. */
 export type Member = Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "more" | "instructions" | "rules"> & { id: string; rev: number };
 /** One thing a member learned. Without a project it counts everywhere. */
@@ -48,8 +51,8 @@ export type Lesson = { id: string; rev: number; member: string; text: string; pr
 export type StepKind = "spec" | "plan" | "build" | "review" | "qa" | "custom";
 export type Mode = "together" | "pick-one";
 /** With `approval`, the task stops after this step until the person says OK. */
-export type Step = { id: string; name: string; kind: StepKind; mode: Mode; agents: Agent[]; approval?: boolean };
-export type Flow = { schemaVersion: 1; name: string; about: string; origin: string; icon: string; color: string; types: WorkType[]; steps: Step[]; bench: Agent[] };
+export type Step = { id: string; name: string; kind: StepKind; mode: Mode; agents: Agent[]; approval?: boolean; before?: Around; after?: Around };
+export type Flow = { schemaVersion: 1; name: string; about: string; origin: string; icon: string; color: string; types: WorkType[]; steps: Step[]; bench: Agent[]; /** Some version of it had something before or after. */ around?: boolean };
 /** `project` is set when the flow was made only for that project. */
 export type SavedFlow = Flow & { id: string; rev: number; project: string };
 export type Area = { dir: string; technology: string };
@@ -58,7 +61,8 @@ export type Area = { dir: string; technology: string };
 export type Layout = { steps: (Omit<Step, "agents"> & { agents: string[] })[]; bench: string[]; seen: string[] };
 export type Changes = { agents: Record<string, Partial<Agent>>; added: Agent[]; layout?: Layout };
 /** `types` lists the types of work the project uses, or null for all of them. */
-export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; types: string[] | null; flow: string; base: Flow; changes: Changes };
+export type FolderTests = { dir: string; command: string };
+export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; /** How the tests of each folder run, as the coding agent said or the person wrote. An empty command says there are none. Nobody said it yet when this is not here. */ tests?: FolderTests[]; types: string[] | null; flow: string; base: Flow; changes: Changes; around?: boolean };
 
 export const TECHNOLOGIES: Record<string, string> = {
   laravel: "Laravel", php: "PHP", react: "React", nextjs: "Next.js", vue: "Vue", svelte: "Svelte", node: "Node", swift: "Swift", kotlin: "Kotlin",
@@ -294,7 +298,7 @@ export const repeated = (flow: Flow) => [...new Map(flow.steps.filter((step) => 
 export function joinSteps(flow: Flow, name: string): Flow {
   const twins = flow.steps.filter((step) => nameKey(step.name) === nameKey(name));
   const gone = twins.slice(1).map(backTo), moved = (agent: Agent) => (gone.includes(agent.onReject) ? { ...agent, onReject: backTo(twins[0]) } : agent);
-  const joined = { ...flow, steps: flow.steps.filter((step) => step === twins[0] || !twins.includes(step)).map((step) => (step === twins[0] ? { ...step, agents: twins.flatMap((twin) => twin.agents) } : step)) };
+  const joined = { ...flow, steps: flow.steps.filter((step) => step === twins[0] || !twins.includes(step)).map((step) => (step === twins[0] ? { ...step, agents: twins.flatMap((twin) => twin.agents), before: joinAround(twins.map((twin) => twin.before)), after: joinAround(twins.map((twin) => twin.after)) } : step)) };
   return { ...joined, steps: joined.steps.map((step) => ({ ...step, agents: step.agents.map(moved) })), bench: joined.bench.map(moved) };
 }
 
@@ -349,6 +353,20 @@ export function removeType(flow: Flow, id: string): Flow {
   return agentsOf(flow).filter((agent) => agent.when.skips?.includes(id)).reduce((now, agent) => switchType(now, agent, id, true), next);
 }
 
+/** Changes one part of what comes before or after. A part left empty goes away, and with none left there is nothing there. */
+export function setAround(around: Around | undefined, part: Around): Around | undefined {
+  const { text, tests, check } = { ...around, ...part };
+  const next: Around = { ...(text?.trim() ? { text } : {}), ...(tests ? { tests } : {}), ...(check?.trim() ? { check } : {}) };
+  return Object.keys(next).length ? next : undefined;
+}
+/** What Toscanini runs there by itself, in words. */
+export const runsThere = (around?: Around) => [around?.tests ? "the project's tests" : "", around?.check?.trim() ?? ""].filter(Boolean);
+/** The same in a few words, with the instruction. */
+export const beside = (around?: Around) => listed([...(around?.text?.trim() ? ["an instruction"] : []), ...runsThere(around)]);
+/** Where the task goes when a check after this step fails: here if someone here edits files, or else the closest step before that does. */
+export const fixerOf = (flow: Flow, step: Step) => flow.steps.slice(0, flow.steps.indexOf(step) + 1).reverse().find((one) => one.agents.some((agent) => agent.edits));
+const joinAround = (all: (Around | undefined)[]) => { const list = all.flatMap((one) => one ?? []); return setAround(undefined, { text: list.flatMap(({ text }) => text ?? []).join("\n\n"), tests: list.some(({ tests }) => tests), check: [...new Set(list.flatMap(({ check }) => check ?? []))].join(" && ") }); };
+
 export const removeAgent = (flow: Flow, id: string) => without(flow, id);
 
 /** Into the step before or after. The steps themselves stay as they are. */
@@ -363,8 +381,8 @@ export function nudge(flow: Flow, id: string, by: -1 | 1): Flow {
 export const NO_CHANGES: Changes = { agents: {}, added: [] };
 const strip = ({ agents, ...step }: Step) => ({ ...step, agents: agents.map((agent) => agent.id) });
 
-/** No more skills is the same as an empty list of them. */
-const even = (agent: Agent) => ({ more: [], ...agent });
+/** No more skills is the same as an empty list of them, and nothing before or after the same as an empty one. */
+const even = ({ before = {}, after = {}, ...agent }: Agent): Agent => ({ more: [], before, after, ...agent });
 export function diff(base: Flow, now: Flow): Changes {
   const changes: Changes = { agents: {}, added: [] };
   for (const agent of agentsOf(now)) {
@@ -380,7 +398,7 @@ export function diff(base: Flow, now: Flow): Changes {
 }
 export const countChanges = (changes: Changes) => Object.keys(changes.agents).length + changes.added.length + (changes.layout ? 1 : 0);
 
-export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench });
+export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, around }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, ...(around ? { around } : {}) });
 export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.project);
 /** The flow a project runs. One made only for it is used as it is; a shared one comes with what the project changes. */
 export function runs(project: Project, flows: SavedFlow[]): Flow {
@@ -426,8 +444,12 @@ export function follow(project: Project, flow: Flow): Pick<Project, "base" | "ch
   const kept = lost.map((id) => findAgent(now, id)!);
   const added = [...project.changes.added, ...kept];
   const base = bare(flow);
+  // A project with its own steps still follows what comes before and after each one, where it did not change that.
+  const own = project.changes.layout, old = (id: string) => project.base.steps.find((step) => step.id === id), fresh = (id: string) => base.steps.find((step) => step.id === id);
+  const sides = (step: Omit<Step, "agents">) => { const [was, is] = [old(step.id), fresh(step.id)], side = (key: "before" | "after") => (was && is && same(step[key] ?? {}, was[key] ?? {}) ? is[key] : step[key]); return { before: side("before"), after: side("after") }; };
+  const layout = own && { ...own, steps: own.steps.map((step) => ({ ...step, ...sides(step) })) };
   const mine = (id: string, change: Partial<Agent>): Partial<Agent> => { const own = findAgent(now, id); if (!own) return change; if (!staysApart(project, flow, id)) return changesSkills(change) ? { ...change, skill: own.skill, skills: own.skills, more: own.more ?? [] } : change; return { ...change, ...personOf(own), instructions: own.instructions, rules: own.rules, member: "" }; };
-  const changes: Changes = { ...project.changes, agents: Object.fromEntries(Object.entries(project.changes.agents).filter(([id]) => !lost.includes(id)).map(([id, change]) => [id, mine(id, change)])), added };
+  const changes: Changes = { ...project.changes, ...(layout ? { layout } : {}), agents: Object.fromEntries(Object.entries(project.changes.agents).filter(([id]) => !lost.includes(id)).map(([id, change]) => [id, mine(id, change)])), added };
   if (kept.length && !changes.layout) {
     let next = applyChanges(base, { ...changes, added: project.changes.added });
     for (const agent of kept) {

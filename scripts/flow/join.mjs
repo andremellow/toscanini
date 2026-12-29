@@ -55,7 +55,7 @@ export const technologiesOf = (areas) => [...new Set((areas ?? []).map((area) =>
 /** "ios", "./ios" and "/ios/" are all "ios/". The whole project is "". */
 export const folder = (path) => { const name = path.replace(/^(\.?\/+)+/, "").replace(/\/+$/, ""); return name && name !== "." ? `${name}/` : ""; };
 /** The folder a planned pattern is about: "ios/**" and "ios/*" are "ios". A pattern of files, such as "ios/*.swift", is like one file there. */
-const about = (path) => path.replace(/\/+$/, "").replace(/(^|\/)([^/]*[*?][^/]*\/.*|[^/.]*[*?][^/.]*)$/, "");
+export const about = (path) => path.replace(/\/+$/, "").replace(/(^|\/)([^/]*[*?][^/]*\/.*|[^/.]*[*?][^/.]*)$/, "");
 /** What the files of a task say about it: the technologies of the folders they are in, and each of these folders apart, in `places`.
     The deepest folder counts. A file outside all of them is of no known technology, and goes in `outside` with the ones of the
     project. A task whose files are not known can be of any technology. */
