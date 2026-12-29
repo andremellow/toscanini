@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 - History is the same everywhere: on every computer of an account, on the web and on a phone. It keeps the newest 120 tasks, also after their record in the project is gone. Code, folders and what looks like a secret are taken out before anything leaves the computer. `docs/web.md` says exactly what goes.
 - History shows who ran and who did not, with the time of each agent and, in Claude Code, its tokens.
 - Eval, in History: what got through the flow and was found later, why, which agents should have seen it, and what was learned. `toscanini history missed <task>` records it, and `toscanini history add <folder>` brings in tasks that ran somewhere else. The Toscanini skill tells your coding agent how. That skill is written again by `toscanini setup`, which `toscanini upgrade` runs.
@@ -23,6 +22,7 @@
 - Each new version is a release on GitHub, with Toscanini Studio for Mac ready to download, for Macs with Apple silicon. The text of the release says how to open it the first time, because Apple did not notarize it.
 - Lessons written at the same moment keep the order they were written in.
 - The README and the website say the same: install from npm, what a flow does, and what Toscanini does not check, such as the evidence of an agent or the result of the tests. The version with fixed agents has its own page, `docs/earlier-version.md`.
+- What you answer when a task waits for you is recorded with only your own words. In a conversation of a claude.ai project, the message of the coordinator around them stays out, and a message with nothing of yours is not an answer. When you wrote several messages, the last one with the words the coding agent quoted is kept, whole, and not the earlier ones about something else.
 
 ## 0.10.8
 
