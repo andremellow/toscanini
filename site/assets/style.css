@@ -53,7 +53,8 @@ button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
 .versus tr:last-child td+td{border-radius:0 0 20px 20px}
 .versus.less{font-size:16px}.versus.less td{padding-top:12px;padding-bottom:12px}
 .three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:22px 40px}
-.flow{display:flex;align-items:center;margin-top:30px}
+.flow{display:flex;align-items:center;margin-top:18px}
+.flow.short{max-width:720px}
 .flow .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:8px}
 .flow .wire{flex:0 0 22px;height:1.5px;background:#8A8A90}
 .flow .end{flex:none;align-self:center;padding:8px 14px;border-radius:18px;border:1.5px solid #1A1A1A;background:#fff;font-size:14px;font-weight:600}
@@ -88,7 +89,8 @@ code{font:.88em "Geist Mono",ui-monospace,monospace}
 .guide article>p{margin-top:10px}.guide article>h2{font-size:20px;margin-top:28px}.guide article>h2+p{margin-top:0}
 .guide article>ul,.guide article>ol{padding-left:22px;margin-top:10px}.guide li{margin-top:4px}
 .guide .shot{margin-top:14px}
-.who{display:flex;gap:14px;padding:14px 0;border-top:1px solid #EAEAEC}.who h3{font-size:17px}
+.who{display:flex;gap:14px;padding:14px 0;border-top:1px solid #EAEAEC}.who h3,.who h4{font-size:17px}
+.guide article>h3{font-size:15px;color:#5A5A60;margin:22px 0 6px}
 .faq{padding-top:36px;padding-bottom:96px}
 .faq section{display:flex;flex-wrap:wrap;gap:6px 48px;margin-top:44px}.faq section>h2{flex:1 0 200px;font-size:20px;letter-spacing:-.01em;padding-top:15px}.faq section>div{flex:999 1 520px;min-width:0;max-width:760px}
 .faq details{border-top:1px solid #C9CBD2}.faq section>div>details:last-child{border-bottom:1px solid #C9CBD2}

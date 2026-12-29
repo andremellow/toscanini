@@ -9,7 +9,7 @@ import { firestoreDrive, readCredentials } from "../scripts/studio/firestore.mjs
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { bringTogether, connectWith, login, logout, readLink, stillConnected } from "../scripts/studio/link.mjs";
 import { openRecords } from "../scripts/studio/records.mjs";
-import { openStore } from "../scripts/studio/store.mjs";
+import { openStore, readyFlows } from "../scripts/studio/store.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { createSync, faultIn } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
@@ -21,11 +21,13 @@ const temporary = (name) => mkdtempSync(join(tmpdir(), `toscanini-${name}-`));
 const closing = [];
 after(() => closing.forEach((close) => close()));
 
+// Most situations here are about one ready-made flow, as every version before 0.10.9 had. The ones about both say so.
+const ONE = readyFlows()["toscanini-flow"];
 /** Places that share one account. `passing` is the server on the web, which starts empty. */
 function account(drive = newDrive()) {
   const hub = createHub(drive);
   return (options = {}) => {
-    const store = openStore(options.home ?? temporary("home")), trip = { before: null };
+    const store = openStore(options.home ?? temporary("home"), options.ready ?? ONE), trip = { before: null };
     const sync = store.sync({ connect: () => ({ account: options.account ?? "user_1", exchange: async (since, changes) => { const answer = await hub.exchange(options.account ?? "user_1", since, changes, { whole: options.whole }); await trip.before?.(); trip.before = null; return answer; } }), ...options });
     closing.push(() => store.close());
     return { store, sync, trip, names: () => store.flows().items.map(({ name }) => name).sort() };
@@ -159,7 +161,7 @@ test("many places at once lose nothing, and another account sees nothing", async
 });
 
 test("without the web everything still works here, and the reason is shown", async () => {
-  const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: async () => { throw new Error("studio.example could not be reached"); } }) });
+  const store = openStore(temporary("home"), ONE), sync = store.sync({ connect: () => ({ account: "user_1", exchange: async () => { throw new Error("studio.example could not be reached"); } }) });
   closing.push(() => store.close());
   store.createMember({ name: "Ana" });
   await assert.rejects(sync.now());
@@ -272,8 +274,114 @@ test("the flow every Studio starts with: an edited one wins over an untouched on
   assert.deepEqual([web.names(), again.names()], [both, both]);
 });
 
+test("the two ready-made flows go up once, and a second computer makes no copy", async () => {
+  const place = account(), ready = readyFlows(), both = ["Small Team", "Toscanini Flow"], mac = place({ ready });
+  await mac.sync.now();
+  const pro = place({ ready }), web = place({ ready, passing: true });
+  await pro.sync.now(); await web.sync.now(); await mac.sync.now();
+  for (const { names } of [mac, pro, web]) assert.deepEqual(names(), both);
+});
+
+test("a new computer takes only what the account has, and nothing is deleted there", async () => {
+  const ready = readyFlows();
+  for (const passing of [false, true]) {
+    const drive = newDrive(), hub = createHub(drive), place = account(drive), old = place(), home = temporary("late");
+    old.store.createFlow({ ...old.store.flows().items[0], name: "Mine" }); old.store.removeFlow(FIRST); await old.sync.now();
+    const sent = (await hub.exchange("user_1", 0, [])).things;
+    const late = place({ ready, passing, home });
+    await late.sync.now(); await late.sync.now();
+    assert.deepEqual([late.names(), (await hub.exchange("user_1", 0, [])).things], [["Mine"], sent]);
+  }
+});
+
+test("the first login of someone with a flow of their own takes nothing away", async () => {
+  const place = account(), ready = readyFlows(), all = ["Mine", "Small Team", "Toscanini Flow"], mac = place({ ready });
+  mac.store.createFlow({ ...mac.store.flows().items[0], name: "Mine" });
+  mac.trip.before = () => { mac.trip.before = null; throw new Error("lost"); };
+  await assert.rejects(mac.sync.now());
+  // Edited before the next try, so the first text comes back from the account as an old one of this computer.
+  const mine = mac.store.flows().items.find(({ name }) => name === "Mine"); rename(mac.store, mine.id, "Mine 2"); rename(mac.store, mine.id, "Mine");
+  mac.store.saveFlow(mine.id, { ...mac.store.flows().items.find(({ id }) => id === mine.id), about: "Newer" }, mine.rev + 2);
+  await mac.sync.now(); await mac.sync.now();
+  const pro = place({ ready }); await pro.sync.now();
+  for (const { names } of [mac, pro]) assert.deepEqual(names(), all);
+});
+
+test("the untouched flows wait for the first answer, also when it is lost", async () => {
+  const drive = newDrive(), place = account(drive), old = place();
+  rename(old.store, FIRST, "Mine"); await old.sync.now();
+  const hub = createHub(drive), store = openStore(temporary("home"));
+  closing.push(() => store.close());
+  let tries = 0;
+  const seen = [], sync = store.sync({ connect: () => ({ account: "user_1", exchange: async (since, changes) => { seen.push(changes.length); const answer = await hub.exchange("user_1", since, changes); if (!tries++) throw new Error("lost"); return answer; } }) });
+  await assert.rejects(sync.now()); await sync.now();
+  assert.deepEqual([store.flows().items.map(({ name }) => name), seen[0]], [["Mine"], 0]);
+});
+
+test("a ready-made flow that is used or edited is the person's, and one deleted before the login stays deleted", async () => {
+  const ready = readyFlows(), place = account(), old = place();
+  rename(old.store, FIRST, "Mine"); await old.sync.now();
+  const used = place({ ready }), edited = place({ ready });
+  const project = used.store.useProject({ path: temporary("project") });
+  assert.equal(project.flow, "small-team");
+  await used.sync.now();
+  assert.deepEqual([used.names(), used.store.readProject(project.id).flow], [["Mine", "Small Team"], "small-team"]);
+  rename(edited.store, "small-team", "My team"); await edited.sync.now(); await old.sync.now();
+  assert.ok(edited.names().includes("My team"), edited.names().join());
+  assert.deepEqual(old.names(), edited.names());
+
+  const other = account(), first = other({ ready }), second = other({ ready });
+  first.store.removeFlow("small-team"); await first.sync.now(); await second.sync.now(); await first.sync.now();
+  for (const { names } of [first, second]) assert.deepEqual(names(), ["Toscanini Flow"]);
+});
+
+test("on the web nothing is stored by looking, and what the person deletes of the ready-made flows stays deleted", async () => {
+  const ready = readyFlows(), drive = newDrive(), hub = createHub(drive), place = account(drive), things = async () => (await hub.exchange("user_1", 0, [])).things.filter(({ body }) => body !== null).length;
+  const web = place({ ready, passing: true }); await web.sync.now(); await web.sync.now();
+  assert.equal(await things(), 0);
+  web.store.removeFlow("toscanini-flow"); await web.sync.now();
+  assert.equal(await things(), 1, "the one that stays is the person's now");
+  const again = place({ ready, passing: true }), mac = place({ ready });
+  await again.sync.now(); await mac.sync.now();
+  for (const { names } of [web, again, mac]) assert.deepEqual(names(), ["Small Team"]);
+});
+
+test("a flow made from a ready-made one is the person's from the start, also when nothing in it changed", async () => {
+  const ready = readyFlows(), place = account(), old = place();
+  rename(old.store, FIRST, "Mine"); await old.sync.now();
+  for (const [name, flow] of [["Small Team", ready["small-team"]], ["Toscanini Flow", ready["toscanini-flow"]]]) {
+    const web = place({ ready, passing: true }); await web.sync.now();
+    const made = web.store.createFlow(flow); await web.sync.now();
+    const again = place({ ready, passing: true }); await again.sync.now();
+    assert.ok(again.names().includes(name), `${name} is still there on the next visit`);
+    again.store.removeFlow(made.id); await again.sync.now();
+    // Before the first login of a computer.
+    const mac = place({ ready }), here = mac.store.createFlow(flow); await mac.sync.now();
+    assert.deepEqual(mac.store.flows().items.map(({ id }) => id).sort(), [here.id, FIRST].sort());
+    mac.store.removeFlow(here.id); await mac.sync.now();
+  }
+});
+
+test("when the account started over with a flow of its own, the untouched ones here stay out of it", async () => {
+  let hub = createHub(newDrive()); const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  closing.push(() => store.close());
+  await sync.now();
+  const drive = newDrive(), other = account(drive)(); rename(other.store, FIRST, "Mine"); await other.sync.now();
+  hub = createHub(drive); await sync.now(); await other.sync.now();
+  assert.deepEqual([store.flows().items.map(({ name }) => name), other.names()], [["Mine"], ["Mine"]]);
+});
+
+test("the ready-made flow of 0.10.8 gives way too, after an upgrade", async () => {
+  const place = account(), web = place(), home = temporary("upgraded");
+  rename(web.store, FIRST, "Mine"); await web.sync.now();
+  openStore(home, JSON.parse(readFileSync(new URL("fixtures/default-flow-0.10.8.json", import.meta.url), "utf8"))).close();
+  const mac = place({ home, ready: readyFlows() });
+  await mac.sync.now();
+  assert.deepEqual(mac.names(), ["Mine"]);
+});
+
 test("another account on the same computer gets nothing until the person says yes", async () => {
-  const drive = newDrive(), hub = createHub(drive), home = temporary("home"), store = openStore(home), inB = async () => (await hub.exchange("B", 0, [])).things.length;
+  const drive = newDrive(), hub = createHub(drive), home = temporary("home"), store = openStore(home, ONE), inB = async () => (await hub.exchange("B", 0, [])).things.length;
   closing.push(() => store.close());
   let who = "A", asked = 0;
   const fetcher = async (url, { method, body }) => ({ ok: true, json: async () => (method === "POST" ? hub.exchange(who, ...Object.values(JSON.parse(body))) : {}) });
@@ -294,7 +402,7 @@ test("another account on the same computer gets nothing until the person says ye
 });
 
 test("an answer lost on the way makes no copy, also when it was edited since", async () => {
-  const hub = createHub(newDrive()), store = openStore(temporary("home"));
+  const hub = createHub(newDrive()), store = openStore(temporary("home"), ONE);
   closing.push(() => store.close());
   let lose = false, down = false;
   const sync = store.sync({ connect: () => ({ account: "user_1", exchange: async (...asked) => { if (down) throw new Error("down"); const answer = await hub.exchange("user_1", ...asked); if (lose) { lose = false; throw new Error("lost"); } return answer; } }) });
@@ -339,7 +447,7 @@ test("a project changed in both places waits for a choice, and on the web the sa
 });
 
 test("a shared copy that started over gets everything from the computer again", async () => {
-  let hub = createHub(newDrive()); const store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  let hub = createHub(newDrive()); const store = openStore(temporary("home"), ONE), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
   closing.push(() => store.close());
   store.createMember({ name: "Ana" }); await sync.now();
   hub = createHub(newDrive()); await sync.now();
@@ -392,7 +500,7 @@ test("on the web a request is kept whole or not at all, and a computer never del
 });
 
 test("one thing that cannot go up holds only what it needs, and room can always be made", async () => {
-  const drive = newDrive(), hub = createHub(drive, { mostThings: 5 }), store = openStore(temporary("home")), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  const drive = newDrive(), hub = createHub(drive, { mostThings: 5 }), store = openStore(temporary("home"), ONE), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
   closing.push(() => store.close());
   const team = Array.from({ length: 8 }, (_, at) => store.createMember({ name: `M${at}` })), there = async () => (await hub.exchange("user_1", 0, [])).things.filter(({ kind, body }) => kind === "member" && body).length;
   await sync.now(); assert.match(sync.status().problem, /does not fit/);
@@ -415,7 +523,7 @@ function counting(hub, ...one) {
   const records = openRecords(join(temporary("home"), "a.db")), count = { reads: 0 }, empty = { name: "Start", steps: [], bench: [] };
   const counted = (name) => (...asked) => { if (asked.join() === one.join()) count.reads += 1; return records[name](...asked); };
   closing.push(() => records.close());
-  const sync = createSync({ records: { ...records, ...Object.fromEntries(["get", "last", "known", "list", "deletedAt"].map((name) => [name, counted(name)])) }, freeId: (kind) => kind, passing: true, starter: FIRST, untouched: JSON.stringify({ flow: empty, agents: [] }), connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
+  const sync = createSync({ records: { ...records, ...Object.fromEntries(["get", "last", "known", "list", "deletedAt"].map((name) => [name, counted(name)])) }, freeId: (kind) => kind, passing: true, starters: { [FIRST]: JSON.stringify({ flow: empty, agents: [] }) }, untouched: [], connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) });
   return { records, sync, count };
 }
 const sending = (hub, things) => hub.exchange("user_1", 0, things.map(([kind, id, body, base = 0, at]) => ({ kind, id, base, body: body && JSON.stringify(body), at })));
@@ -511,7 +619,7 @@ test("on the web a teammate with very many lessons can be removed", async () => 
 
 test("a big removal the account has no room for takes no lesson with it", async () => {
   const hub = createHub(newDrive(), { mostBytes: 700_000 }), place = (passing) => {
-    const store = openStore(temporary("home")); closing.push(() => store.close());
+    const store = openStore(temporary("home"), ONE); closing.push(() => store.close());
     return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing }) }) }) };
   };
   const mac = place(false), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana", instructions: "z".repeat(15_000) });
@@ -527,7 +635,7 @@ test("a big removal the account has no room for takes no lesson with it", async 
 
 test("a teammate stays deleted when a flow that let them go before could not go up", async () => {
   const hub = createHub(newDrive(), { mostBytes: 200_000 }), place = () => {
-    const store = openStore(temporary("home")); closing.push(() => store.close());
+    const store = openStore(temporary("home"), ONE); closing.push(() => store.close());
     return { store, sync: store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => hub.exchange("user_1", ...asked) }) }) };
   };
   const mac = place(), pro = place(), base = mac.store.flows().items[0], ana = mac.store.createMember({ name: "Ana" });
@@ -558,7 +666,7 @@ test("a computer that was disconnected on the web can connect again", async () =
 });
 
 test("a big deletion stays a deletion, also for a place that looks in the middle of it", async () => {
-  const hub = createHub(newDrive()), stores = [0, 1].map(() => openStore(temporary("home"))), trips = { after: null };
+  const hub = createHub(newDrive()), stores = [0, 1].map(() => openStore(temporary("home"), ONE)), trips = { after: null };
   closing.push(...stores.map((store) => () => store.close()));
   const [one, two] = stores.map((store, at) => store.sync({ connect: () => ({ account: "user_1", exchange: async (...asked) => { const answer = await hub.exchange("user_1", ...asked); if (!at) await trips.after?.(); return answer; } }) }));
   const ana = stores[0].createMember({ name: "Ana" });
@@ -647,7 +755,7 @@ test("a deletion waits for a clean-up that looked too early, and the listener go
 
 test("a computer that connects again to a deleted account brings its things back, and the web never does", async () => {
   const drive = newDrive(), hub = createHub(drive), when = { born: Date.now() - 1000 }, place = (passing) => {
-    const store = openStore(temporary("home")); closing.push(() => store.close());
+    const store = openStore(temporary("home"), ONE); closing.push(() => store.close());
     return { store, sync: store.sync({ passing, connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes, { whole: passing, born: when.born }) }) }) };
   };
   const mac = place(false), web = place(true); mac.store.createMember({ name: "Ana" });
@@ -709,7 +817,7 @@ test("a page hears its own account with a short token, and asks again only for w
   assert.deepEqual([uid, iss, sub, exp - iat], ["user_1", given.email, given.email, 3600]);
 
   let trips = 0;
-  const hub = createHub(memoryDrive()), store = openStore(temporary("home"));
+  const hub = createHub(memoryDrive()), store = openStore(temporary("home"), ONE);
   closing.push(() => store.close());
   const sync = store.sync({ connect: () => ({ account: "user_1", exchange: (...asked) => { trips += 1; return hub.exchange("user_1", ...asked); } }) });
   store.createMember({ name: "Ana" });
@@ -755,7 +863,7 @@ test("the shared copy puts back what an earlier version leaves out, always from 
     const flow = store.flows().items.find(({ id }) => id === mine);
     assert.deepEqual([flow.name, flow.steps[0].after, flow.steps[0].agents[0].before], ["Renamed", { check: "new" }, { text: "Mine." }]);
   }
-  assert.equal(here.store.flows().items.length, 2, "no copies");
+  assert.deepEqual(here.store.flows().items.map(({ name }) => name).sort(), ["Renamed", "Small Team", "Toscanini Flow"], "no copies");
   // Taken away on purpose, it stays away.
   edit(here.store, (flow) => { delete flow.steps[0].after; delete flow.steps[0].agents[0].before; }); await here.sync.now(); await there.sync.now();
   assert.equal(there.store.flows().items.find(({ id }) => id === mine).steps[0].after, undefined);

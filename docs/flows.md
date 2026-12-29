@@ -2,6 +2,14 @@
 
 A flow is designed once in Toscanini Studio and used by any number of projects. `toscanini init`, run inside a project, puts it there as text, for Claude Code and Codex.
 
+## The flows that come ready
+
+A Studio with no flow starts with two. **Small Team** has Developer, Code review and QA, for any type of work, with no plan to approve. **Toscanini Flow** is the complete one: a small fix brings four agents, a bug fix five, and a new feature seven, or ten when it changes a screen. In a phone app, App Journey joins every new feature, because not every screen can be known by the name of its file. Only a new feature has a plan, and waits for your OK on it.
+
+A Studio that already has a flow gets nothing by itself, and a flow you have never changes with an upgrade. To get one of these, choose New flow in Studio. With an account, a new computer takes the flows of the account in place of the two it came with, unless you edited one or a project uses it.
+
+`toscanini init` in a terminal asks which flow to use. Then it looks at the technologies of the project: for each one where the agent that writes the code has no skill, it names one from the community list, with its link, and asks if you want it. What you accept counts only for this project and this technology, beside the skills the agent has. Without a terminal, or with `--yes`, it takes the first flow and only names the skills. In Studio, the same suggestion is in the agent, when you open the flow of a project.
+
 ## What goes into the project
 
 | File | What it is |
@@ -43,7 +51,7 @@ A step and an agent can each have something before and something after. Click th
 - the project's tests. Your coding agent says the command of each folder, and Toscanini keeps it and runs it in the folders the task touches. A folder that nobody spoke of uses the closest one around it. "How the tests run", below, has the details.
 - a command of yours, in one line. The one of a step runs at the top of the project, and the one of an agent in the folders that are its own, when there is one agent for each folder.
 
-Toscanini runs the last two itself and reads how they ended, so no agent can say that tests pass when they do not. The flow that comes with Toscanini runs the project's tests after Build. A flow you already have does not change by itself: turn it on in its Build step.
+Toscanini runs the last two itself and reads how they ended, so no agent can say that tests pass when they do not. The two flows that come with Toscanini run the project's tests after Build. A flow you already have does not change by itself: turn it on in its Build step.
 
 - When a check before a step fails, the step does not start, and the task asks the person. A step the task comes back to, to solve something, starts without it, also when the person sent it back.
 - When a check after a step fails, the task goes back to that step if someone in it edited code, or else to the closest one before it where someone did, with what the check said. It then comes through every step after that one again. The third time in the same step it asks the person. It also asks when a command does not end in 30 minutes, or when nobody edited code. What the person accepts as it is stays accepted until it passes.
@@ -56,12 +64,12 @@ Toscanini runs the last two itself and reads how they ended, so no agent can say
 Toscanini has no list of languages or of files to look for, so any project works the same way. It asks your coding agent, once:
 
 ```text
-toscanini learn "/ | gleam | gleam test" "web | react, typescript | npm test" "docs | - | -"
+toscanini tests "/ | gleam | gleam test" "web | react, typescript | npm test" "docs | - | -"
 ```
 
 Each text has the folder, its technologies, by any name, and the command of its tests, or `-` for what it does not have. `toscanini init` ends with the question, and in a project that never answered it comes in the next task. A task that touches a folder left out of the answer asks once more. The question never holds a task: without an answer it goes on, and the report says that nothing ran.
 
-At the end of each task the agent gets the list again, to correct it when the task changed how the tests run. To do it at any time, ask your agent to run `toscanini learn`, which without a text shows the question. The answer is in `.toscanini/flow.json`, for everybody in the repository, and in Studio, in the settings of the project, where you can change it. What you corrected there stays: an agent can add folders and technologies and change a command, and it says which one it replaced. It cannot change the technology of a folder that has one, nor take a command away. A folder you take out there stays out, on every computer and branch, until somebody says something else of it. When the repository and Studio say different things of the same folder, each keeps its own and the repository's runs, as with the rest of the flow, until you choose with `toscanini update --from studio` or `--from project`. `toscanini init --flow` writes the ones of Studio.
+At the end of each task the agent gets the list again, to correct it when the task changed how the tests run. To do it at any time, ask your agent to run `toscanini tests`, which without a text shows the question. The answer is in `.toscanini/flow.json`, for everybody in the repository, and in Studio, in the settings of the project, where you can change it. What you corrected there stays: an agent can add folders and technologies and change a command, and it says which one it replaced. It cannot change the technology of a folder that has one, nor take a command away. A folder you take out there stays out, on every computer and branch, until somebody says something else of it. When the repository and Studio say different things of the same folder, each keeps its own and the repository's runs, as with the rest of the flow, until you choose with `toscanini update --from studio` or `--from project`. `toscanini init --flow` writes the ones of Studio.
 
 A command can come with a repository, or with a flow from someone else. So Toscanini asks the person before it runs one for the first time on a computer, and again when the command, its folder or a script it names in the `package.json` or `composer.json` of that folder changes, with the scripts those name. A name with a pattern, such as `test:*`, and short forms, such as `npm t` and `npm ci`, count too. What another tool finds by itself does not. The yes is recorded with `toscanini task answer "<their words>" --go-on` and kept in `~/.toscanini/checks.json`, never in the project. With `--without` the task goes on, the command does not run, and the report says so. A yes covers the command and those scripts, not what the other files of the project do when it runs, so give it only in a project you trust. Without the hooks, for example in Codex before the person trusts them, Toscanini does not hear the person, and it records the yes that the main agent brings.
 
@@ -82,6 +90,14 @@ Studio shows in History every task that ran, step by step, with who ran, who sta
 A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
 
 When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
+
+## What the flow learns
+
+When a task in which an agent rejected something, or a check failed, ends, also one that was cancelled, the coding agent is told to run `toscanini task learn`. It reads what was stopped and suggests up to three lessons, each for one agent, or says that nothing in it can happen again. For an older task, ask it: "Suggest what to learn from the task <id> in Toscanini". A lesson proposed for an agent with `toscanini history missed` is suggested too.
+
+A suggestion changes nothing. It waits in Studio, in History, in the task and in Eval, where you choose: only this project, every project where that teammate works, edit it first, or discard it. No command can accept one. Suggestions stay on the computer where they were made, up to 200 for each project, also when you send titles and texts to your account. The words of a lesson proposed with `toscanini history missed` are also part of the texts of that problem, before you accept it, and go to your account only when you turned on titles and texts, so keep names and data out of them. Told again with other words, the problem takes the first ones back. When there are more, the oldest ones go, first those you already decided. What you accept goes to your account, as every lesson does, also one for only this project and when titles and texts stay here, so take out names and private details first. Studio says so when an account is connected. The next task has it in the brief of that agent.
+
+A lesson belongs to a teammate. An agent that is not in your team joins it when you accept, and follows the same skills, rules and instructions as before. It joins only in the project of the task: "Everywhere" reaches every project where that teammate works, and not one where the agent is still an ordinary one. When the agent of the project stops being that teammate, Studio says that the lesson is not in use. To take a lesson back, press Forget in Team. Joining the team counts as a change of the flow in Studio, so the next task brings it into the project. If you had kept the repository's version with `toscanini update --from project`, Studio's comes in then, as with "Add to team".
 
 ## What is enforced, and what is not
 

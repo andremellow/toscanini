@@ -29,7 +29,9 @@ test("a task does not end while the project's tests fail, whatever the agents sa
   here.answers("try again", "--again");
   here.put("app.js", "good\n"); here.says("dev"); here.next();
   assert.equal(here.task().flow.steps[here.task().at].id, "review");
-  here.says("rev"); here.next(); here.says("tester"); here.next();
+  here.says("rev"); here.next(); here.says("tester");
+  assert.match(here.next(), /A check failed in this task[\s\S]*toscanini task learn --task/, "what failed can become a lesson");
+  assert.match(here.ok("task", "learn", "--task", here.task().id), /## A check failed, in build: the task went back to build[\s\S]*1 failing: totals are wrong/);
   assert.equal(here.task().status, "finished");
   assert.match(here.report(), /## Checked by Toscanini[\s\S]*After build: `npm test` failed, with code 1[\s\S]*After build: `npm test` passed/);
 });

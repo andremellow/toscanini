@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import starter from "../data/default-flow.json";
+// One that has an agent on in every type of work, so each test can switch what it is about.
+import starter from "../../tests/fixtures/default-flow-0.10.8.json";
+import complete from "../data/default-flow.json";
+import small from "../data/small-team-flow.json";
+import community from "../data/community-flows.json";
 import { labelsOf } from "./labels";
 import { insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
@@ -9,6 +13,18 @@ const project = (base: Flow, now: Flow): Project => ({ id: "p", rev: 1, name: "p
 const journeys = flow.steps.at(-1)!;
 
 describe("who joins", () => {
+  it("asks only who the work needs in the ready-made flows, with nothing to point out", () => {
+    const who = (value: unknown, type: string, file: string) => (value as Flow).steps.flatMap((step) => joining(step, { type, technologies: ["laravel"], files: [file] })).map(({ id }) => id).join(" ");
+    const server = "app/a.php", screen = "resources/views/a.blade.php";
+    for (const file of [server, screen]) {
+      expect(who(small, "feature", file)).toBe("developer code-review qa");
+      expect(who(complete, "small-fix", file)).toBe("developer code-review p1-hunter qa");
+      for (const type of ["bug-fix", "production-bug"]) expect(who(complete, type, file)).toBe("developer code-review p1-hunter test-analyst qa");
+    }
+    expect(who(complete, "feature", server)).toBe("spec architect developer code-review p1-hunter test-analyst qa");
+    expect(who(complete, "feature", screen)).toBe("spec architect designer developer code-review p1-hunter test-analyst design-review qa journey");
+    for (const value of [complete, small, ...community.map((item) => item.flow)]) expect(notes(value as unknown as Flow)).toEqual([]);
+  });
   it("matches file patterns", () => {
     expect(matches("**/views/**", "resources/views/a/b.php")).toBe(true);
     expect(matches("**/*.tsx", "App.tsx")).toBe(true);
@@ -372,9 +388,10 @@ describe("the skills of someone", () => {
 });
 
 describe("before and after", () => {
-  const flow = starter as unknown as Flow, find = (now: Flow, id: string) => now.steps.find((step) => step.id === id)!;
-  it("runs the project's tests after Build in the flow that comes with Toscanini", () => {
-    expect(find(flow, "build").after).toEqual({ tests: true });
+  const find = (now: Flow, id: string) => now.steps.find((step) => step.id === id)!;
+  const flow = patchStep(starter as unknown as Flow, "build", { after: { tests: true } });
+  it("runs the project's tests after Build in the flows that come with Toscanini", () => {
+    for (const ready of [small, complete]) expect(find(ready as unknown as Flow, "build").after).toEqual({ tests: true });
   });
   it("keeps only what is used, and what the person is still typing", () => {
     expect(setAround(undefined, { text: "Read this. " })).toEqual({ text: "Read this. " });
