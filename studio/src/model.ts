@@ -4,12 +4,27 @@ export { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
 export type Skill = SkillRef & { about: string; project?: string; projectName?: string };
 /** One of the community. No technology means it helps with any of them. */
-export type CatalogSkill = Skill & { by: string; label?: string; technologies: string[]; topics: string[]; stars: number | null; license: string; scripts: number; note?: string };
+export type CatalogSkill = Skill & { by: string; label?: string; technologies: string[]; topics: string[]; stars: number | null; license: string; scripts: number; /** The day its folder last changed on GitHub, how many files it has, and how many skills its repository has. */ updated: string; files: number; inRepo: number; note?: string };
 export const TOPICS: Record<string, string> = {
-  planning: "Planning and specs", architecture: "Architecture", design: "Design", build: "Building", review: "Code review", testing: "Tests", debugging: "Debugging",
-  security: "Security", performance: "Performance", database: "Database", docs: "Writing docs", deploy: "Deploy",
+  planning: "Planning", architecture: "Architecture", design: "Design", build: "Writing code", review: "Code review", testing: "Testing", debugging: "Debugging",
+  security: "Security", performance: "Performance", database: "Database", docs: "Documentation", deploy: "Deploy",
 };
 export const topicName = (id: string) => TOPICS[id] ?? id;
+/** 358609 is 358k, never more than there are. */
+export const starsOf = (stars: number) => (stars < 1000 ? String(stars) : stars < 100_000 ? `${(Math.floor(stars / 100) / 10).toFixed(1).replace(".0", "")}k` : `${Math.floor(stars / 1000)}k`);
+/** A day of the calendar, like 2026-12-27, the same in every time zone. */
+export const dayOf = (day: string, year = true) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+export type SkillFilter = { search?: string; technology?: string; topic?: string; order?: "stars" | "new" };
+/** The community skills that fit. `any` as a technology is for the ones that work with any. */
+export function findSkills(skills: CatalogSkill[], { search = "", technology = "", topic = "", order = "stars" }: SkillFilter) {
+  const fits = skills.filter((skill) => (!technology || (technology === "any" ? !skill.technologies.length : skill.technologies.includes(technology))) && (!topic || skill.topics.includes(topic)));
+  return searchSkills(fits.toSorted((a, b) => (order === "new" ? b.updated.localeCompare(a.updated) : 0) || (b.stars ?? 0) - (a.stars ?? 0)), search);
+}
+/** Every word has to be there. The ones with the words in their name come first, and the others keep their order. */
+export function searchSkills<T extends Skill & Partial<CatalogSkill>>(skills: T[], search: string): T[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean), has = (text: string) => words.every((word) => text.toLowerCase().includes(word));
+  return skills.filter((skill) => has([skill.title, skill.about, skill.repo, skill.by, skill.label, skill.projectName, ...(skill.technologies ?? []).map(techName), ...(skill.topics ?? []).map(topicName)].join(" "))).toSorted((a, b) => Number(has(b.title)) - Number(has(a.title)));
+}
 /** When an agent joins. Every part that is there must fit; with none, it always joins. `skips` lists the types of work it is switched off for. */
 export type When = { skips?: string[]; technologies?: string[]; globs?: string[] };
 /** A type of work, like a bug fix. One flow serves them all; each agent can be switched off for some. */

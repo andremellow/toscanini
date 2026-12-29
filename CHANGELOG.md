@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Studio: Skills looks like the list on toscanini.dev. It has the faces, the stars, the day of the last change, what each skill helps with and the order. A click opens the page of the skill, with its license, its files, who uses it and its whole text, easier to read.
+- The same list opens wherever a skill is chosen: for a new teammate, for a new agent, or to add or change a skill. What is chosen stays in sight beside the list with all its details, and on a phone it opens over the list. To change a skill, the window opens on the one in use.
 - A new skill comes with Toscanini, Scenario review: a reviewer walks the situations a change must survive, such as a second run, another computer, an answer that arrives late, a limit that fills up and a fix that breaks something else.
 - This repository is developed with Toscanini itself. Its flow, "Toscanini on Toscanini", is in `.toscanini`, and `.toscanini/lessons.md` keeps what reached a pull request and what to look for next time.
 

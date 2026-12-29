@@ -44,8 +44,8 @@ export function SkillBox({ state, who, onChange }: { state: State; who: Skilled;
         </div>))}
       {!list.length && <p className="hint">No skill yet.</p>}
       {onChange && list.length < 20 && <button type="button" className="add-skill" onClick={() => setPicking("new")}><Icon name="plus" />{list.length ? "Add another skill" : "Pick a skill"}</button>}
-      {picking !== null && <ChangeSkill state={state} agent={who} fits={(skill) => !!pickSkill(list, refOf(skill), picking === "new" ? null : picking)} onClose={() => setPicking(null)} onPick={(skill) => pick(refOf(skill))} />}
-      {reading && <Dialog title="Skill" wide onClose={() => setReading(null)}><SkillReader state={state} skill={reading} onFollow={() => setReading(null)} /></Dialog>}
+      {picking !== null && <ChangeSkill state={state} agent={who} current={picking === "new" ? null : picking.skill} fits={(skill) => !!pickSkill(list, refOf(skill), picking === "new" ? null : picking)} onClose={() => setPicking(null)} onPick={(skill) => pick(refOf(skill))} />}
+      {reading && <Dialog title="Skill" browse onClose={() => setReading(null)}><SkillReader state={state} skill={reading} onFollow={() => setReading(null)} /></Dialog>}
     </div>
   );
 }
