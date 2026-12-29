@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { digest as hash, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
-import { apply, check, compare, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
+import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
@@ -117,7 +117,7 @@ export async function initCommand(args) {
     known ??= joined;
     // The project before any question. An answer is about this one, and does not replace what changes in Studio meanwhile.
     const before = known, moved = ({ project }) => project?.id !== before?.id || project?.rev !== before?.rev;
-    const keep = here && !values.flow && (!known || ["project", "both"].includes(stateOf(store, root, known)));
+    const state = here && known && !values.flow ? stateOf(store, root, known) : "none", keep = here && !values.flow && (!known || ["project", "both"].includes(state));
     let pick = null;
     if (keep) {
       console.log(`This project already has the flow "${readFlow(root).flow.name}", from its repository. It stays as it is.${known ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
@@ -135,7 +135,7 @@ export async function initCommand(args) {
     const more = (project) => (here && project ? withAnswers(store, root, project) : null);
     const look = () => {
       const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
-      if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
+      if (!pick) return { project, config: keep || state === "same" ? readFlow(root) : project && studioConfig(store, project) };
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
       const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
@@ -175,7 +175,7 @@ export async function initCommand(args) {
     // The other flow that the repository has shows in Studio too. One from Studio is there already.
     if (!keep) saw(store, root, config);
     else if (project && await heard(store)) arrive(store, root);
-    apply(root, { changes: [], config }, studioConfig(store, saved));
+    apply(root, { changes: [], config: next.config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
     await syncNow(store);
@@ -217,7 +217,7 @@ export async function updateCommand(root, { dryRun, from, force }) {
     if (project && !dryRun && from === "project") {
       await syncNow(store);
       // It may have been changed, or taken out, on the web meanwhile.
-      const found = studioProject(store, root), differs = found && compare(root, studioConfig(store, found)) !== "same";
+      const found = studioProject(store, root), differs = found && stateOf(store, root, found) !== "same";
       const { project: chosen, kept, replaced } = found ? takeArrived(store, root) : {};
       studio = chosen && studioConfig(store, chosen);
       if (differs) console.log(`Studio uses the repository's flow for "${chosen.name}" too.${kept ? ` What it had there stays in Studio as "${kept}", only for this project.` : ""}${replaced.length ? `\nThis was only in Studio, and the repository's took its place. To have it back, change it there, in Projects:\n${replaced.map((text) => `- ${text}\n`).join("")}` : ""}`);

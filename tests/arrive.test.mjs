@@ -587,6 +587,86 @@ test("a teammate of another Studio does not come in with a flow", () => {
   assert.match(saved, /Theirs/); assert.doesNotMatch(saved, /someone-elsewhere/);
 });
 
+/** A teammate in Studio, and who of the team each agent of a flow.json is. */
+const mate = (here, name, more = {}) => here.studio((store) => store.createMember({ name, color: "#000000", face: "plain", about: "", skill: null, skills: {}, instructions: "", rules: [], ...more }).id);
+const memberOf = (root) => JSON.parse(read(root, ".toscanini/flow.json")).flow.steps.flatMap((step) => step.agents).map(({ member }) => member);
+const joins = (here, name, id, member) => here.studio((store) => { const flow = store.flows().items.find((item) => item.name === name); for (const step of flow.steps) for (const one of step.agents) if (one.id === id) one.member = member; store.saveFlow(flow.id, flow, flow.rev); });
+const withMate = (flow, member) => { flow.steps[0].agents[0].member = member; return flow; };
+
+test("a teammate that this Studio does not know is no other flow, and stays in flow.json also after an edit in Studio", async () => {
+  for (const how of ["init", "task", "bring in"]) {
+    const here = computer(), root = here.repository("shop", withMate(flowOf("Theirs"), "ana-of-another"));
+    if (how === "init") { here.ok(root, "init", "--yes"); here.git(root, "add", "."); here.git(root, "commit", "-qm", "init"); }
+    if (how === "task") here.task(root);
+    if (how === "bring in") assert.equal((await (await opened(here))("POST", "/api/projects", { project: { name: "shop", path: root, areas: [] } })).status, 200);
+    for (const args of [["update"], ["update"], ["init", "--yes"], ["update", "--from", "project"], ["update"], ["update", "--from", "studio"], ["update"]]) assert.doesNotMatch(here.ok(root, ...args), /different|Studio uses/, `${how}: ${args.join(" ")}`);
+    assert.doesNotMatch(here.task(root), /Note:|updated/, how);
+    assert.deepEqual(memberOf(root), ["ana-of-another", ""], how);
+    here.edit("Theirs", "From Studio.");
+    assert.match(here.task(root), /updated from Toscanini Studio/, how);
+    assert.match(using(here, root), /From Studio\./);
+    assert.deepEqual(memberOf(root), ["ana-of-another", ""], how);
+    // Also when init is what brings the change, and when this computer lost what it remembered.
+    here.edit("Theirs", "By init."); here.ok(root, "init", "--yes"); here.edit("Theirs", "After init."); here.ok(root, "update");
+    assert.match(using(here, root), /After init\./, how);
+    rmSync(join(here.home, "applied.json"));
+    assert.doesNotMatch(here.ok(root, "update"), /different/, how);
+    assert.deepEqual(memberOf(root), ["ana-of-another", ""], how);
+    // Who joins, takes the place of another or leaves in Studio still reaches the repository, and nobody is asked.
+    const bia = mate(here, "rev"), caio = mate(here, "dev");
+    for (const [id, member, now] of [["rev", bia, ["ana-of-another", bia]], ["dev", caio, [caio, bia]], ["dev", "", ["", bia]]]) {
+      joins(here, "Theirs", id, member);
+      assert.match(here.task(root), /updated from Toscanini Studio/, `${how}: ${id} ${member}`);
+      assert.deepEqual(memberOf(root), now, how);
+    }
+    here.studio((store) => store.removeMember(bia));
+    here.ok(root, "update");
+    assert.deepEqual(memberOf(root), ["", ""], `${how}: who left the team leaves flow.json too`);
+    assert.doesNotMatch(here.ok(root, "update"), /different/, how);
+  }
+});
+
+test("a teammate that this Studio has, in a flow that came with an earlier text of them, is no other flow either", () => {
+  const here = computer(), ana = mate(here, "dev", { instructions: "Be Ana now." }), root = here.repository("shop", withMate(flowOf("Theirs", "Be Ana.\n\nDo dev."), ana));
+  here.task(root);
+  for (const args of [["update"], ["init", "--yes"], ["update", "--from", "project"], ["update"], ["tests", "/ | node | npm test"], ["update"]]) {
+    assert.doesNotMatch(here.ok(root, ...args), /different|Studio uses/, args.join(" "));
+    assert.deepEqual(memberOf(root), [ana, ""], args.join(" "));
+  }
+  assert.doesNotMatch(here.task(root), /Note:/);
+  assert.deepEqual(here.project(root).tests, [{ dir: "/", command: "npm test" }]);
+});
+
+test("a repository that lost only who of the team is in it is no other flow, but a teammate that joined meanwhile is not forgotten", () => {
+  const { root, ...here } = known(), ana = mate(here, "dev"), bia = mate(here, "rev");
+  /** What a page does: someone joins, and the project takes it. */
+  const enters = (id, member) => { joins(here, "Mine", id, member); here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, base: store.flows().items.find(({ id: flow }) => flow === project.flow) }, project.rev); }); };
+  const lost = () => here.git(root, "checkout", "HEAD", "--", ".");
+  enters("dev", ana); here.ok(root, "update");
+  assert.deepEqual(memberOf(root), [ana, ""]);
+  lost();
+  assert.doesNotMatch(here.ok(root, "update"), /different/);
+  assert.deepEqual(memberOf(root), ["", ""]);
+  here.ok(root, "update", "--from", "studio");
+  assert.deepEqual(memberOf(root), [ana, ""]);
+  // The same, and somebody joins in Studio before anything runs here. Only a person knows which one counts.
+  lost(); enters("rev", bia);
+  assert.match(here.task(root), /are different.*choose/);
+  const out = here.run(root, ["update"]);
+  assert.equal(out.status, 1); assert.match(out.stderr, /cannot tell which one is newer/);
+  here.ok(root, "update", "--from", "studio");
+  assert.deepEqual(memberOf(root), [ana, bia]);
+});
+
+test("a teammate of another Studio does not pass to another flow with an agent of the same id", () => {
+  const here = computer(), root = here.repository("shop", withMate(flowOf("Theirs"), "ana-of-another"));
+  here.studio((store) => store.createFlow(flowOf("Mine")));
+  here.ok(root, "init", "--flow", "Mine", "--yes", "--force");
+  assert.match(read(root, ".toscanini/flow.json"), /"name": "Mine"/);
+  assert.deepEqual(memberOf(root), ["", ""]);
+  assert.match(here.ok(root, "update"), /up to date/);
+});
+
 test("this computer remembers the last 200 flows a project had", () => {
   const here = known(), { id } = here.project(here.root), old = flowOf("Old", "Old.");
   const come = (more) => here.studio((store) => { store.sawFlow(id, old); store.sawFlow(id, ...Array.from({ length: more }, (_, at) => flowOf("Other", `${more} ${at}.`))); return store.arrive({ path: here.root, config: projectConfig({ flow: old, areas: [] }) }).news; });

@@ -22,9 +22,11 @@ export function originOf(folder) {
 }
 
 /** Where both sides say the same, also when only Studio knows who of the team is in it, the next change in Studio is what is new. */
-const alike = ({ flow, areas, types, tests }) => JSON.stringify([flowMark(flow), areas, types, tests ?? null]);
+export const alike = ({ flow, areas, types, tests }) => JSON.stringify([flowMark(flow), areas, types, tests ?? null]);
 function settle(store, root, project, config, chosen = false) {
   const studio = studioConfig(store, project), now = applied(config, studio), last = lastApplied(root, homeOf(store));
+  // Both changed, and only a person knows if somebody left the flow or joined it.
+  if (!chosen && last?.studio && stateOf(store, root, project, homeOf(store)) === "both") return;
   if ((chosen || alike(studio) === alike(config)) && (last?.project !== now.project || last.studio !== now.studio)) remember(root, now, homeOf(store));
 }
 

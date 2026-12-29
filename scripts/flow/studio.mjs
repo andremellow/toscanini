@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
+import { mapAgents } from "../studio/changes.mjs";
 import { markOfCommand, saysOf } from "../studio/flow.mjs";
 import { flowMark, openStore } from "../studio/store.mjs";
-import { arrive } from "./arrive.mjs";
+import { alike, arrive } from "./arrive.mjs";
 import { inside, json, mainFolder, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { learned, parseAnswers } from "./tests.mjs";
 import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
@@ -29,7 +30,14 @@ export async function withStudio(work) {
   const store = studioStore();
   try { return await work(store); } finally { store.close?.(); }
 }
-export const planned = (root, config, store, options = {}) => plan(root, config, { projects: store.projects().items.filter(({ path }) => path), ...options });
+/** `config` with the teammates of flow.json that this Studio never had: it cannot say that they left, so the same flow keeps them. */
+function withStrangers(store, root, config) {
+  let here; try { here = readFlow(root).flow; } catch { return config; }
+  if (here.name !== config.flow.name) return config;
+  const strangers = new Map(here.steps.flatMap((step) => step.agents).filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member]));
+  return strangers.size ? { ...config, flow: mapAgents(config.flow, (agent) => (agent.member || !strangers.has(agent.id) ? agent : { ...agent, member: strangers.get(agent.id) })) } : config;
+}
+export const planned = (root, config, store, options = {}) => plan(root, withStrangers(store, root, config), { projects: store.projects().items.filter(({ path }) => path), ...options });
 /** Plans and writes, and plans again when a task started meanwhile. */
 export async function bring(root, config, store, studio, options) {
   for (;;) { const next = await planned(root, config, store, options); if (apply(root, next, studio)) { if (config === studio) saw(store, root, config); return next; } }
@@ -72,9 +80,12 @@ function answersIn(store, root, project) {
   return { here, out, held };
 }
 /** What compare says of both sides, for all who write one of them. Nobody can tell whether a repository with a folder that was replaced here is an
-    older one, or got it again, so then a person chooses: a change in Studio would erase it. */
+    older one, or got it again, so then a person chooses: a change in Studio would erase it. Who of the team is in the flow is no reason to choose
+    when all else is equal, unless both sides changed and Studio has something to say of it. */
 export function stateOf(store, root, project, home) {
-  const state = compare(root, project && studioConfig(store, project), home);
+  const studio = project && studioConfig(store, project), state = compare(root, studio, home), here = () => readFlow(root);
+  if (state === "project" && alike(here()) === alike(studio)) return "same";
+  if (state === "both" && flowDigest(here()) === flowDigest(withStrangers(store, root, studio))) return "same";
   return ["studio", "project"].includes(state) && answersIn(store, root, project).held ? "both" : state;
 }
 
@@ -123,7 +134,8 @@ export async function keepTests(root, texts) {
       const own = apart ? learned(project, answers) : null, { areas, tests } = own ?? said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
       there = true;
       if (own) said.replaced.push(...own.replaced.filter((text) => !said.replaced.includes(text)).map((text) => `in Studio, ${text}`));
-      await bring(root, apart ? config : studio, store, studio);
+      // With only another teammate in it, the repository's stays.
+      await bring(root, state === "studio" ? studio : config, store, studio);
       if (apart) remember(root, { ...last, studio: flowDigest(studio) });
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
     });

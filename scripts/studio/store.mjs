@@ -426,6 +426,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       });
     },
     team: () => readAll("member", readMember),
+    /** Whether this Studio has, or had, this teammate. */
+    knowsMember: (id) => records.known("member", id),
     lessons,
     createMember: (value) => together(() => {
       const member = cleanMember(value), id = freeId("member", member.name);

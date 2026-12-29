@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Every flow a project runs shows in Studio. A repository that comes with its own flow enters Studio with the first task or conversation there, and "Bring in" keeps that flow. When the repository gets another flow, for example with `git pull`, Studio shows it beside the one it has, on the web too, and changes nothing by itself: "Use it here", in Projects, or `toscanini update --from project` chooses it for both sides, and says which folders, types of work and test commands of Studio it replaces. In a repository with several projects, `toscanini init` connects the one of the folder where you run it. A flow only for one project can be opened for all with "Use in other projects".
+- `toscanini update` and `toscanini init` no longer say that the repository has a different flow when the only difference is who of the team an agent is. A teammate of another person, which your Studio does not have, stays in `flow.json` when you change the flow in Studio.
 
 ## 0.11.0
 
