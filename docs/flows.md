@@ -29,7 +29,7 @@ In `.claude/settings.json`, Toscanini also allows its own `toscanini task` comma
 
 A project has one main flow, and any type of work can use another one: for example, Bug fix and Production bug use Bug hunt, and all the others use the main flow. Choose them in Studio, in Projects, with "Different flow for a type". A type always has one flow, so you never choose between two when a task starts. Two types can share one, and then they share also what you change in it only for this project.
 
-- The types are the ones of the main flow. When the flow you choose for a type does not have it, the flow runs anyway, with nobody left out for the type. When the main flow loses a type, its row goes away, and the flow it used stays in Studio. What you had changed in it only for this project waits there too, and counts again when the main flow gets that type back.
+- The types are the ones of the main flow. When the flow you choose for a type does not have it, the flow runs anyway, with nobody left out for the type. When the main flow loses a type, its row goes away, and the flow it used stays in Studio. What you had changed in it only for this project waits there too, and counts again when the main flow gets that type back. Studio asks you before that happens. While it waits, Projects says so in one line, where "Discard" deletes those changes for good.
 - A type can also be "Not used here". A task of that type does not start, and the coding agent asks you which other one to use.
 - "Use one flow for everything" goes back to the main flow, for all types.
 - The folders, their technologies and the test commands are of the project, the same for all its flows.

@@ -1,4 +1,4 @@
-import { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents, personOf, placesOf, REST, skillKey, skillsFor, skillsOf, suggestions, tidyPlaces, whole, withPlace, withSkills, withSuggestion, type Following, type Place as FlowPlace, type Suggestion } from "../../scripts/studio/changes.mjs";
+import { applyChanges, apart, dress, dressProject, eachOnce, follows, isChanged, mapAgents, personOf, placesOf, REST, skillKey, skillsFor, skillsOf, suggestions, tidyPlaces, waitingIn, whole, withPlace, withSkills, withSuggestion, type Following, type Place as FlowPlace, type Suggestion } from "../../scripts/studio/changes.mjs";
 
 export { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withPlace, withSkills, withSuggestion, type Following, type Suggestion };
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
@@ -491,7 +491,7 @@ export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.
 export function views(project: Project): View[] {
   const { others, ...main } = tidyPlaces(project), places = placesOf({ ...main, others }), all = places.flatMap(({ types }) => types).length;
   const names = (ids: string[]) => main.base.types.filter(({ id }) => ids.includes(id)).map(({ name }) => name);
-  return places.map((place, at) => ({ ...main, ...place, types: others?.length ? place.types : main.types, main: !at, work: place.types.length === all ? null : names(place.types) }));
+  return places.map((place, at) => ({ ...main, ...place, types: places.length > 1 ? place.types : main.types, main: !at, work: place.types.length === all ? null : names(place.types) }));
 }
 /** The flow that a task of this type of work runs. */
 export const viewFor = (project: Project, type = ""): View => { const [main, ...others] = views(project); return others.find(({ types }) => types?.includes(type)) ?? main; };
@@ -515,7 +515,7 @@ export function usedBy(flow: SavedFlow, projects: Project[]) {
 export function whoUses(flow: SavedFlow, projects: Project[]) {
   const changed = flow.project ? [] : usesOf(flow, projects).filter(({ changes }) => countChanges(changes)), rest = projects.filter(({ id }) => !changed.some((view) => view.id === id));
   const note = changed.length && !usesOf(flow, rest).length ? "" : usedBy(flow, rest);
-  return { note, changed: changed.map((view) => { const many = countChanges(view.changes); return { name: view.name, href: placeHref(view), text: `${!view.work ? "" : idle(view) ? ", main flow for no type now" : ` for ${listed(view.work)}`}, with ${many} ${many === 1 ? "change" : "changes"} only there` }; }) };
+  return { note, changed: changed.map((view) => ({ name: view.name, href: placeHref(view), text: `${!view.work ? "" : idle(view) ? ", main flow for no type now" : ` for ${listed(view.work)}`}, ${changedOnly(view)} there` })) };
 }
 
 // ---- which flow each type of work uses
@@ -533,10 +533,39 @@ export function chooseFlow(project: Project, type: string, flow: SavedFlow | nul
 export const oneFlow = (project: Project) => byType(project, [], null);
 /** Another main flow means another base, so the changes made only in the project would not fit it anymore. */
 export const moveMain = (project: Project, flow: SavedFlow): Project => tidyPlaces({ ...project, flow: flow.id, base: bare(flow), changes: NO_CHANGES });
-/** The shared flows that `next` does not use anymore and that the project had changed, by name. What another flow of `next` says too is not lost. */
-export function leftBehind(project: Project, next: Project, flows: SavedFlow[]) {
-  const stay = views(next), says = (view: View) => inOrder(runs(view, flows)), own = ({ flow }: View) => flows.some(({ id, project: owner }) => id === flow && owner);
-  return views(project).filter((view) => !own(view) && countChanges(view.changes) && !stay.some((other) => other.flow === view.flow || same(says(other), says(view)))).map(({ base, flow }) => flows.find(({ id }) => id === flow)?.name ?? base.name);
+const nameIn = ({ base, flow }: FlowPlace | View, flows: SavedFlow[]) => flows.find(({ id }) => id === flow)?.name ?? base.name;
+const changedOnly = (view: Pick<View, "changes">) => { const many = countChanges(view.changes); return `with ${many} ${many === 1 ? "change" : "changes"} only`; };
+/** The flows with changes only there that `next` does not use anymore: the ones in use now, and the ones that wait, when they do not wait
+    anymore either. A flow stays with its changes, and not only by its id, and what another flow of `next` says too is not lost. */
+function lost(project: Project, next: Project, flows: SavedFlow[]) {
+  const stay = views(next), waiting = waitingIn(project), still = waitingIn(tidyPlaces(next)), says = (place: FlowPlace | View) => inOrder(runs({ ...place, id: project.id }, flows));
+  return [...views(project), ...waiting.filter(({ flow }) => !still.some((other) => other.flow === flow))].filter((place) => isChanged(place) && !stay.some((other) => (other.flow === place.flow && isChanged(other)) || same(says(other), says(place))));
+}
+/** Their names. */
+export const leftBehind = (project: Project, next: Project, flows: SavedFlow[]) => lost(project, next, flows).map((place) => nameIn(place, flows));
+/** What the person is asked before the project becomes `next`, or nothing when no change made only there is left behind. */
+export function leaving(project: Project, next: Project, flows: SavedFlow[]) {
+  const left = lost(project, next, flows), wait = left.filter(({ flow }) => waitingIn(tidyPlaces(next)).some((place) => place.flow === flow)), names = (places: typeof left) => listed(places.map((place) => nameIn(place, flows)));
+  if (!left.length) return "";
+  return `The changes made only in ${project.name}${project.others?.length ? `, in ${names(left)},` : ""} do not come along.${wait.length ? ` ${wait.length === left.length ? "They" : `The ones in ${names(wait)}`} wait in Projects, and count again when the type of work comes back.` : ""}`;
+}
+/** The same question for a project that takes the newest text of a flow it follows, in `view`. */
+export const leavingOnUpdate = (project: Project, view: View, flow: SavedFlow, flows: SavedFlow[]) => leaving(project, withPlace(project, flow.id, follow(view, flow)), flows);
+/** The flows that wait for a type of work that the main flow lost, by name and in words, or null. */
+export function whatWaits(project: Project, flows: SavedFlow[]) {
+  const waiting = waitingIn(project), types = [...new Set(waiting.flatMap((place) => place.types.map((type) => place.base.types.find(({ id }) => id === type)?.name ?? type)))];
+  return waiting.length ? { names: listed(waiting.map((place) => nameIn(place, flows))), text: `${listed(waiting.map((place) => `${nameIn(place, flows)} ${changedOnly(place)} here`))}, until the main flow has ${types.join(" or ")} again` } : null;
+}
+/** The project without the ones that wait. Their changes are gone for good. */
+export const letGo = (project: Project): Project => { const waiting = waitingIn(project); return waiting.length ? { ...project, others: project.others!.filter((place) => !waiting.includes(place)) } : project; };
+/** Whether something was changed only in the project, in a flow that it uses or that waits. */
+export const hasOwnChanges = (project: Project) => [...views(project), ...waitingIn(project)].some(isChanged);
+/** Why a flow cannot be deleted, or nothing. */
+export function whyKept(flow: SavedFlow, flows: SavedFlow[], projects: Project[]) {
+  const users = usesOf(flow, projects).map(({ name }) => name), waiting = projects.filter((project) => waitingIn(project).some((place) => place.flow === flow.id)).map(({ name }) => name);
+  if (users.length) return `${listed(users)} ${users.length > 1 ? "use" : "uses"} it. Give ${users.length > 1 ? "them" : "it"} another flow in Projects first, then you can delete this one.`;
+  if (waiting.length) return `${listed(waiting)} ${waiting.length > 1 ? "have" : "has"} changes in it that wait for a type of work. Discard them in Projects first, then you can delete this one.`;
+  return !flow.project && sharedFlows(flows).length === 1 ? "It is your only flow, so it stays." : "";
 }
 /** A flow made only for a project is used as it is now, so its text there follows each edit of it. */
 export const live = (project: Project, flows: SavedFlow[]): Project => flows.filter((flow) => flow.project === project.id && follows(project, flow.id)).reduce((now, flow) => withPlace(now, flow.id, { base: bare(flow), changes: NO_CHANGES }), project);
@@ -546,11 +575,13 @@ type Theirs = { name: string; flow: string; flowRev: number };
 export const theirFlows = ({ name, flow, flowRev, flows }: Theirs & { flows: (Theirs & { types: WorkType[] })[] }) => [{ name, flow, flowRev, before: "", after: "" }, ...flows.map((one, at) => ({ ...one, before: at === flows.length - 1 ? ", and " : ", ", after: ` for ${listed(one.types.map((type) => type.name))}` }))];
 /** Whether the page has the flow that a repository runs, as Studio has it now. An older one, or none, waits for the page to load again. */
 export const upToDate = ({ flow, flowRev }: { flow: string; flowRev: number }, flows: SavedFlow[]) => flows.some(({ id, rev }) => id === flow && rev >= flowRev);
+/** Whether a repository runs a flow that came to Studio after the page loaded. Without it here, its link would lead to another one. */
+export const missesFlow = (theirs: (Parameters<typeof theirFlows>[0] | undefined)[], flows: SavedFlow[]) => theirs.some((one) => !!one && theirFlows(one).some((each) => each.flow && !upToDate(each, flows)));
 /** What leaves Studio with a project, in words. */
 export function takenAway(project: Project, flows: SavedFlow[]) {
-  const own = flows.filter((flow) => flow.project === project.id), changed = views(project).some((view) => !own.some((flow) => flow.id === view.flow) && countChanges(view.changes) > 0);
+  const own = flows.filter((flow) => flow.project === project.id);
   if (!own.length) return "What you changed in the flow only for it goes with it.";
-  return `${own.length === 1 ? "The flow made only for it goes" : `The ${own.length} flows made only for it go`} with it${changed ? ", and what you changed only there" : ""}.`;
+  return `${own.length === 1 ? "The flow made only for it goes" : `The ${own.length} flows made only for it go`} with it${hasOwnChanges(project) ? ", and what you changed only there" : ""}.`;
 }
 /** What an address shows: a flow, and the project it is seen in, with only that flow. `place` is the flow of some types, and without it, or when
     the project does not use it anymore, it is the main one. */

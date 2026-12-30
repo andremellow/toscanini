@@ -97,11 +97,10 @@ export function NewFlow({ state, from, project, type, reload, onClose, onDone }:
 }
 
 /** Name, icon and what it is for. Changes are saved as they are made, like everything else in the flow. */
-export function FlowSettings({ flow, users, last, onEdit, onDelete, onClose }: { flow: Flow; users: string[]; last: boolean; onEdit: (patch: Partial<Flow>) => void; onDelete: () => Promise<void>; onClose: () => void }) {
+export function FlowSettings({ flow, blocked, onEdit, onDelete, onClose }: { flow: Flow; /** Why it cannot be deleted, or nothing. */ blocked: string; onEdit: (patch: Partial<Flow>) => void; onDelete: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState(flow.name);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState("");
-  const blocked = users.length ? `${listed(users)} ${users.length > 1 ? "use" : "uses"} it. Give ${users.length > 1 ? "them" : "it"} another flow in Projects first, then you can delete this one.` : last ? "It is your only flow, so it stays." : "";
   if (asking) return <Confirm title={`Delete ${flow.name}?`} action="Delete" onClose={() => setAsking(false)} onYes={() => { setAsking(false); onDelete().catch((error) => setProblem(messageOf(error))); }}>Its {count(agentsOf(flow).length, "agent")} and everything you wrote for them go with it.</Confirm>;
   return (
     <Dialog title="This flow" onClose={onClose}>

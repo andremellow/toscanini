@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useId, useState } from "react";
 import { api, type Activity, type FoundFolder, type State, type Repository } from "./api";
-import { Faces } from "./FlowDialogs";
+import { Faces, Leaving } from "./FlowDialogs";
 import { NewFlow, Tech } from "./Flows";
-import { chooseFlow, countChanges, insideOf, isBehind, leftBehind, listed, moveMain, oneFlow, placeHref, runs, sharedFlows, TECH_PATTERN, techChoices, techId, techName, takenAway, theirFlows, upToDate, viewFor, views, type Area, type FolderTests, type Project, type SavedFlow, type View, type WorkType } from "./model";
+import { chooseFlow, countChanges, hasOwnChanges, insideOf, isBehind, leaving, letGo, listed, missesFlow, moveMain, oneFlow, placeHref, runs, sharedFlows, TECH_PATTERN, techChoices, techId, techName, takenAway, theirFlows, upToDate, viewFor, views, whatWaits, type Area, type FolderTests, type Project, type SavedFlow, type View, type WorkType } from "./model";
 import { Confirm, Dialog, Face, messageOf, Problem, NOT_SENT } from "./ui";
 
 export const ago = (at: string) => { const minutes = Math.round((Date.now() - Date.parse(at)) / 60_000); return Number.isNaN(minutes) ? "" : minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`; };
@@ -23,8 +23,7 @@ export function Projects({ state, settle, reload, onProject }: { state: State; s
     const timer = setInterval(look, 5000);
     return () => clearInterval(timer);
   }, [state.web, state.projects.length, looks]);
-  // A flow that came while this page was open. Without it here, its link would lead to another one.
-  const behind = Object.values(activity).some(({ repository }) => !!repository && theirFlows(repository).some((one) => one.flow && !upToDate(one, state.flows)));
+  const behind = missesFlow(Object.values(activity).map(({ repository }) => repository), state.flows);
   useEffect(() => { if (behind) reload(); }, [behind, activity, reload]);
   useEffect(() => {
     if (state.web) return;
@@ -60,31 +59,32 @@ function notesOf(view: View, flow: SavedFlow | undefined, shared = "") {
   return [changed ? `${changed} ${changed === 1 ? "change" : "changes"} only here` : shared, flow && isBehind(view, flow) ? "the shared one has something new" : ""].filter(Boolean).join(", and ");
 }
 
-function Row({ state, project, now, settle, reload, onProject }: { state: State; project: Project; now?: Activity[string]; settle: () => Promise<boolean>; reload: () => Promise<void>; onProject: Edit }) {
+export function Row({ state, project, now, settle, reload, onProject }: { state: State; project: Project; now?: Activity[string]; settle: () => Promise<boolean>; reload: () => Promise<void>; onProject: Edit }) {
   const [open, setOpen] = useState<"" | "edit" | "new">("");
   const [newFor, setNewFor] = useState<WorkType | null>(null); // the type of work that a new flow is for, or null for the main one
   const [split, setSplit] = useState(false); // the person asked for a flow for each type. Nothing is saved until they choose one.
   const [turned, setTurned] = useState(false); // then the button they pressed is gone, and what took its place gets the focus
-  const [moving, setMoving] = useState<{ title: string; change: (project: Project) => Project } | null>(null);
+  const [moving, setMoving] = useState<{ title: string; action: string; change: (project: Project) => Project } | null>(null);
+  const [dropping, setDropping] = useState(false); // the person is asked about what waits
   const [taking, setTaking] = useState<Repository | null>(null); // the repository's flows, while the person is asked about what is only here
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const flowOf = (id: string) => state.flows.find((other) => other.id === id), flow = flowOf(project.flow), shared = sharedFlows(state.flows), own = state.flows.filter((other) => other.project === project.id);
-  const all = views(project), [main] = all, running = runs(main, state.flows), changed = all.some((view) => !flowOf(view.flow)?.project && countChanges(view.changes));
+  const all = views(project), [main] = all, running = runs(main, state.flows), changed = hasOwnChanges(project), waiting = whatWaits(project, state.flows);
   const techs = [...new Set(project.areas.map((area) => area.technology))], types = running.types, on = types.filter(({ id }) => !project.types || project.types.includes(id)), off = types.filter((type) => !on.includes(type));
   const many = split || all.length > 1;
   /** Asks first when a flow that was changed only here leaves the project. */
-  const move = (title: string, change: (project: Project) => Project) => { if (leftBehind(project, change(project), state.flows).length) setMoving({ title, change }); else onProject(project.id, change); };
-  const use = (type: WorkType | null, next: SavedFlow) => (type ? move(`Move ${type.name} to ${next.name} in ${project.name}?`, (now) => chooseFlow(now, type.id, next)) : move(`Move ${project.name} to ${next.name}?`, (now) => moveMain(now, next)));
+  const move = (title: string, action: string, change: (project: Project) => Project) => { if (leaving(project, change(project), state.flows)) setMoving({ title, action, change }); else onProject(project.id, change); };
+  const use = (type: WorkType | null, next: SavedFlow) => (type ? move(`Move ${type.name} to ${next.name} in ${project.name}?`, "Move", (now) => chooseFlow(now, type.id, next)) : move(`Move ${project.name} to ${next.name}?`, "Move", (now) => moveMain(now, next)));
   const choose = (type: WorkType | null, id: string) => {
     // The rows stay while the person chooses, also when the last type goes back to the main flow.
     if (type) setSplit(true);
     if (id === "new") { setNewFor(type); setOpen("new"); return; }
-    if (id === "off" && type) { move(`Turn off ${type.name} in ${project.name}?`, (now) => chooseFlow(now, type.id, null)); return; }
+    if (id === "off" && type) { move(`Turn off ${type.name} in ${project.name}?`, "Turn off", (now) => chooseFlow(now, type.id, null)); return; }
     const next = flowOf(id);
     if (next) use(type, next);
   };
-  const join = () => { setSplit(false); setTurned(true); if (project.types || all.length > 1) move(`Use one flow for everything in ${project.name}?`, oneFlow); };
+  const join = () => { setSplit(false); setTurned(true); if (project.types || all.length > 1) move(`Use one flow for everything in ${project.name}?`, "Use one flow", oneFlow); };
   const picker = (type: WorkType | null, value: string) => (
     <select id={`flow-${project.id}${type ? `-${type.id}` : ""}`} aria-label={type ? `Flow for ${type.name} in ${project.name}` : `Flow of ${project.name}`} autoFocus={turned && (!type || type === types[0])} value={value} onChange={(event) => choose(type, event.target.value)}>
       {value !== "off" && !flowOf(value) && <option value={value}>Its flow is gone</option>}
@@ -103,7 +103,6 @@ function Row({ state, project, now, settle, reload, onProject }: { state: State;
     } catch (error) { setProblem(messageOf(error)); }
     setBusy(false);
   };
-  const leaving = moving ? leftBehind(project, moving.change(project), state.flows) : [];
   return (
     <li>
       <div><strong>{project.name}</strong><span className="quiet path">{project.path || (state.web ? "" : "On another computer")}</span>
@@ -119,6 +118,7 @@ function Row({ state, project, now, settle, reload, onProject }: { state: State;
             <a className="outline" href={placeHref(main)} aria-label={`Open the flow of ${project.name}`}>Open</a>
             <span className="quiet">{flow?.project ? "Only for this project" : notesOf(main, flow, "Shared")}</span></div>
           {types.length > 0 && <><span>Work</span><div className="row"><span>All types {off.length > 0 && `but ${listed(off.map((type) => type.name))} `}use this flow</span><button type="button" className="link" aria-label={`Different flow for a type in ${project.name}`} onClick={() => { setSplit(true); setTurned(true); }}>Different flow for a type</button></div></>}</>}
+        {waiting && <><span>Waiting</span><div className="row"><span className="quiet">{waiting.text}</span><button type="button" className="link" aria-label={`Discard what waits in ${project.name}`} onClick={() => setDropping(true)}>Discard</button></div></>}
         {theirs && inRepository && <><span>Repository</span><div className="row"><span>Its repository runs {inRepository.map((one, at) => <Fragment key={at}>{one.before}{one.flow && upToDate(one, state.flows) ? <a href={`#/flow/${one.flow}`}>{one.name}</a> : one.name}{one.after}</Fragment>)}</span><button type="button" className="outline" disabled={busy} aria-label={`Use it here, in ${project.name}`} onClick={() => ask(theirs)}>Use it here</button></div></>}
         {problem && <><span /><Problem>{problem}</Problem></>}
         <span>Technology</span><div className="chips">{techs.map((id) => <Tech key={id} id={id} />)}{!techs.length && <span className="quiet">None chosen</span>}<button type="button" className="link" aria-label={`Change the technologies of ${project.name}`} onClick={() => setOpen("edit")}>Change</button></div>
@@ -127,7 +127,8 @@ function Row({ state, project, now, settle, reload, onProject }: { state: State;
       {open === "edit" && <EditProject project={project} away={takenAway(project, state.flows)} onClose={() => setOpen("")} onSave={(edits) => { onProject(project.id, (now) => ({ ...now, ...edits })); setOpen(""); }} onRemove={async () => { await api.removeProject(project.id); await reload(); }} />}
       {open === "new" && <NewFlow state={state} project={viewFor(project, newFor?.id)} type={newFor} from={{ start: "copy" }} reload={reload} onClose={() => setOpen("")} onDone={(made) => { setOpen(""); use(newFor, made); }} />}
       {taking && <Dialog title={`Move ${project.name} to ${theirFlows(taking).map((one) => one.before + one.name + one.after).join("")}?`} onClose={() => setTaking(null)}>{changed && <p>What was changed only in {project.name} does not come along. What the repository does not have stays in Studio, in another flow only for it.</p>}{taking.replaces.length > 0 && <><p>What the repository says takes the place of this:</p><ul>{taking.replaces.map((text) => <li key={text}>{text}</li>)}</ul></>}<div className="row foot"><button type="button" className="solid" onClick={() => take(taking)}>Move</button><button type="button" className="outline" onClick={() => setTaking(null)}>Stay</button></div></Dialog>}
-      {moving && <Dialog title={moving.title} onClose={() => setMoving(null)}><p>The changes made only in {project.name}{leaving.length > 1 && `, in ${listed(leaving)},`} do not come along.</p><div className="row foot"><button type="button" className="solid" onClick={() => { setMoving(null); onProject(project.id, moving.change); }}>Move</button><button type="button" className="outline" onClick={() => setMoving(null)}>Stay</button></div></Dialog>}
+      {moving && <Leaving title={moving.title} action={moving.action} texts={[leaving(project, moving.change(project), state.flows)]} onYes={() => { setMoving(null); onProject(project.id, moving.change); }} onStay={() => setMoving(null)} />}
+      {dropping && waiting && <Confirm title={`Discard what waits in ${project.name}?`} action="Discard" onClose={() => setDropping(false)} onYes={() => { setDropping(false); onProject(project.id, letGo); }}>The changes made only in {project.name}, in {waiting.names}, are gone for good. Nothing else changes.</Confirm>}
     </li>
   );
 }
