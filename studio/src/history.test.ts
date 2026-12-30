@@ -6,7 +6,7 @@ import type { Visit } from "./api";
 import { findAgent, type Flow } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
-const { Empty, findTask, long, outcome, placeVisits, ranIn, short, stops, Texts, TextsNotice, Through, titleOf, whoRan } = await import("./History");
+const { ByAgent, Card, Empty, Facts, findTask, heightOf, Listed, long, noProof, outcome, placeVisits, ranIn, short, stops, Texts, TextsNotice, Through, titleOf, Way, whatRan, Who, whoRan } = await import("./History");
 
 const { Canvas } = await import("./Canvas");
 
@@ -106,6 +106,54 @@ describe("the way a task took", () => {
   });
   it("writes a time in few words", () => {
     expect([4_000, 59_900, 60_000, 3_600_000, 5_400_000, 200_000_000].map(long)).toEqual(["4 s", "1 min", "1 min", "1 h", "1 h 30 min", "2 days"]);
+  });
+});
+
+describe("an agent that nobody saw run", () => {
+  const hidden = (visit: Visit, ids: string[], why?: string): Visit => ({ ...visit, agents: visit.agents.map((agent) => (ids.includes(agent.id) ? { ...agent, seen: false, ...(why ? { why } : {}) } : agent)) });
+  const row = (more: object) => renderToStaticMarkup(createElement(Way, { task: { status: "finished", marks: ["passed", "passed"], ...more } as never }));
+  it("is in the list, and never beside a word that says all is well", () => {
+    expect(row({})).toContain("straight through"); expect(row({ unseen: 0 })).not.toContain("proof");
+    expect(row({ unseen: 3 })).toContain("no proof that 3 agents ran"); expect(row({ unseen: 3 })).not.toContain("straight through");
+    expect(row({ unseen: 1, marks: ["passed", "back"] })).toMatch(/back once.*no proof that 1 agent ran/);
+    expect(row({ unseen: 1, status: "waiting" })).toMatch(/Waiting for you.*no proof that 1 agent ran/);
+  });
+  it("comes first in the task, with the names, the reason and what to do", () => {
+    expect(noProof(flow, again, false)).toBe("");
+    const said = noProof(flow, [again[0], hidden(again[1], ["developer"]), hidden(again[2], ["p1-hunter"]), ...again.slice(3)], false);
+    expect(said).toMatch(/^2 of 4 agents have no proof that they ran: Developer, P1 Hunter\..*project's folder.*\/hooks/);
+    const mine = "written by the main agent, as the person decided";
+    expect(noProof(flow, [again[0], hidden(again[1], ["developer"], mine)], false)).toBe("The main agent did the work of Developer, as you decided.");
+    expect(noProof(flow, [hidden(again[0], ["spec"]), hidden(again[1], ["developer"], mine)], false)).toMatch(/^2 of 2 agents.*The main agent did the work of Developer, as you decided\.$/);
+    // Where the texts did not go, nobody can tell the two apart.
+    expect(noProof(flow, [again[0], hidden(again[1], ["developer"])], true)).toMatch(/^1 of 2 agents have no proof.*or when you let the main agent do the work/);
+  });
+  it("is told in who ran", () => {
+    const of = (visits: Visit[], id = "developer") => whatRan(whoRan(flow, visits, "finished").find((agent) => agent.id === id)!);
+    expect(of(again)).toBe("ran twice"); expect(of([hidden(again[1], ["developer"])])).toBe("ran once, not seen");
+    expect(of([hidden(again[1], ["developer"]), again[3]])).toBe("ran twice, 1 not seen"); expect(of([hidden(again[2], ["p1-hunter"])], "p1-hunter")).toBe("ran once, not seen, rejected once");
+    expect(of([hidden(again[1], ["developer"], "written by the main agent, as the person decided")])).toBe("did not run");
+  });
+  const mine = "written by the main agent, as the person decided", task = { id: "t", project: "p", title: "Totals", type: "Bug fix", status: "finished" as const, started: "2026-12-28T16:15:33.000Z", finished: "2026-12-28T17:15:33.000Z", marks: [] };
+  it("is on the page: in the list, at the top of the task, in who ran and in Eval", () => {
+    expect(renderToStaticMarkup(createElement(Listed, { task: { ...task, marks: ["passed"], unseen: 2 }, where: "Shop", misses: [], toDecide: 0 }))).toMatch(/Totals.*Shop.*no proof that 2 agents ran/);
+    const top = (visits: Visit[]) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, flow, visits, notes: [], reason: "" }, visits, where: "Shop", misses: [] }));
+    expect(top([hidden(again[1], ["developer"])])).toMatch(/Totals.*Shop.*class="came-back unproven">1 of 1 agent has no proof that it ran: Developer\./); expect(top(again)).not.toContain("unproven");
+    const away = (bare: boolean) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, bare, flow, visits: [], notes: [], reason: "" }, visits: [hidden(again[1], ["developer"])], where: "Shop", misses: [] }));
+    expect(away(true)).toContain("or when you let the main agent do the work"); expect(away(false)).not.toContain("or when you let the main agent do the work");
+    const who = (visits: Visit[]) => renderToStaticMarkup(createElement(Who, { all: whoRan(flow, visits, "finished"), missed: [] })), count = flow.steps.flatMap(({ agents }) => agents).length;
+    expect(who([again[0], hidden(again[1], ["developer"])])).toMatch(new RegExp(`2 of ${count} agents.*ran once, not seen`)); expect(who([again[0], hidden(again[1], ["developer"], mine)])).toMatch(new RegExp(`1 of ${count} agents.*did not run`));
+    const over = (unseen?: number) => renderToStaticMarkup(createElement(ByAgent, { agents: [{ name: "Developer", face: "plain", color: "", ran: 5, unseen, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }] }));
+    expect(over(3)).toContain("<td>5<small>3 not seen</small></td>"); for (const none of [0, undefined]) expect(over(none)).toContain("<td>5</td>");
+  });
+  it("shows on the card that it waits for the person, with the room for it", () => {
+    const asks = visit("review", "waiting", [["code-review", ""]], { waited: 60_000 }), on = visit("review", "open", [["code-review", ""]]);
+    const card = (visit: Visit) => renderToStaticMarkup(createElement(Card, { flow, visits: [visit], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }));
+    expect(card(asks)).toContain("waits for you, 1 min"); expect(card(on)).not.toContain("waits for you"); expect(heightOf(asks) - heightOf(on)).toBe(24);
+  });
+  it("waits for the person, and no answer about it reads as an approval", () => {
+    expect(outcome(flow, visit("review", "waiting", [["code-review", ""]]), undefined, false)).toBe("Review waits for you to say if it goes on without an agent");
+    expect(outcome(flow, visit("review", "passed", [], { waited: 60_000 }), undefined, true)).toBe("Nobody worked in Review, and it was ready for the PR");
   });
 });
 

@@ -7,7 +7,7 @@ import { agentsIn } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
-import { readTask, usable } from "../flow/task.mjs";
+import { leftLines, readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
 import { refOf, runFrom } from "./runs.mjs";
 
@@ -67,18 +67,19 @@ function visitsOf(task, now = Date.now()) {
     const waiting = state === "waiting" || (state === "cancelled" && Boolean(task.question)), last = Math.max(start, ...results.map((result) => time(result.at)));
     // Between the last agent and the answer the task was only waiting for the person.
     // Toscanini may ask before the agents and check after them, so where it did, only the time of the question itself is waiting.
-    const checks = task.checks?.some((check) => check.step === step), from = (question) => (question.asked && (checks || question.allow) ? Math.max(start, time(question.asked)) : last);
-    const asked = [...heard.map((answer) => [from(answer), time(answer.at)]), ...(waiting ? [[from({ ...task.question, asked: task.question?.at }), end]] : [])];
-    const exact = checks || heard.some(({ allow }) => allow) || task.question?.allow;
+    // The same where a question did not wait for the agents to end. One rule for the whole visit, or the same time would count twice.
+    const exact = task.checks?.some((check) => check.step === step) || heard.some(({ allow, without }) => allow || without) || (waiting && Boolean(task.question?.allow || task.question?.leave));
+    const from = (question) => (question.asked && exact ? Math.max(start, time(question.asked)) : last);
+    const asked = [...heard.map((answer) => [from(answer), time(answer.at)]), ...(waiting ? [[from({ asked: task.question?.at }), end]] : [])];
     const waited = exact ? asked.reduce((sum, [from, to]) => sum + Math.max(0, to - from), 0) : asked.length ? end - last : 0, worked = end - start - waited;
     // Agents that change code run one after the other, so each one starts when the one before ended.
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
     const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
-    for (const agent of agents) Object.assign(agent, reason(agent.id));
+    for (const agent of agents) Object.assign(agent, results.find((result) => result.agent === agent.id).main ? { why: "written by the main agent, as the person decided" } : reason(agent.id));
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
@@ -87,18 +88,21 @@ function visitsOf(task, now = Date.now()) {
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
     last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(task.in?.find(({ agent }) => agent === id)?.why ? { why: String(task.in.find(({ agent }) => agent === id).why) } : {}) })));
-    if (task.status === "waiting") Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
+    // An earlier version refuses a question it does not know, so one about an agent that cannot run is told by having none.
+    if (task.status === "waiting" && !task.question?.leave) Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
   }
   return visits;
 }
 
 const marksOf = (visits) => visits.filter((visit) => visit.agents.length || visit.waited || visit.state === "cancelled").map((visit) => visit.state);
+/** How many agents gave a verdict that no hook saw. It is counted each time and never kept, so it is there for old records too, and nothing new goes to the account. */
+const unseenIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter(({ verdict, seen }) => !seen && (verdict === "approve" || verdict === "reject")).map(({ id }) => id))).size;
 const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: task.status,
-  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits),
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits), unseen: unseenIn(visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: (task.notes ?? []).map(String), reason: String(task.reason ?? "") }; };
+const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? "") }; };
 
 /** Calls `see` for every record there is. One that cannot be read does not hide the others. */
 function eachRecord(projects, see) {
@@ -136,7 +140,7 @@ export function pastTask({ id: project }, id, projects) {
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
+const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits), unseen: unseenIn(visits) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -172,13 +176,13 @@ export function oneTask(store, project, id) {
 /** What each agent did in all the tasks together. The same agent has another id in another flow, so its name tells who it is. */
 export function agentsOver(store, project = "") {
   const agents = new Map(), alive = new Set(store.projects().items.map(({ id }) => id)), mine = (item) => alive.has(item.project) && (!project || item.project === project);
-  const of = (name, look = {}) => { if (!agents.has(name)) agents.set(name, { name, face: "plain", color: "", ran: 0, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }); const agent = agents.get(name); if (look.face) Object.assign(agent, { face: look.face, color: look.color }); return agent; };
+  const of = (name, look = {}) => { if (!agents.has(name)) agents.set(name, { name, face: "plain", color: "", ran: 0, unseen: 0, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }); const agent = agents.get(name); if (look.face) Object.assign(agent, { face: look.face, color: look.color }); return agent; };
   const runs = store.runs().filter(mine).sort((a, b) => time(a.started) - time(b.started));
   for (const { flow, visits } of runs) {
     const known = new Map(agentsIn(flow).map((agent) => [agent.id, agent]));
-    for (const { agents: ran } of visits) for (const { id, verdict, took, tokens } of ran) if (verdict === "approve" || verdict === "reject") {
+    for (const { agents: ran } of visits) for (const { id, verdict, seen, took, tokens } of ran) if (verdict === "approve" || verdict === "reject") {
       const { name, face, color } = known.get(id), agent = of(name, { face, color });
-      agent.ran += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
+      agent.ran += 1; if (!seen) agent.unseen += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
     }
   }
   for (const miss of store.misses().filter(mine)) for (const { name } of miss.agents) of(name).missed += 1;

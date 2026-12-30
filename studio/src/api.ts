@@ -22,8 +22,8 @@ export type Visit = {
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string }[];
 };
-/** `bare`: the title and the texts stayed on the computer where it ran. */
-export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; bare?: boolean };
+/** `bare`: the title and the texts stayed on the computer where it ran. `unseen`: how many agents have a verdict that no hook saw. */
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; bare?: boolean };
 /** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
     how many checks sent it back, which no agent rejected. */
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string; learn?: "ask" | "done" | "none"; failedChecks?: number };
@@ -35,7 +35,7 @@ export type Miss = { id: string; run: string; project: string; task: string; tit
 export type Suggestion = { id: string; project: string; task: string; title: string; agent: string; name: string; face: string; color: string; text: string; why: string; at: string; state: "waiting" | "used" | "discarded" | "nothing"; used: string; now: { text: string; project: string; works: boolean } | null; problem: boolean };
 /** What the person chose: to use it in one project, or everywhere with no `project`, to discard it, or to put it back. */
 export type Decision = { action: "use"; text: string; project: string } | { action: "discard" | "back" };
-export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
+export type AgentOver = { name: string; face: string; color: string; ran: number; unseen?: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
 export type Incoming = { flow: Flow; scripts: string[] };
 
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */

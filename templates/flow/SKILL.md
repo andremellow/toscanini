@@ -12,7 +12,7 @@ If the `toscanini` command is not found, use `~/.toscanini/bin/toscanini`.
 - **Start it in a project:** in the project's folder run `toscanini init --dry-run`, tell the person in a few words what would be written and which flow would be used, and then run `toscanini init --yes`. Add `--flow "<name>"` when they name a flow. An unknown name lists the flows that exist.
 - **The project has the earlier Toscanini:** the command says so. Explain that `toscanini init --replace` changes its fixed agents for the flow, and run it only if the person agrees.
 - **Say how the tests run:** `toscanini init` ends with a question for you. Answer it right away with `toscanini tests`, and tell the person which commands you gave. Run `toscanini tests` again when they ask, or when the way the tests run has changed.
-- **After it:** tell them to start a new conversation in the project. In Codex, they must open the project once and trust it, then run `/hooks` and trust the Toscanini hooks.
+- **After it:** tell them to start a new conversation in the project. In Codex, they must open the project once and trust it, then run `/hooks` and trust the Toscanini hooks. Only a conversation in the project's folder, with these hooks running, proves that each agent ran.
 - **See or change flows:** `toscanini studio` opens the visual editor.
 - **Bring changes from Studio into the project now:** `toscanini update`. Every new task also does it.
 - **Check it:** `toscanini doctor`. **Take it out:** `toscanini remove`, only when the person asks.

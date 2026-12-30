@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { addTokens, currentStep, findAgent, hear, inTurn, leftOut, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 import { owed } from "./subjects.mjs";
 import { personWords } from "./words.mjs";
 
@@ -41,14 +41,20 @@ function beforeEdit(root, input, tool) {
     if (known.skip) return null;
     return `This project follows a Toscanini flow, and there is no open task${task ? " (the last one is finished)" : ""} in this conversation, ${session}. ${openElsewhere(root, session)}Run: toscanini task start "<short title>" --type <type> --session ${session}. Only if the person said to work without the flow: toscanini task skip "<their reason>" --session ${session}.`;
   }
-  if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
+  // While the person decides about one agent, the others of the step go on as before. Any other question stops everybody.
+  const waits = task.status === "waiting" && "The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.", working = pending(task).filter((id) => id !== task.question?.leave);
+  if (waits && !(task.question.leave && working.length)) return waits;
   if (task.needs === "checks") return `Toscanini is running a check with the files as they are, so nobody changes them now. Run 'toscanini task next --session ${session}', which waits for its end.`;
-  const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
+  const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && working.includes(item.id));
   // Codex does not say which subagent makes an edit, so there the step is checked and the agent is not.
   const unknown = tool === "codex" && !input.agent_type;
-  if (editors.length && (unknown || editors.some((item) => item.id === agent))) return null;
-  if ((unknown || (agent && pending(task).includes(agent))) && code.every((path) => TEST.test(path))) return null;
-  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code. Start it as a subagent.`;
+  // The person let the main agent write the code of these. Only an edit made in a subagent has its id: the main agent can have a type too,
+  // in a conversation started with `claude --agent`.
+  const byMain = editors.some((item) => leftOut(task, item.id));
+  if (editors.length && (unknown || editors.some((item) => item.id === agent) || (byMain && !input.agent_id))) return null;
+  if ((unknown || working.includes(agent)) && code.every((path) => TEST.test(path))) return null;
+  if (waits) return waits;
+  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code${byMain ? ", or the main agent itself, as the person decided." : ". Start it as a subagent."}`;
   return `The task is in the ${step.name} step, where nobody changes product code. Run 'toscanini task next --session ${session}' to see what comes now.`;
 }
 
@@ -112,7 +118,7 @@ async function handle(root, input, tool) {
       }
       delete fresh.running[key];
       if (!handing) delete fresh.handed?.[key];
-      const kept = known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true });
+      const kept = known && verdict && !over && record(root, fresh, id, { verdict, text, witnessed: true, run: input.agent_id });
       if (kept && handing) fresh.handed = { ...fresh.handed, [key]: "verdict" };
       if (known && (kept || over)) addTokens(fresh, id, key, tokens);
       store(root, fresh);

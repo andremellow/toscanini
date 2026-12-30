@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Where Toscanini's hooks see the conversation, only an agent that they saw run counts. The main agent has no command to give its verdict: `toscanini task done --unseen` is gone.
+- Where no hook sees the agents, such as a conversation in the cloud or Codex before you trust the hooks, `toscanini task done` needs the id of the agent's own run, with `--run <id>`. One run cannot stand for two agents of a task. It is still only the word of the main agent, and Toscanini says so.
+- When an agent cannot run, the task asks you, with `toscanini task without <agent> "<why>"`. A yes leaves it out for the rest of the task, or lets the main agent write the code in its place. A no means that it has to run. The report and History keep your words.
+- "Every step of the flow passed" appears only when every agent was seen and nobody was left out. Otherwise the end of the task and the report say first how many agents have no proof that they ran, why, and how to have it next time. `toscanini task start` says it too.
+- History shows the same in the list, in the task and in Eval, also for the tasks you already have. Such a task no longer says "straight through".
+
 ## 0.11.0
 
 - Before and after, in each step and each agent: an instruction the agent reads, and what Toscanini itself runs, the project's tests or a command of yours. When a check after a step fails, the task goes back to who edits the code and comes through the next steps again, whatever the agents said. The report says what ran, or that nothing did. Before, a task could end as approved with the project's tests failing.

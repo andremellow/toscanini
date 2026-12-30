@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { answer, cancel, move, readTask, record, start } from "../scripts/flow/task.mjs";
+import { answer, cancel, declare, leaveOut, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
@@ -875,4 +875,81 @@ test("a second no on the web is a new one, also when the task went on meanwhile"
   await out(); await settled(mac, away); for (const { sync } of [mac, away]) sync.texts(true); await settled(mac, away);
   await out(); mac.store.keepRun({ ...mac.store.runs()[0], status: "cancelled", finished: new Date().toISOString() }); await mac.sync.now(); await mac.sync.now(); await away.sync.now();
   assert.deepEqual([mac.sync.status().texts, away.sync.status().texts], [false, false]);
+});
+
+/** A task where the main agent wrote the code and the person went on without the reviewer, asked `ago` milliseconds before. */
+function alone(mac, { yes = true, ago = 0 } = {}) {
+  let task = start(mac.root, { title: "Alone", type: "feature" });
+  leaveOut(mac.root, task, "dev", "REASON one"); task = answer(mac.root, task, "WORDS of Maria", { go: "on" });
+  declare(mac.root, task, "dev", "approve", "Wrote it", {}); task = move(mac.root, task);
+  leaveOut(mac.root, task, "reviewer", "REASON two"); collect(mac.store);
+  const waiting = mac.store.run(mac.project.id, task.id), shown = oneTask(mac.store, mac.project.id, task.id);
+  task.question.at = new Date(Date.now() - ago).toISOString(); task.started = task.history[0].at = new Date(Date.now() - ago - 1000).toISOString();
+  return { waiting, shown, task: answer(mac.root, task, "WORDS again", { go: yes ? "on" : "again" }) };
+}
+
+test("work of an agent that no hook saw is counted in the history, on every computer, and is never told as proven", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), other = place(hub, { texts: false }), web = place(hub, { passing: true });
+  let task = start(mac.root, { title: "Quiet", type: "feature" });
+  // Each one ran twice, and counts once.
+  for (const [id, run, verdict] of [["dev", "d1", "approve"], ["reviewer", "r1", "reject"], ["dev", "d2", "approve"], ["reviewer", "r2", "approve"]]) { declare(mac.root, task, id, verdict, "Fine", { run }); task = move(mac.root, task); }
+  mac.run("Seen", "No"); collect(mac.store); await settled(mac, other, web);
+  for (const { store } of [mac, other, web]) {
+    const { tasks } = allTasks(store), quiet = tasks.find(({ unseen }) => unseen);
+    assert.deepEqual(tasks.map(({ unseen }) => unseen).sort(), [0, 2]); assert.equal(oneTask(store, mac.project.id, quiet.id).unseen, 2);
+    assert.deepEqual(agentsOver(store).agents.map(({ ran, unseen }) => [ran, unseen]), [[4, 2], [4, 2]]);
+  }
+  assert.ok(mac.store.runs().every((run) => !("unseen" in run)), "it is counted, not kept");
+  assert.doesNotMatch(JSON.stringify(mac.store.runs()), /"[dr][12]"/, "nor the id of a run");
+});
+
+test("what the person decided about an agent is in the notes, and nothing new of it goes to the account", () => {
+  const mac = computer(createHub(memoryDrive())), { waiting, shown, task } = alone(mac);
+  assert.equal(task.status, "finished"); collect(mac.store);
+  const kept = mac.store.run(mac.project.id, task.id), plainKeys = (run) => run.visits.flatMap((visit) => [Object.keys(visit), ...visit.agents.map(Object.keys)]).flat();
+  const last = shown.visits.at(-1); assert.deepEqual([last.state, last.question, shown.status], ["waiting", undefined, "waiting"]);
+  assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The person said yes: WORDS of Maria[\s\S]*without The reviewer/);
+  for (const run of [waiting, kept]) {
+    assert.equal(faultIn("run", JSON.stringify(run)), ""); assert.ok(run.visits.every(({ answers }) => !answers.length));
+    assert.equal(run.visits[0].agents[0].why, "written by the main agent, as the person decided"); assert.equal(run.visits[0].agents[0].seen, false);
+    const numbers = bare("run", run); assert.doesNotMatch(JSON.stringify(numbers), /WORDS|REASON|Maria|person/);
+    assert.ok(plainKeys(numbers).every((key) => ["step", "state", "question", "worked", "waited", "agents", "out", "answers", "id", "verdict", "accepted", "seen", "text", "took"].includes(key)));
+  }
+});
+
+test("a no about an agent is time the person took, and not a step that was asked for again", () => {
+  const mac = computer(createHub(memoryDrive())); let { task } = alone(mac, { yes: false, ago: 60_000 });
+  assert.deepEqual([task.status, task.history.length], ["open", 1]);
+  mac.say(task, "reviewer", "approve"); task = move(mac.root, task);
+  const { visits, notes } = oneTask(mac.store, mac.project.id, task.id), last = visits.at(-1);
+  assert.deepEqual([last.state, last.answers], ["passed", []]); assert.ok(last.waited >= 59_000 && last.worked < 30_000, `${last.waited} ${last.worked}`);
+  assert.match(notes.join("\n"), /no, it has to run: WORDS again/);
+});
+
+/** A step that began at minute 10 of a task, where one agent ended at 20 and the person was asked about the other one from 21 to 81. */
+function askedTwice(mac, more, visit = 1) {
+  const task = start(mac.root, { title: "Asked", type: "feature" }), from = Date.now() - 91 * 60_000, at = (minute) => new Date(from + minute * 60_000).toISOString();
+  task.flow.steps[1].agents.push(agent("hunter"));
+  const ended = (id, verdict, minute) => ({ agent: id, verdict, text: "Said", witnessed: true, at: at(minute) });
+  Object.assign(task, { started: at(0), at: 1, joined: ["reviewer"], history: [{ step: "build", name: "Build", at: at(10), results: [ended("dev", "approve", 9)], in: [], out: [] }],
+    answers: [{ step: "review", without: "hunter", why: "cannot start", words: "yes", go: "on", asked: at(21), at: at(81) }] });
+  more(task, at, ended); writeFileSync(mac.file(task.id), JSON.stringify(task));
+  const { worked, waited } = oneTask(mac.store, mac.project.id, task.id).visits[visit];
+  return [worked, waited].map((time) => Math.round(time / 60_000));
+}
+
+test("in a step where the person was asked twice, no minute counts twice", () => {
+  const mac = computer(createHub(memoryDrive())), passed = (task, at, results, more = {}) => { Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null }); task.history.push({ step: "review", name: "Review", at: at(91), results, in: [], out: [], ...more }); };
+  assert.deepEqual(askedTwice(mac, (task, at, ended) => { task.answers.push({ step: "review", words: "fine", go: "on", approval: true, asked: at(81), at: at(91) }); passed(task, at, [ended("reviewer", "approve", 20)]); }), [11, 70], "an approval");
+  assert.deepEqual(askedTwice(mac, (task, at, ended) => { task.answers.push({ step: "review", words: "again", go: "again", asked: at(81), at: at(91) }); passed(task, at, [ended("reviewer", "reject", 20)], { back: "review" }); }), [11, 70], "a rejection");
+  for (const more of [{ approval: true }, {}]) assert.deepEqual(askedTwice(mac, (task, at, ended) => { task.results.reviewer = ended("reviewer", more.approval ? "approve" : "reject", 20); Object.assign(task, { status: "waiting", question: { step: "review", findings: [], at: at(81), ...more } }); }), [11, 70], "still waiting");
+  assert.deepEqual(askedTwice(mac, (task, at, ended) => { task.results.reviewer = ended("reviewer", "approve", 20); task.answers = []; Object.assign(task, { status: "waiting", question: { step: "review", leave: "hunter", why: "x", findings: [], at: at(31) } }); }), [21, 60], "about an agent, still waiting");
+});
+
+test("a question that waits now does not change the times of the steps before it", () => {
+  const mac = computer(createHub(memoryDrive()));
+  assert.deepEqual(askedTwice(mac, (task, at, ended) => {
+    task.history[0].results = [ended("dev", "approve", 3)]; task.answers = [{ step: "build", words: "fine", go: "on", approval: true, asked: at(6), at: at(10) }];
+    Object.assign(task, { status: "waiting", question: { step: "review", leave: "hunter", why: "x", findings: [], at: at(31) } });
+  }, 0), [3, 7]);
 });

@@ -13,7 +13,8 @@ const MAIN = "the coding agent";
 const capital = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
 const whole = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
 const label = ({ id }) => id.toUpperCase();
-const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, LONGEST).trim();
+/** Words in one line, and not too many. */
+export const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, LONGEST).trim();
 const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits)); return at < 0 ? 0 : at; };
 const conditional = ({ when }) => Boolean(when.technologies || when.globs);
 
@@ -120,6 +121,8 @@ export function callAgent(task, name, why) {
   if (!clean(why)) throw new Error('Say why, in a few words: toscanini task call "<agent>" "<why>"');
   const wanted = String(name ?? "").toLowerCase().replaceAll("_", "-").replace(/^toscanini-/, ""), found = agentsIn(task.flow).filter((agent) => !agent.edits && fitsType(agent, task) && [agent.id, agent.name.toLowerCase()].includes(wanted));
   if (!found.length) throw new Error(`"${name ?? ""}" cannot be called. An agent that changes code, or that is off for this type of work, only joins by itself. Who can be called: ${[...new Set(agentsIn(task.flow).filter((agent) => !agent.edits && conditional(agent) && fitsType(agent, task)).map((agent) => agent.name))].join(", ") || "nobody"}`);
+  // The person decided it for the whole task, so nobody brings them back.
+  if (found.every((agent) => task.left?.some((one) => one.agent === agent.id))) throw new Error(`The person left ${found[0].name} out of this task, so it cannot be called.`);
   const open = task.flow.steps.slice(task.at).flatMap((step) => step.agents);
   if (!found.some((agent) => open.includes(agent))) throw new Error(`${found[0].name} works in ${task.flow.steps.find((step) => step.agents.includes(found[0]))?.name}, which already ended, so it cannot join anymore. Tell the person: they can ask for it.`);
   task.calls = [...(task.calls ?? []), { agents: found.map((agent) => agent.id), why: clean(why), by: MAIN, agent: "" }];

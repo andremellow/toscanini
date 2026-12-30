@@ -596,3 +596,36 @@ test("nobody beside who writes the code is asked to check a no, and an open task
   old.files("README.md"); old.put("README.md", "x");
   assert.deepEqual(called(old.work("dev")), ["php", "swift"]);
 });
+
+test("when the person leaves out who is asked, the next one is, or nobody confirmed it", () => {
+  const flow = () => { const all = full(); all.steps[0].agents.push(agent("second")); all.steps[3].agents.push(agent("other", back)); return all; };
+  const without = (here, id) => { here.ok("task", "without", id, "cannot start", "--session", "s1"); return here.answers("yes", "--go-on"); };
+  const here = begun(flow()); without(here, "clerk");
+  assert.match(here.brief("second"), /SCREENS: YES, NO or NOT SURE/);
+  here.says("second", `SCREENS: NO - only a text.${OK}`); here.next(); here.says("architect"); here.next(); here.files("relay/app/A.php"); here.put("relay/app/A.php", "x"); here.says("dev"); here.next();
+  without(here, "coder");
+  assert.match(here.brief("guard"), /Check this in the code too/);
+  // The ones that are left had already ended, so nobody was asked.
+  here.says("guard", `SCREENS: YES - a page.${OK}`); here.next();
+  assert.ok(here.task().joined.includes("look")); without(here, "look");
+  assert.ok(!here.task().joined.includes("look"));
+  here.tell("screens", "yes", "really");
+  assert.ok(!here.task().joined.includes("look"), "a yes to the subject does not bring back who the person left out");
+  for (let n = 0; n < 4 && here.now() !== "finished"; n += 1) here.work(...here.task().joined);
+  assert.match(here.report(), /look stayed out, left out by the person/); assert.doesNotMatch(here.report(), /look stayed out of review, but/);
+  const late = begun(flow()); late.says("clerk", `SCREENS: NO - only a text.${OK}`); late.says("second"); late.next(); late.says("architect"); late.next(); late.files("relay/app/A.php"); late.put("relay/app/A.php", "x"); late.says("dev"); late.next();
+  for (const id of ["guard", "other", "php"]) late.says(id);
+  late.next(); without(late, "coder");
+  for (let n = 0; n < 3 && late.task().status === "open"; n += 1) late.work(...late.task().joined);
+  assert.match(late.report(), /Nobody who read the code confirmed that no screens change/);
+});
+
+test("who the person left out stays out for that reason, also when somebody then says no to the subject", () => {
+  const flow = full(); flow.steps[1].agents[0].onReject = "step:spec"; const here = begun(flow);
+  here.says("clerk", `SCREENS: NO - only a text.\nCALL: designer - the text is long.${OK}`); assert.deepEqual(called(here.next()), ["architect", "designer"]);
+  here.ok("task", "without", "designer", "cannot start", "--session", "s1"); here.answers("yes", "--go-on");
+  here.says("architect", "Not clear.\nVERDICT: REJECT"); here.next();
+  // This time nobody calls it.
+  here.says("clerk", `SCREENS: NO - only a text.${OK}`); here.next(); here.says("architect");
+  assert.deepEqual(here.task().out, [{ agent: "designer", why: "left out by the person" }]);
+});
