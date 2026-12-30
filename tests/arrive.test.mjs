@@ -246,6 +246,42 @@ test("13: a second clone of one origin is no second project, and two projects of
   assert.notEqual(origin("https://gitlab.com/ana/shop"), origin("https://github.com/ana/shop"));
 });
 
+test("13: two repositories on one host with another port are two projects, each with its own flow", () => {
+  const here = computer(), one = here.repository("one"), two = here.repository("two", flowOf("Other", "Other."));
+  here.git(one, "remote", "add", "origin", "ssh://git@host:2222/srv/team.git"); here.git(two, "remote", "add", "origin", "ssh://git@host:3333/srv/team.git");
+  const both = { flows: ["Other*", "Theirs*"], projects: ["one: Theirs", "two: Other"] };
+  here.task(one); here.task(two);
+  assert.deepEqual([here.shows(), here.changed(one), here.changed(two)], [both, "", ""]);
+  // The next task installs the agents of the flow, as in any project, and changes nothing that is committed.
+  here.task(two);
+  assert.deepEqual([here.shows(), here.git(two, "diff", "HEAD", "--name-only")], [both, ""]);
+});
+
+test("13: a known project is still the same one after its remote changes port", () => {
+  const here = computer(), root = here.repository();
+  here.git(root, "remote", "add", "origin", "ssh://git@host:2222/srv/team.git"); here.task(root);
+  const { id } = here.project(root);
+  here.git(root, "remote", "set-url", "origin", "ssh://git@host:3333/srv/team.git"); here.task(root);
+  assert.equal(here.project(root).id, id);
+  assert.deepEqual(here.shows(), { flows: ["Theirs*"], projects: ["shop: Theirs"] });
+});
+
+test("13: the ways to write one address are the same, and what can be another repository is not", () => {
+  const here = computer(), root = here.repository();
+  here.git(root, "remote", "add", "origin", "x");
+  const origin = (url) => { here.git(root, "remote", "set-url", "origin", url); return originOf(root); };
+  const same = (...urls) => { for (const url of urls) assert.equal(origin(url), origin(urls[0]), `${url} is ${urls[0]}`); };
+  const different = (...urls) => { const seen = new Map(); for (const url of urls) { const from = origin(url); assert.ok(!seen.has(from), `${url} is not ${seen.get(from)}`); seen.set(from, url); } };
+  same("git@github.com:Ana/Shop.git", "github.com:ana/shop", "org-1@github.com:ana/shop", "ssh://git@github.com:22/ana/shop.git", "https://ana:x@github.com/ana/shop", "https://github.com:443/ana/shop/", "HTTPS://GitHub.com/ana/shop.git/");
+  same("git@host:srv/team.git", "git@host:/srv/team", "host:srv/team", "ssh://git@host/srv/team", "ssh://git@HOST:22/srv/team.git/", "git+ssh://git@host/srv/team", "ssh+git://git@host:22/srv/team", "https://host/srv/team.git", "https://ana:x@host:443/srv/team", "http://host:80/srv/team", "git://host:9418/srv/team");
+  different("ssh://git@host/srv/team", "ssh://git@host:2222/srv/team", "ssh://git@host:3333/srv/team", "git@host:2222/srv/team");
+  different("https://host/srv/team", "https://host:8443/srv/team", "ssh://git@host:443/srv/team");
+  different("git@host:srv/Team", "git@host:srv/team");
+  different("https://host/srv/Team", "https://host/srv/team");
+  different("ana@host:x", "bob@host:x", "git@host:x");
+  different("ssh://ana@host/x", "ssh://bob@host/x", "ssh://git@host/x");
+});
+
 test("14: with a project of that name from another computer nothing is made or connected, and the task says to run init", () => {
   const here = computer(), root = here.repository(), first = here.studio((store) => store.useProject({ path: mkdtempSync(join(here.top, "first-")), name: "Shop" }));
   // What a sync leaves on the second computer: the project, without a folder.
