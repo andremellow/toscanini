@@ -5,7 +5,7 @@ import complete from "../data/default-flow.json";
 import small from "../data/small-team-flow.json";
 import community from "../data/community-flows.json";
 import { labelsOf } from "./labels";
-import { insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { chooseFlow, follows, leftBehind, live, moveMain, oneFlow, placeHref, placeName, runs, theirFlows, usesOf, viewFor, views, whoUses, withPlace, insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Changes, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -457,6 +457,118 @@ describe("a flow only for one project", () => {
   it("counts its skills once, in its project or on its own", () => {
     const places = new Set(skillsInUse([], flows, projects).flatMap(({ by }) => by.map(({ href }) => href)));
     expect([...places].toSorted()).toEqual(["#/flow/all", "#/flow/arrived", "#/project/p"]);
+  });
+});
+
+describe("one flow for each type of work", () => {
+  const saved = (id: string, value = flow, owner = ""): SavedFlow => ({ ...bare(value), id, rev: 1, name: id, project: owner });
+  const main = saved("Main"), hunt = saved("Bug hunt", patchAgent(flow, "developer", { instructions: "Hunt it." })), solo = saved("Solo", patchAgent(flow, "developer", { name: "Solo" }), "shop"), flows = [main, hunt, solo];
+  const shop: Project = { ...project(main, main), id: "shop", name: "shop", flow: "Main", base: bare(main) };
+  const others = (given: Project) => given.others?.map((place) => [place.flow, ...place.types]), changes = (many: number): Changes => ({ agents: Object.fromEntries(agentsOf(flow).slice(0, many).map(({ id }) => [id, { about: "Only here" }])), added: [] });
+  const changed = (given: Project, id: string, many: number) => withPlace(given, id, { base: views(given).find((view) => view.flow === id)!.base, changes: changes(many) });
+  const both = chooseFlow(chooseFlow(shop, "production-bug", hunt), "bug-fix", hunt), seen = (given: Project) => views(given).map((view) => [view.flow, view.main, view.work, view.types]);
+
+  it("situation 2: a project with one flow is one view, for all its types, with the ones that are off as they were", () => {
+    const off = { ...shop, types: ["feature", "bug-fix", "production-bug"] };
+    expect(seen(shop)).toEqual([["Main", true, null, null]]);
+    expect(seen(off)).toEqual([["Main", true, null, off.types]]);
+    expect([usedBy(main, [off]), placeName(views(off)[0]), placeHref(views(off)[0])]).toEqual(["Used by shop", "shop", "#/project/shop"]);
+  });
+  it("situation 4: two types that choose the same flow share it, in the order of the main flow, and the first use is what makes others", () => {
+    expect(others(both)).toEqual([["Bug hunt", "bug-fix", "production-bug"]]);
+    expect(seen(both)).toEqual([["Main", true, ["New feature", "Small fix"], ["feature", "small-fix"]], ["Bug hunt", false, ["Bug fix", "Production bug"], ["bug-fix", "production-bug"]]]);
+    expect("others" in chooseFlow(shop, "bug-fix", main)).toBe(false);
+    expect("others" in chooseFlow(shop, "bug-fix", null)).toBe(false);
+    const joined = chooseFlow(changed(chooseFlow(shop, "bug-fix", hunt), "Bug hunt", 2), "production-bug", hunt);
+    expect([others(joined), countChanges(joined.others![0].changes)]).toEqual([[["Bug hunt", "bug-fix", "production-bug"]], 2]);
+    expect(findAgent(runs(viewFor(joined, "production-bug"), flows), "developer")!.instructions).toBe("Hunt it.");
+    expect([viewFor(joined, "feature").flow, viewFor(joined).flow]).toEqual(["Main", "Main"]);
+  });
+  it("turns a type off and on again, and says that others is empty after it had some", () => {
+    const off = chooseFlow(both, "bug-fix", null), back = chooseFlow(off, "bug-fix", solo);
+    expect([off.types, others(off)]).toEqual([["feature", "small-fix", "production-bug"], [["Bug hunt", "production-bug"]]]);
+    expect([back.types, others(back)]).toEqual([null, [["Solo", "bug-fix"], ["Bug hunt", "production-bug"]]]);
+    expect([oneFlow(off).types, oneFlow(off).others]).toEqual([null, []]);
+    const none = chooseFlow(chooseFlow(both, "bug-fix", main), "production-bug", main);
+    expect([none.types, none.others]).toEqual([null, []]);
+    expect(others(moveMain(both, hunt))).toEqual([]);
+  });
+  it("situation 6: asks only when a flow that was changed there leaves the project", () => {
+    const mine = changed(both, "Bug hunt", 2), left = (from: Project, to: Project) => leftBehind(from, to, flows), one = chooseFlow(mine, "bug-fix", main);
+    expect(left(mine, one)).toEqual([]);
+    expect(left(one, chooseFlow(one, "production-bug", main))).toEqual(["Bug hunt"]);
+    expect(left(one, chooseFlow(one, "production-bug", null))).toEqual(["Bug hunt"]);
+    expect([left(mine, oneFlow(mine)), left(both, oneFlow(both))]).toEqual([["Bug hunt"], []]);
+    const two = chooseFlow(changed(changed(both, "Bug hunt", 1), "Main", 1), "small-fix", solo);
+    expect(left(two, moveMain({ ...two, others: [] }, solo))).toEqual(["Main", "Bug hunt"]);
+    // A new flow that starts as a copy of what the project runs loses nothing.
+    const copy = { ...saved("Copy", runs(viewFor(mine, "bug-fix"), flows), "shop") };
+    expect(left(mine, chooseFlow(chooseFlow(mine, "bug-fix", copy), "production-bug", copy))).toEqual([]);
+  });
+  it("situation 38: the cards say who uses each flow, for which types, and link to what changed only there", () => {
+    const blog = changed({ ...shop, id: "blog", name: "blog" }, "Main", 3), web = { ...shop, id: "web", name: "web", base: patchAgent(flow, "developer", { about: "Before" }) }, all = [both, blog, web];
+    expect(whoUses(main, all)).toEqual({ note: "Used by web, and by shop for New feature and Small fix", changed: [{ name: "blog", href: "#/project/blog", text: ", with 3 changes only there" }] });
+    expect(whoUses(hunt, all)).toEqual({ note: "Used by shop for Bug fix and Production bug", changed: [] });
+    expect(whoUses(hunt, [chooseFlow(changed(both, "Bug hunt", 1), "production-bug", main)])).toEqual({ note: "", changed: [{ name: "shop", href: "#/project/shop/Bug hunt", text: " for Bug fix, with 1 change only there" }] });
+    expect([whoUses(solo, all).note, whoUses(solo, [chooseFlow(both, "bug-fix", solo)]).note]).toEqual(["Only for shop, not in use", "Only for shop, for Bug fix"]);
+    expect(whoUses(saved("New"), all)).toEqual({ note: "No project uses it yet", changed: [] });
+    const every = ["feature", "small-fix", "bug-fix", "production-bug"].reduce((now, type) => chooseFlow(now, type, hunt), shop);
+    expect([usedBy(main, [every]), usedBy(hunt, [every]), placeName(views(every)[0])]).toEqual(["Main flow of shop, for no type now", "Used by shop", "shop, main flow"]);
+    expect(usedBy(hunt, all)).toBe("Used by shop for Bug fix and Production bug");
+    // The link opens that flow of the project, and one that the project left opens the main one.
+    const at = (page: string, id: string, place = "") => { const found = opened({ page, id, place }, flows, all); return [found.project?.id, found.flow.id, found.project?.work]; };
+    expect([at("project", "shop", "Bug hunt"), at("project", "shop"), at("project", "blog", "Bug hunt")]).toEqual([["shop", "Bug hunt", ["Bug fix", "Production bug"]], ["shop", "Main", ["New feature", "Small fix"]], ["blog", "Main", null]]);
+    expect(flowHref(solo, [chooseFlow(both, "bug-fix", solo)])).toBe("#/project/shop/Solo");
+  });
+  it("situation 39: names the project of a flow that serves only one type", () => {
+    expect(usesOf(hunt, [chooseFlow(shop, "bug-fix", hunt)]).map(({ name }) => name)).toEqual(["shop"]);
+  });
+  it("situation 40: what changes in the flow of some types goes back to that flow and to nothing else", () => {
+    const [, view] = views(both), edited = { ...view, changes: changes(1) }, next = withPlace(both, view.flow, edited);
+    expect({ ...next, others: both.others }).toEqual(both);
+    expect(next.others).toEqual([{ ...both.others![0], changes: changes(1) }]);
+    expect(withPlace(next, view.flow, view)).toEqual(both);
+    const newer = saved("Bug hunt", patchAgent(hunt, "qa", { about: "New" })), late = views(next)[1], updated = withPlace(next, view.flow, { ...late, ...follow(late, newer) });
+    expect([isBehind(late, newer), isBehind(views(updated)[1], newer), isBehind(views(updated)[0], main)]).toEqual([true, false, false]);
+    expect([updated.types, updated.flow, others(updated), countChanges(updated.others![0].changes)]).toEqual([null, "Main", [["Bug hunt", "bug-fix", "production-bug"]], 1]);
+  });
+  it("situation 10: a type that the main flow lost has no row, and taking the update back brings it and its flow back", () => {
+    const less = saved("Main", removeType(main, "bug-fix")), [view] = views(both), next = withPlace(both, "Main", { ...view, ...follow(view, less) });
+    expect(seen(next).map(([id, , work]) => [id, work])).toEqual([["Main", ["New feature", "Small fix"]], ["Bug hunt", ["Production bug"]]]);
+    expect(withPlace(next, "Main", view)).toEqual(both);
+  });
+  it("follows each edit of a flow made only for the project, also in its types", () => {
+    const own = { ...moveMain(shop, solo) }, more = { ...solo, ...addType(solo, "Refactor") };
+    expect(views(live(own, [more]))[0].base.types.map(({ id }) => id)).toContain("refactor");
+    expect(live(both, flows)).toBe(both);
+    const type = chooseFlow(both, "bug-fix", solo), edited = { ...solo, ...patchAgent(solo, "qa", { about: "Now" }) };
+    expect(findAgent(viewFor(live(type, [main, hunt, edited]), "bug-fix").base, "qa")!.about).toBe("Now");
+  });
+  it("situation 41: counts a teammate and a skill that only the flow of some types has, and links to it", () => {
+    const skill: SkillRef = { id: "trace", title: "Trace", source: "catalog" }, ana: Member = { ...findAgent(flow, "developer")!, id: "ana", rev: 1, name: "Ana", ...withSkills([{ skill, for: "" }]) };
+    const team = saved("Bug hunt", patchAgent(flow, "developer", asMember(ana))), mine = chooseFlow(shop, "bug-fix", team), all = [main, team];
+    expect(worksIn("ana", all, [mine, { ...shop, id: "blog" }]).projects.map(placeHref)).toEqual(["#/project/shop/Bug hunt"]);
+    const every = ["feature", "small-fix", "bug-fix", "production-bug"].reduce((now, type) => chooseFlow(now, type, main), { ...moveMain(shop, team) });
+    expect(worksIn("ana", all, [every]).projects).toEqual([]);
+    const other: SkillRef = { id: "dig", title: "Dig", source: "catalog" }, view = viewFor(mine, "bug-fix"), dug = withPlace(mine, view.flow, { base: view.base, changes: { agents: { qa: { ...withSkills([{ skill: other, for: "" }]) } }, added: [] } });
+    expect(skillsInUse([ana], all, [dug]).find((item) => item.skill.id === "dig")?.by.map(({ href }) => href)).toEqual(["#/project/shop/Bug hunt"]);
+    expect(takenAway(dug, all)).toBe("What you changed in the flow only for it goes with it.");
+    expect(follows(dug, "Bug hunt")).toBe(true);
+  });
+  it("situation 42: the request to validate names the types and the files of that flow, and with one flow it is the same as before", () => {
+    const [first, second] = views(both), one = views(shop)[0], text = validationRequest(flow, second);
+    expect(text).toContain("for the project shop, where it runs for Bug fix and Production bug, and other types of work have another flow.");
+    expect(text).toContain("with `.toscanini/flows/types.json`, in the flow of `bug-fix` and `production-bug`.");
+    expect(text).toContain("`.toscanini/flows/skills`");
+    expect(text).not.toMatch(/`\.toscanini\/(flow\.json|skills)`/);
+    expect(validationRequest(flow, first)).toContain("where it runs for New feature and Small fix");
+    expect(validationRequest(flow, first)).toContain("with `.toscanini/flow.json`.");
+    expect(validationRequest(flow, one)).toBe(validationRequest(flow, { name: shop.name, path: shop.path, areas: shop.areas }));
+  });
+  it("says every flow that a repository runs", () => {
+    const type = (id: string, name: string) => ({ id, name }), none = { flow: "", flowRev: 0 }, said = (flows: Parameters<typeof theirFlows>[0]["flows"]) => theirFlows({ name: "Toscanini Flow", ...none, flows }).map((one) => one.before + one.name + one.after).join("");
+    expect([said([]), said([{ name: "Bug hunt", ...none, types: [type("bug-fix", "Bug fix")] }])]).toEqual(["Toscanini Flow", "Toscanini Flow, and Bug hunt for Bug fix"]);
+    expect(said([{ name: "Tiny", ...none, types: [type("small-fix", "Small fix")] }, { name: "Bug hunt", ...none, types: [type("bug-fix", "Bug fix"), type("production-bug", "Production bug")] }])).toBe("Toscanini Flow, Tiny for Small fix, and Bug hunt for Bug fix and Production bug");
   });
 });
 

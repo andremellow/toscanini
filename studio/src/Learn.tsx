@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Decision, PastTask, PastTaskDetail, State, Suggestion } from "./api";
-import { findAgent, runs } from "./model";
+import { findAgent, runs, viewFor } from "./model";
 import { Face, messageOf, Problem } from "./ui";
 
 // What a task can teach: the lessons the coding agent suggested, and the choice of the person about each one.
@@ -19,10 +19,10 @@ export function whatToLearn(detail: PastTaskDetail, all: Suggestion[]): { items:
   const over = detail.status === "finished" || detail.status === "cancelled", rejected = detail.visits.some((visit) => visit.agents.some(({ verdict }) => verdict === "reject"));
   return !detail.learn && over && rejected ? { items, text: "No suggestions here. They stay on the computer where they were made, and can be made while its record is still there." } : null;
 }
-/** The agent as it is in the flow the project runs now. */
-function agentNow({ projects, flows }: Pick<State, "projects" | "flows">, { project: id, agent }: Suggestion) {
+/** The agent as it is in the flow that the project runs now for the type of work of the task. */
+function agentNow({ projects, flows }: Pick<State, "projects" | "flows">, { project: id, type, agent }: Suggestion) {
   const project = projects.find((item) => item.id === id);
-  return project && findAgent(runs(project, flows), agent);
+  return project && findAgent(runs(viewFor(project, type), flows), agent);
 }
 /** Who would learn it: the agent may have joined the team, or left the flow, since the task ran. */
 export function learner(state: Pick<State, "projects" | "flows" | "members">, item: Suggestion): "teammate" | "joins" | "gone" {

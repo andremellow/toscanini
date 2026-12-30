@@ -6,7 +6,7 @@ import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, isBehind, joining, joinSteps, listed, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, opened, usedBy, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, follows, isBehind, joining, joinSteps, listed, live, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, placeHref, placeName, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, opened, usedBy, usesOf, views, withPlace, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task, type View } from "./model";
 import { History, TextsNotice } from "./History";
 import { decideInOrder } from "./Learn";
 import { Projects } from "./Projects";
@@ -16,8 +16,8 @@ import { StepPanel } from "./StepPanel";
 import { TypeDialog } from "./TypeDialog";
 import { Face, Icon, messageOf, SaveState, usePhone, type Saving } from "./ui";
 
-/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills/<skill>, #/flow/<id>, #/project/<id>, #/history/<project>/<task> */
-type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; task: string };
+/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills/<skill>, #/flow/<id>, #/project/<id>, #/project/<id>/<flow of some types>, #/history/<project>/<task> */
+type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; /** What comes after the id. */ task: string };
 function readRoute(): Route {
   const [, page, id = "", task = ""] = location.hash.split("/");
   return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" || page === "history" ? { page, id, task } : { page: "projects", id: "", task: "" };
@@ -30,7 +30,7 @@ const LISTS = { flow: "flows", project: "projects", member: "members" } as const
 type Kind = keyof typeof LISTS;
 type Item = SavedFlow | Project | Member;
 /** What comes from Studio has each teammate once. On screen every agent shows who they are. */
-const withMembers = (now: State, members: Member[]): State => ({ ...now, members, flows: now.flows.map((flow) => dress(flow, members)), projects: now.projects.map((project) => dressProject(project, members)) });
+const withMembers = (now: State, members: Member[]): State => ({ ...now, members, flows: now.flows.map((flow) => dress(flow, members)), projects: now.projects.map((project) => dressProject(live(project, now.flows), members)) });
 const send = (kind: Kind, item: Item) => (kind === "flow" ? api.saveFlow(item.id, item.rev, bare(item as SavedFlow)) : kind === "project" ? api.saveProject(item as Project) : api.saveMember(item as Member));
 
 const AUTO = "toscanini.autosave"; // each browser remembers its own choice
@@ -155,8 +155,12 @@ export function App() {
     addEventListener("beforeunload", leave);
     return () => removeEventListener("beforeunload", leave);
   }, [flush]);
-  const saveFlow = useCallback((id: string, flow: Flow) => { put((now) => ({ ...now, flows: now.flows.map((other) => (other.id === id ? { ...other, ...dress(flow, now.members) } : other)) })); save(`flow:${id}`); }, [put, save]);
+  const saveFlow = useCallback((id: string, flow: Flow) => { put((now) => { const flows = now.flows.map((other) => (other.id === id ? { ...other, ...dress(flow, now.members) } : other)); return { ...now, flows, projects: now.projects.map((project) => live(project, flows)) }; }); save(`flow:${id}`); }, [put, save]);
   const saveProject = useCallback((project: Project) => { put((now) => ({ ...now, projects: now.projects.map((other) => (other.id === project.id ? { ...dressProject(project, now.members), rev: other.rev } : other)) })); save(`project:${project.id}`); }, [put, save]);
+  /** Always over the project as it is now: whoever asks may have waited for an answer, and something else changed meanwhile. */
+  const editProject = useCallback((id: string, change: (project: Project) => Project) => { const now = latest.current?.projects.find((other) => other.id === id); if (now) saveProject(change(now)); }, [saveProject]);
+  /** Only the text of that flow comes from its page. */
+  const saveView = useCallback((view: View) => editProject(view.id, (now) => (follows(now, view.flow) ? withPlace(now, view.flow, view) : now)), [editProject]);
   const putLesson = (lesson: Lesson) => { touched.current.touch(`lesson:${lesson.id}`); put((now) => ({ ...now, lessons: [...now.lessons.filter((other) => other.id !== lesson.id), lesson].sort((a, b) => a.addedAt.localeCompare(b.addedAt)) })); };
   /** Before something that also changes what may be edited here, what is still on its way goes first. False when it could not go. */
   const settle = async () => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); return !queue.current.dirty.size; };
@@ -190,7 +194,7 @@ export function App() {
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };
 
   if (!state) return <main className="page">{problem ? <><h1>Studio could not open</h1><p className="problem">{problem}</p><button className="solid" onClick={load}>Try again</button></> : <p className="quiet">Opening…</p>}</main>;
-  const { project, flow } = opened(route, state.flows, state.projects);
+  const { project, flow } = opened({ ...route, place: route.task }, state.flows, state.projects);
   const onFlow = route.page === "flow" || !!project, tab = project ? "projects" : onFlow ? "flows" : route.page === "project" ? "projects" : route.page;
   const go = (hash: string) => { location.hash = hash; };
   return (
@@ -209,14 +213,14 @@ export function App() {
       {problem && <div className="bar bad" role="alert"><span>{problem}</span>{clash ? <><button type="button" className="outline" onClick={keepMine}>Keep mine</button><button type="button" className="outline" onClick={discard}>Use the other one</button></> : <><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></>}</div>}
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
-      {onFlow && flow ? <FlowPage key={project?.id ?? flow.id} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onProject={saveProject} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} decide={decide} /> : <Projects state={state} settle={settle} reload={load} onProject={saveProject} />}
+      {onFlow && flow ? <FlowPage key={`${project?.id ?? ""}/${flow.id}`} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onView={saveView} reload={load} go={go} />
+        : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} decide={decide} /> : <Projects state={state} settle={settle} reload={load} onProject={editProject} />}
     </>
   );
 }
 
-type PageProps = { version: number; team: TeamActions; saving: Saving; state: State; flow: SavedFlow; project: Project | null; onFlow: (id: string, flow: Flow) => void; onProject: (project: Project) => void; reload: () => Promise<void>; go: (hash: string) => void };
-function FlowPage({ version, team, saving, state, flow, project: home, onFlow, onProject, reload, go }: PageProps) {
+type PageProps = { version: number; team: TeamActions; saving: Saving; state: State; flow: SavedFlow; project: View | null; onFlow: (id: string, flow: Flow) => void; onView: (view: View) => void; reload: () => Promise<void>; go: (hash: string) => void };
+function FlowPage({ version, team, saving, state, flow, project: home, onFlow, onView, reload, go }: PageProps) {
   // A flow made only for one project is edited as it is, so there is nothing to compare it with.
   const project = flow.project ? null : home;
   const Drawing = usePhone() ? Column : Canvas;
@@ -230,7 +234,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const [typeDialog, setTypeDialog] = useState<"" | "new" | "edit">("");
   const [sample, setSample] = useState<Sample | null>(null);
   const [running, setRunning] = useState(-1);
-  const [past, setPast] = useState<(Flow | Project)[]>([]);
+  const [past, setPast] = useState<(Flow | View)[]>([]);
 
   useEffect(() => { setPast([]); }, [version]);
 
@@ -251,7 +255,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const chosen = findAgent(doc, selected) ?? null;
 
   const lastEdit = useRef({ at: 0, id: "" });
-  const store = (next: Flow | Project, remember = true) => {
+  const store = (next: Flow | View, remember = true) => {
     const before = current.current.project ?? current.current.doc;
     // Typing is one step back, not one per letter.
     const typing = document.activeElement?.matches("input:not([type=checkbox]), textarea") ? document.activeElement.getAttribute("aria-label") ?? document.activeElement.id : "";
@@ -259,7 +263,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
     lastEdit.current = { at: Date.now(), id: typing };
     if (remember && !merge) setPast((list) => [...list.slice(-49), before]);
     setRunning(-1);
-    if (current.current.project) onProject(next as Project); else onFlow(flow.id, next as Flow);
+    if (current.current.project) onView(next as View); else onFlow(flow.id, next as Flow);
   };
   const edit = (change: (now: Flow) => Flow) => {
     const { doc: now, project: mine } = current.current;
@@ -277,7 +281,7 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
     return () => clearTimeout(next);
   }, [running, doc]);
 
-  const followers = state.projects.filter((other) => other.flow === flow.id), shared = sharedFlows(state.flows);
+  const followers = usesOf(flow, state.projects), shared = sharedFlows(state.flows);
   const behind = followers.filter((other) => isBehind(other, flow));
   const late = project && isBehind(project, flow);
   const count = project ? countChanges(project.changes) : 0;
@@ -286,17 +290,17 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
   const step = doc.steps[running];
   const caption = running < 0 ? "" : step ? `${step.name}: ${listed(joining(step, task).map((agent) => agent.name)) || (step.agents.length || !step.approval ? "nobody for this task" : "")}${step.approval && (joining(step, task).length || !step.agents.length) ? `${step.agents.length ? ", then it" : "it"} waits for your OK` : ""}` : "Ready for the PR";
   const look = [...notes(doc), ...techNotes(doc, home ? areas : null, state.catalog.skills)], twins = repeated(doc), open = doc.steps.find((item) => item.id === stepId);
-  const techs = home ? areas : techsOf(doc);
+  const techs = home ? areas : techsOf(doc), name = !project ? flow.name : `${project.name} ${project.main ? "flow" : flow.name}`;
 
   return (
     <main className={chosen || open ? "flow with-panel" : "flow"}>
       <div className="desk">
         <div className="tools">
           <label className="which"><Face face={doc.icon} color={doc.color} size={30} />
-            <select aria-label="Which flow" value={home ? `project/${home.id}` : `flow/${flow.id}`} onChange={(event) => go(`#/${event.target.value}`)}>
-              {flow.project && !home && <option value={`flow/${flow.id}`}>{flow.name}</option>}
-              <optgroup label="Flows">{shared.map((other) => <option key={other.id} value={`flow/${other.id}`}>{other.name}</option>)}</optgroup>
-              {state.projects.length > 0 && <optgroup label="Projects">{state.projects.map((other) => <option key={other.id} value={`project/${other.id}`}>{other.name}</option>)}</optgroup>}
+            <select aria-label="Which flow" value={home ? placeHref(home) : `#/flow/${flow.id}`} onChange={(event) => go(event.target.value)}>
+              {flow.project && !home && <option value={`#/flow/${flow.id}`}>{flow.name}</option>}
+              <optgroup label="Flows">{shared.map((other) => <option key={other.id} value={`#/flow/${other.id}`}>{other.name}</option>)}</optgroup>
+              {state.projects.length > 0 && <optgroup label="Projects">{state.projects.flatMap(views).map((other) => <option key={placeHref(other)} value={placeHref(other)}>{placeName(other)}</option>)}</optgroup>}
             </select></label>
           {!project && <button type="button" className="outline" onClick={() => setDialog("settings")}>Name and icon</button>}
           {home && areas.map((id) => <Tech key={id} id={id} />)}
@@ -350,9 +354,9 @@ function FlowPage({ version, team, saving, state, flow, project: home, onFlow, o
         onDelete={() => { if (type) edit((now) => removeType(now, type.id)); setTypeId(""); setTypeDialog(""); }} />}
       {adding && <AddAgent type={sample ? null : type} state={state} flow={doc} where={adding} technologies={techs} onClose={() => setAdding(null)} onEmpty={(gap, name) => { edit((now) => addStep(now, gap, name)); setAdding(null); }} onDone={(next, id) => { edit(() => next); setAdding(null); setSelected(id); }} />}
       {dialog === "settings" && <FlowSettings flow={doc} users={followers.map((other) => other.name)} last={!flow.project && shared.length === 1} onClose={() => setDialog("")} onEdit={(patch) => edit((now) => ({ ...now, ...patch }))} onDelete={async () => { await api.removeFlow(flow.id); go("#/flows"); await reload(); }} />}
-      {dialog === "apply" && <ApplyDialog flow={flow} projects={behind} onClose={() => setDialog("")} onApply={(ids) => { behind.filter((other) => ids.includes(other.id)).forEach((other) => onProject({ ...other, ...follow(other, flow) })); setDialog(""); }} />}
-      {dialog === "validate" && <ValidateDialog flow={doc} home={home} name={project ? `${project.name} flow` : flow.name} onClose={() => setDialog("")} />}
-      {dialog === "publish" && <PublishDialog flow={doc} members={state.members} name={project ? `${project.name} flow` : flow.name} onClose={() => setDialog("")} />}
+      {dialog === "apply" && <ApplyDialog flow={flow} projects={behind} onClose={() => setDialog("")} onApply={(ids) => { behind.filter((other) => ids.includes(other.id)).forEach((other) => onView({ ...other, ...follow(other, flow) })); setDialog(""); }} />}
+      {dialog === "validate" && <ValidateDialog flow={doc} home={home} name={name} onClose={() => setDialog("")} />}
+      {dialog === "publish" && <PublishDialog flow={doc} members={state.members} name={name} onClose={() => setDialog("")} />}
     </main>
   );
 }

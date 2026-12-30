@@ -2,7 +2,7 @@ import { useState } from "react";
 import { refOf } from "./AddAgent";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
-import { agentsOf, asMember, COLORS, eachOnce, flowHref, listed, newAgent, patchAgent, sharedFlows, skillsOf, worksIn, type Agent, type Flow, type Member, type SavedFlow, type Skill } from "./model";
+import { agentsOf, asMember, COLORS, eachOnce, flowHref, listed, newAgent, patchAgent, placeHref, sharedFlows, skillsOf, worksIn, type Agent, type Flow, type Member, type SavedFlow, type Skill } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
 import { Chosen, SkillPicker } from "./SkillPicker";
@@ -52,7 +52,7 @@ function Teammate({ state, member, team, saving, go }: { state: State; member: M
         <SkillBox state={state} who={member} onChange={edit} />
         <div className="works"><p>Works in</p>
           {posts.length ? <ul>{posts.map(({ flow, steps }) => <li key={flow.id}><a href={flowHref(flow, state.projects)}>{flow.name}</a>, {steps.length ? listed(steps) : "on the bench"}</li>)}</ul> : <p>No flow yet. Open a flow, press + and pick {member.name} from your team.</p>}
-          {projects.length > 0 && <p>For {projects.map((project, at) => <span key={project.id}>{at > 0 && (at === projects.length - 1 ? " and " : ", ")}<a href={`#/project/${project.id}`}>{project.name}</a></span>)}.</p>}</div>
+          {projects.length > 0 && <p>For {projects.map((project, at) => <span key={project.id}>{at > 0 && (at === projects.length - 1 ? " and " : ", ")}<a href={placeHref(project)}>{project.name}</a></span>)}.</p>}</div>
         <div className="moves"><button type="button" onClick={() => { const { id: _, rev: __, ...copy } = member; run(team.add({ ...copy, name: `${member.name.slice(0, 55)} copy` }).then((made) => go(`#/team/${made.id}`))); }} title="Another teammate, who starts the same and learns on their own">Copy</button><button type="button" onClick={() => setLeaving(true)}>Delete</button></div>
         {problem && <p className="hint wrong" role="alert">{problem}</p>}
       </div>

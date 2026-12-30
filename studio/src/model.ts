@@ -1,6 +1,6 @@
-import { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withSkills, withSuggestion, type Following, type Suggestion } from "../../scripts/studio/changes.mjs";
+import { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents, personOf, placesOf, REST, skillKey, skillsFor, skillsOf, suggestions, tidyPlaces, whole, withPlace, withSkills, withSuggestion, type Following, type Place as FlowPlace, type Suggestion } from "../../scripts/studio/changes.mjs";
 
-export { applyChanges, apart, dress, dressProject, eachOnce, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withSkills, withSuggestion, type Following, type Suggestion };
+export { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withPlace, withSkills, withSuggestion, type Following, type Suggestion };
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
 export type Skill = SkillRef & { about: string; project?: string; projectName?: string };
 /** One of the community. No technology means it helps with any of them. */
@@ -62,7 +62,10 @@ export type Layout = { steps: (Omit<Step, "agents"> & { agents: string[] })[]; b
 export type Changes = { agents: Record<string, Partial<Agent>>; added: Agent[]; layout?: Layout };
 /** `types` lists the types of work the project uses, or null for all of them. */
 export type FolderTests = { dir: string; command: string };
-export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; /** How the tests of each folder run, as the coding agent said or the person wrote. An empty command says there are none. Nobody said it yet when this is not here. */ tests?: FolderTests[]; types: string[] | null; flow: string; base: Flow; changes: Changes; around?: boolean };
+export type Project = { id: string; rev: number; name: string; path: string; areas: Area[]; /** How the tests of each folder run, as the coding agent said or the person wrote. An empty command says there are none. Nobody said it yet when this is not here. */ tests?: FolderTests[]; types: string[] | null; flow: string; base: Flow; changes: Changes; /** The flows that only some types of work use, each with its types. The others use the main one, in `flow`. */ others?: FlowPlace[]; around?: boolean };
+/** One flow of a project, seen as a project that has only that one. `main` is false for the flow of some types, and `work` names the types that
+    use it, or is null when all do. What changes in it goes back with withPlace, and it is never saved as the project. */
+export type View = Omit<Project, "others"> & { main: boolean; work: string[] | null };
 
 /** Only names and logos that are ready. Any other name works the same: nothing depends on being here. */
 export const TECHNOLOGIES: Record<string, string> = {
@@ -205,13 +208,13 @@ export function skillsInUse(members: Member[], flows: SavedFlow[], projects: Pro
   for (const member of members) add(member, { name: member.name, where: "Team", href: `#/team/${member.id}` });
   const inside = (flow: Flow, where: string, href: string, counts: (agent: Agent) => boolean = () => true) => { for (const agent of agentsOf(flow)) if (!agent.member && counts(agent)) add(agent, { name: agent.name, where, href }); };
   // A flow of a project that runs another one is on its own too.
-  for (const flow of flows.filter((flow) => !flow.project || !usersOf(flow, projects).length)) inside(flow, flow.name, `#/flow/${flow.id}`);
-  for (const project of projects) {
+  for (const flow of flows.filter((flow) => !flow.project || !usesOf(flow, projects).length)) inside(flow, flow.name, `#/flow/${flow.id}`);
+  for (const project of projects.flatMap(views)) {
     const flow = flows.find((other) => other.id === project.flow), mine = [...Object.keys(project.changes.agents), ...project.changes.added.map(({ id }) => id)];
     const keys = (agent: Agent) => skillsOf(agent).map(({ skill }) => skillKey(skill));
     // What it takes from a shared flow is already there. What it changes is its own, and so is what the shared flow changed
     // since: until the project takes the new version, its agents follow the skills of the one it has.
-    inside(runs(project, flows), project.name, `#/project/${project.id}`, (agent) => {
+    inside(runs(project, flows), project.name, placeHref(project), (agent) => {
       const shared = flow && flow.project !== project.id && findAgent(flow, agent.id);
       return !shared || shared.member !== agent.member || mine.includes(agent.id) || !same(keys(agent), keys(shared));
     });
@@ -301,7 +304,7 @@ export function techNotes(flow: Flow, technologies: string[] | null, catalog: Pi
 const onReject = (flow: Flow, agent: Agent) => { const to = rejectStep(flow, agent); return to ? `goes back to ${to.name}` : agent.onReject === "warn" ? "only warns" : "asks me"; };
 /** What the person gives to their own coding agent so it judges the flow. Toscanini asks no AI, and what comes back changes nothing by itself.
     The texts of the agents stay out, because the agent reads them in the project. */
-export function validationRequest(flow: Flow, home: Pick<Project, "name" | "path" | "areas"> | null) {
+export function validationRequest(flow: Flow, home: (Pick<Project, "name" | "path" | "areas"> & Partial<Pick<View, "types" | "main" | "work">>) | null) {
   const line = (text: string) => text.replace(/\s+/g, " ").trim();
   const agentLine = (step: Step) => (agent: Agent) => {
     const last = step.mode === "pick-one" && step.agents.length > 1 && !condition(agent) && "where nobody more specific fits";
@@ -314,21 +317,24 @@ export function validationRequest(flow: Flow, home: Pick<Project, "name" | "path
     return has.length ? [`${side} it, ${listed(has)}`] : [];
   }).join("; ");
   const areas = home?.areas.filter((area) => area.technology !== "other") ?? [];
-  return `Validate my Toscanini flow "${line(flow.name)}"${home ? ` for the project ${line(home.name)}` : ""}. Read and advise only: do not change files, flows or settings, and do not start a Toscanini task.
+  // The flow of some types has its own files, and there it is found by its types.
+  const other = home?.main === false, file = other ? ".toscanini/flows/types.json" : ".toscanini/flow.json", entry = other ? `, in the flow of ${listed((home?.types ?? []).map((id) => `\`${id}\``))}` : "";
+  const work = home?.work && `, where ${home.work.length ? `it runs for ${listed(home.work.map(line))}, and other types of work have another flow` : "it is the main flow and no type of work runs it now"}`;
+  return `Validate my Toscanini flow "${line(flow.name)}"${home ? ` for the project ${line(home.name)}${work ?? ""}` : ""}. Read and advise only: do not change files, flows or settings, and do not start a Toscanini task.
 
 The flow, as it is in Toscanini Studio now:
 ${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.length > 1 ? (step.mode === "pick-one" ? " (only the agent that fits best runs, one for each folder)" : " (all that fit run)") : ""}${step.approval ? ", then it waits for my OK" : ""}${around(step) ? `. Toscanini adds ${around(step)}` : ""}\n${step.agents.map(agentLine(step)).join("\n") || "   - nobody"}`).join("\n")}
 
 ${areas.length ? `Technologies, by folder: ${areas.map((area) => `${insideOf(home?.path ?? "", area.dir)} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins, except in a step where only the one that fits best runs.
 
-${home ? `First, see if the project has this flow already. A change in Studio reaches its files only with the next task or \`toscanini update\`. In the project's folder, run \`toscanini update --dry-run\`, which writes nothing there, and compare the steps and agents above with \`.toscanini/flow.json\`.
+${home ? `First, see if the project has this flow already. A change in Studio reaches its files only with the next task or \`toscanini update\`. In the project's folder, run \`toscanini update --dry-run\`, which writes nothing there, and compare the steps and agents above with \`${file}\`${entry}.
 - If the command lists files to create, update or remove, says that the repository has a different flow, or fails, or if the steps or agents are not the same, the files are not the flow above. Start your answer with that and with what the command said, and tell me to bring the project up to date and ask you again. Until then, judge only what is written here. Name the agents whose instructions or skills are old or missing in the project, and do not judge those texts.
 - A file that it "kept" was changed by hand, and is what runs.
 - The command knows only what reached Studio on this computer. Say in your answer that a change made on the web or on another computer may not be here yet.
 
 Then look at, in the same folder:
-- \`.toscanini/flow.json\` for the instructions and rules of each agent, and \`.toscanini/skills\` for the text of their skills
-- \`.toscanini/runtime/tasks/*/report.md\`, the newest 10, for who joined, why, who rejected and what came back
+- \`${file}\` for the instructions and rules of each agent, and \`${other ? ".toscanini/flows/skills" : ".toscanini/skills"}\` for the text of their skills
+- \`.toscanini/runtime/tasks/*/report.md\`, the newest 10${home.work?.length ? " of these types of work" : ""}, for who joined, why, who rejected and what came back
 - \`toscanini history\` for what got through and was found later
 - the code itself, to check that the technologies and the folders above are right` : "This flow is not of one project, so judge it for any project that would follow it. Read the skills at their links. The instructions of the agents are not here, so do not judge them."}
 
@@ -477,36 +483,87 @@ export const countChanges = (changes: Changes) => Object.keys(changes.agents).le
 
 export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, around }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, ...(around ? { around } : {}) });
 export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.project);
-const usersOf = (flow: SavedFlow, projects: Project[]) => projects.filter((project) => project.flow === flow.id);
-/** Where a flow opens. One of a project that runs another flow opens as itself. */
-export const flowHref = (flow: SavedFlow, projects: Project[]) => (flow.project && usersOf(flow, projects).length ? `#/project/${flow.project}` : `#/flow/${flow.id}`);
-export function usedBy(flow: SavedFlow, projects: Project[]) {
-  const users = usersOf(flow, projects).map((project) => project.name);
-  return flow.project ? `Only for ${projects.find((project) => project.id === flow.project)?.name ?? "one project"}${users.length ? "" : ", not in use"}` : users.length ? `Used by ${listed(users)}` : "No project uses it yet";
+/** Every flow of a project, the main one first. */
+export function views(project: Project): View[] {
+  const { others, ...main } = tidyPlaces(project), places = placesOf({ ...main, others }), all = places.flatMap(({ types }) => types).length;
+  const names = (ids: string[]) => main.base.types.filter(({ id }) => ids.includes(id)).map(({ name }) => name);
+  return places.map((place, at) => ({ ...main, ...place, types: others?.length ? place.types : main.types, main: !at, work: place.types.length === all ? null : names(place.types) }));
 }
+/** The flow that a task of this type of work runs. */
+export const viewFor = (project: Project, type = ""): View => { const [main, ...others] = views(project); return others.find(({ types }) => types?.includes(type)) ?? main; };
+/** It is the main flow, and every type of work has another one. */
+const idle = ({ work }: View) => work?.length === 0;
+/** Where a flow is used, once for each project. */
+export const usesOf = (flow: { id: string }, projects: Project[]) => projects.flatMap(views).filter((view) => view.flow === flow.id);
+export const placeHref = ({ id, flow, main }: Pick<View, "id" | "flow" | "main">) => `#/project/${id}${main ? "" : `/${flow}`}`;
+/** The project, and the types when they do not all use this flow. */
+export const placeName = (view: View) => `${view.name}${!view.work ? "" : idle(view) ? ", main flow" : `, for ${listed(view.work)}`}`;
+/** Where a flow opens. One of a project that runs another flow opens as itself. */
+export const flowHref = (flow: SavedFlow, projects: Project[]) => { const [use] = flow.project ? usesOf(flow, projects) : []; return use ? placeHref(use) : `#/flow/${flow.id}`; };
+export function usedBy(flow: SavedFlow, projects: Project[]) {
+  const uses = usesOf(flow, projects);
+  if (flow.project) return `Only for ${projects.find((project) => project.id === flow.project)?.name ?? "one project"}${!uses.length ? ", not in use" : idle(uses[0]) ? ": its main flow, for no type now" : uses[0].work ? `, for ${listed(uses[0].work)}` : ""}`;
+  const names = (list: View[]) => listed(list.map(({ name }) => name)), whole = uses.filter(({ work }) => !work), rest = uses.filter(idle);
+  const by = [...(whole.length ? [`by ${names(whole)}`] : []), ...uses.filter(({ work }) => work?.length).map(({ name, work }) => `by ${name} for ${listed(work!)}`)];
+  return [by.length ? `Used ${by.length < 2 ? by[0] : `${by.slice(0, -1).join(", ")}, and ${by.at(-1)}`}` : "", rest.length ? `Main flow of ${names(rest)}, for no type now` : ""].filter(Boolean).join(". ") || "No project uses it yet";
+}
+/** What the card of a flow says: who uses it as it is, and apart, with a link, each project that changed something only there. */
+export function whoUses(flow: SavedFlow, projects: Project[]) {
+  const changed = flow.project ? [] : usesOf(flow, projects).filter(({ changes }) => countChanges(changes)), rest = projects.filter(({ id }) => !changed.some((view) => view.id === id));
+  const note = changed.length && !usesOf(flow, rest).length ? "" : usedBy(flow, rest);
+  return { note, changed: changed.map((view) => { const many = countChanges(view.changes); return { name: view.name, href: placeHref(view), text: `${!view.work ? "" : idle(view) ? ", main flow for no type now" : ` for ${listed(view.work)}`}, with ${many} ${many === 1 ? "change" : "changes"} only there` }; }) };
+}
+
+// ---- which flow each type of work uses
+
+const byType = (project: Project, others: FlowPlace[], types: string[] | null): Project => tidyPlaces({ ...project, types, ...(others.length || project.others ? { others } : {}) });
+/** The project with another flow for one type of work, or with that type off when there is no flow. */
+export function chooseFlow(project: Project, type: string, flow: SavedFlow | null): Project {
+  const order = project.base.types.map(({ id }) => id), on = order.filter((id) => (id === type ? flow : !project.types || project.types.includes(id))), types = on.length === order.length ? null : on;
+  const others = (project.others ?? []).map((place) => ({ ...place, types: place.types.filter((id) => id !== type) }));
+  if (!flow || flow.id === project.flow) return byType(project, others, types);
+  const found = others.some((place) => place.flow === flow.id);
+  return byType(project, found ? others.map((place) => (place.flow === flow.id ? { ...place, types: [...place.types, type] } : place)) : [...others, { types: [type], flow: flow.id, base: bare(flow), changes: NO_CHANGES }], types);
+}
+/** The project with only its main flow, for every type of work. */
+export const oneFlow = (project: Project) => byType(project, [], null);
+/** Another main flow means another base, so the changes made only in the project would not fit it anymore. */
+export const moveMain = (project: Project, flow: SavedFlow): Project => tidyPlaces({ ...project, flow: flow.id, base: bare(flow), changes: NO_CHANGES });
+/** The shared flows that `next` does not use anymore and that the project had changed, by name. What another flow of `next` says too is not lost. */
+export function leftBehind(project: Project, next: Project, flows: SavedFlow[]) {
+  const stay = views(next), says = (view: View) => inOrder(runs(view, flows)), own = ({ flow }: View) => flows.some(({ id, project: owner }) => id === flow && owner);
+  return views(project).filter((view) => !own(view) && countChanges(view.changes) && !stay.some((other) => other.flow === view.flow || same(says(other), says(view)))).map(({ base, flow }) => flows.find(({ id }) => id === flow)?.name ?? base.name);
+}
+/** A flow made only for a project is used as it is now, so its text there follows each edit of it. */
+export const live = (project: Project, flows: SavedFlow[]): Project => flows.filter((flow) => flow.project === project.id && follows(project, flow.id)).reduce((now, flow) => withPlace(now, flow.id, { base: bare(flow), changes: NO_CHANGES }), project);
+
+type Theirs = { name: string; flow: string; flowRev: number };
+/** The flows that a repository runs, in the order they are said: the main one, and each other with the words around it. */
+export const theirFlows = ({ name, flow, flowRev, flows }: Theirs & { flows: (Theirs & { types: WorkType[] })[] }) => [{ name, flow, flowRev, before: "", after: "" }, ...flows.map((one, at) => ({ ...one, before: at === flows.length - 1 ? ", and " : ", ", after: ` for ${listed(one.types.map((type) => type.name))}` }))];
 /** Whether the page has the flow that a repository runs, as Studio has it now. An older one, or none, waits for the page to load again. */
 export const upToDate = ({ flow, flowRev }: { flow: string; flowRev: number }, flows: SavedFlow[]) => flows.some(({ id, rev }) => id === flow && rev >= flowRev);
 /** What leaves Studio with a project, in words. */
 export function takenAway(project: Project, flows: SavedFlow[]) {
-  const own = flows.filter((flow) => flow.project === project.id), changed = !own.some((flow) => flow.id === project.flow) && countChanges(project.changes) > 0;
+  const own = flows.filter((flow) => flow.project === project.id), changed = views(project).some((view) => !own.some((flow) => flow.id === view.flow) && countChanges(view.changes) > 0);
   if (!own.length) return "What you changed in the flow only for it goes with it.";
   return `${own.length === 1 ? "The flow made only for it goes" : `The ${own.length} flows made only for it go`} with it${changed ? ", and what you changed only there" : ""}.`;
 }
-/** What an address shows: a flow, and the project it is seen in. */
-export function opened({ page, id }: { page: string; id: string }, flows: SavedFlow[], projects: Project[]) {
-  const asked = page === "flow" ? flows.find((flow) => flow.id === id) : undefined;
-  const project = projects.find((other) => (page === "project" ? other.id === id : asked?.project && other.id === asked.project && other.flow === id)) ?? null;
+/** What an address shows: a flow, and the project it is seen in, with only that flow. `place` is the flow of some types, and without it, or when
+    the project does not use it anymore, it is the main one. */
+export function opened({ page, id, place = "" }: { page: string; id: string; place?: string }, flows: SavedFlow[], projects: Project[]) {
+  const all = projects.flatMap(views), asked = page === "flow" ? flows.find((flow) => flow.id === id) : undefined;
+  const project = (page === "project" ? all.find((view) => view.id === id && view.flow === place) ?? all.find((view) => view.id === id) : all.find((view) => asked?.project && view.id === asked.project && view.flow === id)) ?? null;
   return { project, flow: flows.find((flow) => flow.id === (project?.flow ?? id)) ?? sharedFlows(flows)[0] };
 }
-/** The flow a project runs. One made only for it is used as it is; a shared one comes with what the project changes. */
-export function runs(project: Project, flows: SavedFlow[]): Flow {
+/** The main flow a project runs, or the one of a view. One made only for it is used as it is; a shared one comes with what the project changes. */
+export function runs(project: Pick<Project, "id" | "flow" | "base" | "changes">, flows: SavedFlow[]): Flow {
   const own = flows.find((flow) => flow.id === project.flow && flow.project === project.id);
   return own ? bare(own) : applyChanges(project.base, project.changes);
 }
 /** Technologies some agent of the flow has a skill for, or waits for. */
 export const techsOf = (flow: Flow) => [...new Set(agentsOf(flow).flatMap((agent) => [...skillsOf(agent).map((item) => item.for).filter(isTechnology), ...(agent.when.technologies ?? [])]))];
 const inOrder = (flow: Flow) => { const { types, steps, bench } = mapAgents(flow, even); return [types, steps, bench]; };
-export const isBehind = (project: Project, flow: Flow & { project?: string }) => !flow.project && !same(inOrder(project.base), inOrder(flow));
+export const isBehind = (project: Pick<Project, "base">, flow: Flow & { project?: string }) => !flow.project && !same(inOrder(project.base), inOrder(flow));
 
 /** What arrives when a project moves from the version it follows to the latest one, in words. */
 export function news(from: Flow, to: Flow): string[] {
@@ -521,7 +578,7 @@ export function news(from: Flow, to: Flow): string[] {
   ];
 }
 /** The shared agent became someone of the team, but this project had changed who it is. */
-function staysApart(project: Project, flow: Flow, id: string) {
+function staysApart(project: Pick<Project, "base" | "changes">, flow: Flow, id: string) {
   const mine = project.changes.agents[id], next = findAgent(flow, id);
   return !!next?.member && !findAgent(project.base, id)?.member && mine.member === undefined && Object.keys(personOf(next)).some((key) => key in mine);
 }
@@ -529,14 +586,14 @@ function staysApart(project: Project, flow: Flow, id: string) {
 const SKILLS = ["skill", "skills", "more"] as const;
 const changesSkills = (change: Partial<Agent> = {}) => SKILLS.some((key) => key in change);
 /** Agents changed on both sides. The project's version stays. */
-export function clashes(project: Project, flow: Flow): string[] {
+export function clashes(project: Pick<Project, "base" | "changes">, flow: Flow): string[] {
   const arriving = diff(project.base, flow).agents;
   return Object.entries(project.changes.agents)
     .filter(([id, mine]) => Object.keys(arriving[id] ?? {}).some((key) => key in mine) || (changesSkills(arriving[id]) && changesSkills(mine)) || staysApart(project, flow, id))
     .map(([id]) => findAgent(flow, id)?.name ?? id);
 }
 /** Agents a project adjusted that the global flow no longer has. They stay, as agents of this project. */
-export function follow(project: Project, flow: Flow): Pick<Project, "base" | "changes"> {
+export function follow(project: Pick<Project, "base" | "changes">, flow: Flow): Pick<Project, "base" | "changes"> {
   const lost = Object.keys(project.changes.agents).filter((id) => !findAgent(flow, id) && findAgent(project.base, id));
   const now = applyChanges(project.base, project.changes);
   const kept = lost.map((id) => findAgent(now, id)!);
@@ -573,11 +630,11 @@ export function newAgent(flow: Flow, name: string, given: Partial<Agent>): Agent
 /** How an agent looks in a flow when it is someone of the team. What they know stays with them. */
 export const asMember = (member: Member) => ({ ...personOf(member), member: member.id, instructions: "", rules: [] });
 export type Post = { flow: SavedFlow; steps: string[] };
-/** Where someone of the team works: the flows, with their steps, and the projects that run them. */
+/** Where someone of the team works: the flows, with their steps, and the projects that run them, each with the first of its flows that has them. */
 export function worksIn(id: string, flows: SavedFlow[], projects: Project[]) {
   const stepsOf = (flow: Flow) => flow.steps.filter((step) => step.agents.some((agent) => agent.member === id)).map((step) => step.name);
   const posts: Post[] = flows.map((flow) => ({ flow, steps: stepsOf(flow) })).filter(({ flow, steps }) => steps.length || flow.bench.some((agent) => agent.member === id));
-  return { posts, projects: projects.filter((project) => stepsOf(runs(project, flows)).length) };
+  return { posts, projects: projects.flatMap((project) => views(project).find((view) => !idle(view) && stepsOf(runs(view, flows)).length) ?? []) };
 }
 
 // ---- what is on screen and what arrives

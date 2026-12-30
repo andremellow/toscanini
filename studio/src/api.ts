@@ -1,4 +1,4 @@
-import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef } from "./model";
+import type { Area, CatalogSkill, Flow, Lesson, Member, Project, SavedFlow, Skill, SkillRef, WorkType } from "./model";
 
 export type Shared = { id: string; example?: boolean; by: string; technologies: string[]; flow: Flow };
 /** `texts`: the person said that titles and texts of the history go to the account too, of all projects. `textsOf`: only of these. `told`: they already chose.
@@ -14,9 +14,9 @@ export type State = {
 };
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
-/** The repository runs another flow than the one Studio has for the project. `flow` is the same one here, when there is, and `replaces` what a
-    yes to it takes from the project as it is now, `rev`. */
-export type Repository = { name: string; mark: string; flow: string; flowRev: number; rev: number; replaces: string[] };
+/** The repository runs other flows than the ones Studio has for the project. `flow` is the main one here, when there is an equal one, `flows` are
+    the ones for some types of work, and `replaces` is what a yes takes from the project as it is now, `rev`. The answer is one for all of them. */
+export type Repository = { name: string; mark: string; flow: string; flowRev: number; flows: { name: string; types: WorkType[]; flow: string; flowRev: number }[]; rev: number; replaces: string[] };
 export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null; repository?: Repository }>;
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now.
@@ -36,7 +36,7 @@ export type Miss = { id: string; run: string; project: string; task: string; tit
 /** A lesson the coding agent suggested for one agent of a task, or that there is "nothing" to learn from it. `now` is the lesson it became, as it is
     today, and null when that was forgotten. It `works` where an agent is still the teammate who has it. `problem`: the words are also part of a problem
     that got through. */
-export type Suggestion = { id: string; project: string; task: string; title: string; agent: string; name: string; face: string; color: string; text: string; why: string; at: string; state: "waiting" | "used" | "discarded" | "nothing"; used: string; now: { text: string; project: string; works: boolean } | null; problem: boolean };
+export type Suggestion = { id: string; project: string; task: string; /** The type of work of the task, when it had one. */ type?: string; title: string; agent: string; name: string; face: string; color: string; text: string; why: string; at: string; state: "waiting" | "used" | "discarded" | "nothing"; used: string; now: { text: string; project: string; works: boolean } | null; problem: boolean };
 /** What the person chose: to use it in one project, or everywhere with no `project`, to discard it, or to put it back. */
 export type Decision = { action: "use"; text: string; project: string } | { action: "discard" | "back" };
 export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
