@@ -303,6 +303,16 @@ test("what changed while a check ran, or while the person looked at the last ste
   assert.equal(here.now(), "build");
 });
 
+test("an answer to the last step reads the same in the report while its checks still run and after them", async () => {
+  const flow = small(); flow.steps[2].approval = true;
+  const here = started(flow, { ...FILES, "suite.cjs": `setTimeout(() => {}, 1500); ${FILES["suite.cjs"]}`.replace("process.exit(bad ? 1 : 0)", "process.exitCode = bad ? 1 : 0") }), SAID = /\n- After qa: Yes, approved\n/;
+  here.begin(); here.answers("yes", "--go-on"); here.put("app.js", "good\n"); here.work("dev"); here.work("rev"); here.work("tester"); assert.equal(here.now(), "waiting");
+  here.put("app.js", "good too\n"); here.hook("UserPromptSubmit", { prompt: "Yes, approved" });
+  const before = here.times(); let during;
+  await here.beside(["task", "answer", "Yes, approved", "--go-on", "--session", "s1"], () => { if (here.times() > before) during ??= [here.now(), here.ok("task", "status", "--session", "s1")]; return during; });
+  assert.equal(during[0], "qa", "the checks still run"); assert.match(during[1], SAID); assert.equal(here.now(), "finished"); assert.match(here.report(), SAID);
+});
+
 test("what changes while the last checks run is checked again, and a command that writes in the project does not go on for ever", async () => {
   const slow = `setTimeout(() => {}, 1500); ${FILES["suite.cjs"]}`.replace("process.exit(bad ? 1 : 0)", "process.exitCode = bad ? 1 : 0");
   const here = started(small(), { ...FILES, "suite.cjs": slow });

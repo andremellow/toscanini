@@ -18,7 +18,7 @@ import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, unlinked, withWords } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, unlinked, withoutSecrets, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf, WHAT_GOES } from "../scripts/studio/link.mjs";
@@ -315,6 +315,27 @@ test("what agents wrote loses its code, its folders and its secrets, and keeps i
   const began = Date.now();
   for (const text of ["(".repeat(200_000), "x(".repeat(100_000), "\n".repeat(200_000), "`".repeat(100_000), "/a".repeat(90_000), " ".repeat(200_000), "a b ".repeat(50_000), "token ".repeat(30_000)]) plain(text);
   assert.ok(Date.now() - began < 3000, `${Date.now() - began} ms`);
+});
+
+test("a secret is found however far after its name it comes, at once, and a sentence after such a word stays", () => {
+  const NBSP = "\u00a0", SECRET = "hunter2abc";
+  for (const gap of ["\n\n  ", "\n\n\n\n", "\n".repeat(50), "\t\t\t\t\t", " ".repeat(60), "\r\n\r\n\r\n", NBSP.repeat(5), `\n\n${NBSP}${NBSP}\t `]) {
+    for (const name of ["DB_PASSWORD:", "DB_PASSWORD =", `DB_PASSWORD${gap}:`, '"DB_PASSWORD":', "'DB_PASSWORD':", "**DB_PASSWORD**:", "**Token:**", "| password |", `| password${gap}|`, "Authorization:", `Authorization${gap}:`]) for (const [open, end] of [["", ""], ['"', '"']]) {
+      const text = `${name}${gap}${open}${SECRET}${end}\nthen`; assert.equal(withoutSecrets(text), text.replace(SECRET, "[secret]"), JSON.stringify(text)); assert.doesNotMatch(plain(text), /hunter/, JSON.stringify(text));
+    }
+    for (const name of ["Cookie:", `Set-Cookie${gap}:`]) assert.equal(withoutSecrets(`${name}${gap}sid=${SECRET}`), `${name}${gap}[secret]`);
+    for (const same of [`I changed the password:${gap}The screen shows it`, `It has no token.${gap}Then it stops at step 2`, `The api key${gap}Is read on line 12`, `Token:${gap}expires after a day`, `The primary key:${gap}id`, `Password:${gap}none`, `The secret is${gap}not shown`, `tokens:${gap}1200`, `| Password |${gap}Nobody tried it`, `Cookie:${gap}The page keeps it`, `Authorization:${gap}only the owner can see it`]) assert.equal(withoutSecrets(same), same, JSON.stringify(same));
+  }
+  for (const mark of ["", ":", " |", " is"]) for (const name of ["password", "authorization", "cookie", "DB_KEY", "token"]) for (const blank of [" ", "\n", "\t"]) for (const text of [`${name}${mark}${blank.repeat(200_000)}`, `${name}${blank.repeat(200_000)}:`, `${name}${mark}${blank.repeat(400)}`.repeat(490)]) {
+    const began = performance.now(); withoutSecrets(text); const took = performance.now() - began; assert.ok(took < 1000, `${name}${mark} ${text.length}: ${took} ms`);
+  }
+});
+
+test("a secret far after its name in an ordinary answer does not leave this computer", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), [build, review] = FLOW.steps, text = "Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE"; useFlow(mac, cleanFlow({ ...FLOW, steps: [{ ...build, approval: true }, review] }));
+  let task = start(mac.root, { title: "Approved", type: "feature" }); mac.say(task, "dev", "approve"); task = move(mac.root, task); hear(mac.root, task, [text]); task = answer(mac.root, task, "Yes.", { go: "on" });
+  mac.say(task, "reviewer", "approve"); move(mac.root, task); collect(mac.store); await settled(mac, other);
+  assert.equal(oneTask(other.store, mac.project.id, task.id).visits[0].answers[0].words, text.replace("hunter2PRIVATE", "[secret]")); assert.doesNotMatch(await accountOf(hub), /PRIVATE/);
 });
 
 test("every text of a task is cleaned, with the names, the reasons and the answers whole", () => {
@@ -1416,6 +1437,8 @@ const PASTED = [
   ["npm run PRIVATE => exit 1", "[code left out]"],
   ["model = (PRIVATE) is refused;", "[code left out]"],
   ["It says token=PRIVATE123456 and stops", "It says token=[secret] and stops"],
+  ["Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE", "Yes. The login of the test shop, DB_PASSWORD: [secret]"],
+  ["The login, \"DB_PASSWORD\":\n\n\n\nhunter2PRIVATE", "The login, \"DB_PASSWORD\": [secret]"],
   ["Ask maria.PRIVATE@acme.com", "Ask [email]"],
   ["/Users/PRIVATE/shop/app.php is not there", "app.php is not there"],
   ["First\n\n\nthen", "First then"],
@@ -1545,7 +1568,9 @@ test("what an agent says of a subject, and whom it calls, before the code and la
 test("words of a question or of work that goes on end with the moment they are about, also when no time passed", () => {
   const mac = computer(createHub(memoryDrive())), task = start(mac.root, { title: "Moment", type: "feature" }); leaveOut(mac.root, task, "dev", "x"); collect(mac.store);
   const mine = mac.store.runs()[0], whyIn = (words, change) => { const body = structuredClone(bare("run", mine)); Object.assign(body.visits[0], change); return withWords("run", body, { ...mine, visits: [{ ...mine.visits[0], agents: [{ ...mine.visits[0].agents[0], why: words }] }] }).visits[0].agents[0].why; }, ASKED = "asked to go on without it: x", DOING = "the main agent does its work, as the person decided";
-  assert.deepEqual([{}, { state: "open" }, { state: "cancelled" }, { worked: mine.visits[0].worked + 1 }].map((change) => whyIn(ASKED, change)), [ASKED, undefined, undefined, undefined]);
+  assert.deepEqual([{}, { state: "open" }, { state: "cancelled" }, { worked: mine.visits[0].worked + 20 }, { worked: mine.visits[0].worked - 20 }].map((change) => whyIn(ASKED, change)), [ASKED, undefined, undefined, undefined, undefined]);
+  // The time of a file can be a little before the one in it.
+  for (const more of [-4, 4]) assert.equal(whyIn(ASKED, { worked: mine.visits[0].worked + more }), ASKED);
   assert.deepEqual(["waiting", "open", "cancelled"].map((state) => whyIn(DOING, { state })), [DOING, DOING, undefined]); assert.equal(whyIn("for php: a.php", { state: "cancelled" }), "for php: a.php");
 });
 
@@ -1588,6 +1613,18 @@ for (const [what, takes, wrong] of [
   const before = await number(hub); assert.equal(collect(mac.store), false); await settled(mac, other); assert.equal(await number(hub), before);
   // One that made room for newer tasks does not come back.
   db.exec("DELETE FROM records WHERE kind = 'run'; DELETE FROM notes WHERE name LIKE 'links:%'"); assert.equal(collect(mac.store), false); assert.deepEqual(mac.store.runs(), []);
+});
+
+test("why an agent stayed out of a finished task, which the version before on the same computer told as code, is told right by this one, once", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close()); useFlow(mac, ASKING);
+  let task = start(mac.root, { title: "Out", type: "feature" }); says(mac.root, task, "screens", "no", "model = (PRIVATE) is refused;"); task = readTask(mac.root, task.id);
+  mac.say(task, "dev", "approve"); task = move(mac.root, task); for (const id of ["reviewer", "swift"]) mac.say(task, id, "approve", "SCREENS: NO - right\nVERDICT: APPROVE"); task = move(mac.root, task); assert.equal(task.status, "finished"); collect(mac.store);
+  const outs = ({ store }) => oneTask(store, mac.project.id, task.id).visits[0].out.map(({ why }) => why), right = ['the coding agent said no to "screens change": [code left out]'];
+  // Only the sentence is another one: who ran and the answers are the same.
+  for (const table of ["records", "words"]) for (const { rowid, body } of db.prepare(`SELECT rowid, body FROM ${table} WHERE kind = 'run'`).all()) { const run = JSON.parse(body); assert.equal(run.visits[0].out.length, 1); run.visits[0].out[0].why = "[code left out]"; db.prepare(`UPDATE ${table} SET body = ? WHERE rowid = ?`).run(JSON.stringify(run), rowid); }
+  db.exec("DELETE FROM notes WHERE name LIKE 'links:%'");
+  assert.deepEqual(mac.store.runs()[0].visits[0].out.map(({ why }) => why), ["[code left out]"]); assert.equal(collect(mac.store), true); assert.deepEqual(mac.store.runs()[0].visits[0].out.map(({ why }) => why), right);
+  await settled(mac, other); assert.deepEqual(outs(other), right); const before = await number(hub); assert.equal(collect(mac.store), false); await settled(mac, other); assert.equal(await number(hub), before);
 });
 
 /** A step that began at minute 10 of a task, where one agent ended at 20 and the person was asked about the other one from 21 to 81. */

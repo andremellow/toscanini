@@ -29,10 +29,10 @@ const PLAIN_WORD = /^(none|null|true|false|yes|no|missing|required|optional|empt
 const SECRETS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|$)/g, "[secret]"],
   [/(?<![\w-])(?:sk|pk|rk|gh[pousr]|github_pat|glpat|npm|xox[abprs]|hf|whsec|GOCSPX)[-_][-\w]{10,}|\bA[KS]IA[0-9A-Z]{12,}|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]+)?/g, "[secret]"],
-  [/(\bauthorization["'`*]{0,3}\s{0,3}[:=]["'`*]{0,3}\s{0,3}["'`]?)(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*\d)[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
-  [/((?:set-)?cookie["'`*]{0,3}\s{0,3}:["'`*]{0,3}\s{0,3})[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
+  [/(\bauthorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`]?)(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*\d)[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
+  [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
   [/(\b(?:bearer|basic)\s+)(?=[^\s"'`,]*\d|[^\s"'`,]{16})[^\s"'`,]{8,}/gi, "$1[secret]"],
-  [new RegExp(`(${NAMED.source}["'\`*]{0,3}(?:\\s{0,3}[:=]["'*]{0,3}\\s{0,3}|\\s+is\\s+(?=\\S*\\d)|\\s{0,3}\\|\\s{0,3}(?=\\S*\\d)))("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
+  [new RegExp(`(${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S*\\d)|\\s*\\|\\s*(?=\\S*\\d)))("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
     // "Password: show an error" goes on as a sentence.
     const word = value.replace(/[.!?]+$/, "");
     return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
@@ -138,8 +138,9 @@ export function plain(value, longest = LONGEST) {
     and then the reason comes after. Both are texts, so where the texts did not go nobody knows which agent it is. */
 export const DOING = "the main agent does its work", ASKED = "asked to go on without it: ";
 /** Whether these words, of one visit here, still count for the same visit with other numbers: they are about that moment only. The time that
-    was worked does not go on while the person is asked about an agent, so another one is another question. */
-const stillSo = (why, mine, visit) => (why.startsWith(ASKED) ? visit.state === "waiting" && visit.worked === mine.worked : !why.startsWith(DOING) || ["open", "waiting"].includes(visit.state));
+    was worked does not go on while the person is asked about an agent, so another one is another question. The time of a
+    file can be a few milliseconds before the one written in it. */
+const stillSo = (why, mine, visit) => (why.startsWith(ASKED) ? visit.state === "waiting" && Math.abs(visit.worked - mine.worked) < 10 : !why.startsWith(DOING) || ["open", "waiting"].includes(visit.state));
 
 const VERDICTS = ["approve", "reject", "working", ""], STATES = ["passed", "back", "open", "waiting", "cancelled"], STATUS = ["open", "waiting", "finished", "cancelled"];
 function refuse(what) { throw new Error(`${what} is not right`); }

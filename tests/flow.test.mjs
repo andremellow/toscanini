@@ -834,7 +834,7 @@ test("a step can wait for the person's approval, which only a message from them 
   assert.match(here.ok("task", "answer", "yes", "--go-on", "--session", "s1"), /Step 2 of 4: look[\s\S]*no agents/);
   here.hook("UserPromptSubmit", { prompt: "Looks right" });
   assert.match(here.ok("task", "answer", "yes", "--go-on", "--session", "s1"), /Step 3 of 4: build/);
-  assert.match(here.ok("task", "status", "--session", "s1"), /Prefer plan B[\s\S]*Approved spec: Approve the plan\? Yes, go[\s\S]*After look: Looks right/);
+  assert.match(here.ok("task", "status", "--session", "s1"), /Prefer plan B[\s\S]*After spec: Approve the plan\? Yes, go[\s\S]*After look: Looks right/);
 });
 
 /** A task that waits for an approval, in a conversation that Toscanini sees. */
@@ -896,7 +896,7 @@ test("from a relay only the person's own message is their answer, in the report 
   here.prompt(relayed(entry("user", "Muda a cor do site\ne o rodapé")));
   here.prompt(relayed(entry("coordinator", "Posso seguir com o plano?"), entry("user", "Sim, pode\n  seguir,  mas troque X"), aside("Dana answered.")));
   assert.equal(here.answer("sim, PODE seguir"), "Sim, pode\n  seguir,  mas troque X");
-  assert.match(here.ok("task", "status", "--session", "s1"), /- Approved spec: Sim, pode seguir, mas troque X\n/);
+  assert.match(here.ok("task", "status", "--session", "s1"), /- After spec: Sim, pode seguir, mas troque X\n/);
   assert.match(here.brief(), /## What the person decided\n\n- Sim, pode\n  seguir,  mas troque X\n\n/);
 });
 
@@ -3428,7 +3428,7 @@ test("what the person said before a take is not their approval", () => {
     assert.match(here.no("task", "answer", "approved", "--go-on"), /has not answered yet/, from);
     here.as(REAL, "UserPromptSubmit", { prompt: "Yes, go" });
     here.ok("task", "answer", "yes", "--go-on");
-    assert.match(here.ok("task", "status"), /Approved spec: Yes, go/);
+    assert.match(here.ok("task", "status"), /After spec: Yes, go/);
   }
 });
 
@@ -3852,6 +3852,13 @@ test("where nobody is left to run in a step, its question does not offer to run 
   const last = atWork(small([build(), { ...step("review", [agent("rev")]), approval: true }])); last.turn({ dev: "" }); last.next("task", "without", "rev", "cannot start");
   const end = last.person("Go on", "--go-on"); assert.match(end, /\n- they approve: [^\n]*--go-on --session s1\n- they want to go back/); assert.doesNotMatch(end, AGAIN);
   const ran = atWork(small([plan, build()])); assert.match(ran.turn({ arch: "" }), /\n- they approve: [^\n]*--go-on --session s1\n- they want something different: [^\n]*--again --session s1\n/);
+});
+
+test("the report does not say that a step was approved, because the answer can ask for something else", () => {
+  const here = atWork(small([{ ...step("spec", [agent("clerk")]), approval: true }, build(), step("review", [agent("rev")])]));
+  here.turn({ clerk: "" }); here.person("Yes, go", "--go-on"); here.turn({ dev: "" }); here.turn({ rev: "The plan is wrong." }); here.person("Plan it again", "--back", "spec");
+  leave(here, "clerk", "Go on without it", "--go-on"); here.person("Not like this, make it blue", "--go-on");
+  const said = here.ok("task", "status", "--session", "s1"); assert.match(said, /\n- After spec: Yes, go\n[\s\S]*\n- After spec: Not like this, make it blue\n/); assert.doesNotMatch(said, /Approved/);
 });
 
 test("without hooks, the agent itself can still run after the person let the main agent do its work", () => {
