@@ -2,7 +2,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import starter from "../../tests/fixtures/default-flow-0.10.8.json";
-import type { State } from "./api";
+import type { Activity, State } from "./api";
 import { bare, chooseFlow, leaving, leftBehind, live, missesFlow, moveMain, NO_CHANGES, oneFlow, patchAgent, removeType, takenAway, views, viewFor, whyKept, withPlace, type Changes, type Flow, type Project, type SavedFlow } from "./model";
 
 // The screens as functions, with nothing but their own state: what a click does, and what they draw after it. Without a browser there are no effects.
@@ -147,6 +147,18 @@ describe("the row of a project", () => {
     // What waits keeps its flow from being deleted, and the page says why.
     expect([whyKept(hunt, [main, hunt], [taken(shop)]), whyKept(hunt, [main, hunt], [now.project])]).toEqual(["shop has changes in it that wait for a type of work. Discard them in Projects first, then you can delete this one.", ""]);
     expect([whyKept(hunt, [main, hunt], [shop]).slice(0, 13), whyKept(main, [main], [])]).toEqual(["shop uses it.", "It is your only flow, so it stays."]);
+  });
+  it("has one alert with what does not count in its types.json, word for word, and nothing without it", () => {
+    const now: Activity[string] = { missing: false, installed: true, last: null };
+    const drawn = (more: Partial<Activity[string]> | null) => renderToStaticMarkup(createElement(Row, { state: stateOf([shop], [main, hunt]), project: shop, now: more ? { ...now, ...more } : undefined, settle: async () => true, reload: later, onProject: nothing }));
+    const alerts = (html: string) => html.match(/<[^>]*role="alert"[^>]*>.*?<\/p>/g) ?? [];
+    expect([null, {}].map((more) => alerts(drawn(more)))).toEqual([[], []]);
+    const unused = ['"Twice" does not count for Bug fix: already given to "Bug hunt", earlier in the file.', '"<b>Late</b>" does not count: it has no type of work.'];
+    const said = '<p class="problem" role="alert">Changed by hand in .toscanini/flows/types.json: &quot;Twice&quot; does not count for Bug fix: already given to &quot;Bug hunt&quot;, earlier in the file. &quot;&lt;b&gt;Late&lt;/b&gt;&quot; does not count: it has no type of work.</p>';
+    expect(alerts(drawn({ unused }))).toEqual([said]);
+    // It is about the file, so it stays beside what the repository runs.
+    const both = drawn({ unused, repository: { name: "Theirs", mark: "m", flow: "", flowRev: 0, flows: [], rev: 1, replaces: [] } });
+    expect([alerts(both), both.includes("Its repository runs Theirs")]).toEqual([[said], true]);
   });
   it("says that what was changed only there goes with the project, in the flow of a type and in one that waits too", () => {
     const own = saved("Own", base, "shop"), gone = (project: Project) => takenAway(project, [main, hunt, own]);

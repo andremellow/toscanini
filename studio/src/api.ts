@@ -17,7 +17,8 @@ export type Inspection = { path: string; name: string; areas: Area[]; toscanini:
 /** The repository runs other flows than the ones Studio has for the project. `flow` is the main one here, when there is an equal one, `flows` are
     the ones for some types of work, and `replaces` is what a yes takes from the project as it is now, `rev`. The answer is one for all of them. */
 export type Repository = { name: string; mark: string; flow: string; flowRev: number; flows: { name: string; types: WorkType[]; flow: string; flowRev: number }[]; rev: number; replaces: string[] };
-export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null; repository?: Repository }>;
+/** `unused` says, in whole sentences, what a person wrote in the project's types.json and does not count. It is only there when something does not. */
+export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null; repository?: Repository; unused?: string[] }>;
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now.
     One that is `waiting` without a `question` is in the middle of a step, where the main agent asked the person something.
