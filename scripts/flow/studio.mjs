@@ -6,12 +6,12 @@ import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
 import { mapAgents } from "../studio/changes.mjs";
 import { markOfCommand, saysOf } from "../studio/flow.mjs";
-import { flowMark, openStore } from "../studio/store.mjs";
-import { alike, arrive } from "./arrive.mjs";
+import { allFlows, flowMark, flowsMark, openStore } from "../studio/store.mjs";
+import { alike, arrive, typeNames } from "./arrive.mjs";
 import { inside, json, mainFolder, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { keyFor } from "./key.mjs";
 import { learned, parseAnswers } from "./tests.mjs";
-import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember } from "./project.mjs";
+import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember, skillsCopied, typesOf } from "./project.mjs";
 import { folder, technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
@@ -30,12 +30,16 @@ export async function withStudio(work) {
   const store = studioStore();
   try { return await work(store); } finally { store.close?.(); }
 }
-/** `config` with the teammates of flow.json that this Studio never had: it cannot say that they left, so the same flow keeps them. */
+/** `config` with the teammates of the repository that this Studio never had: it cannot say that they left, so the same flow keeps them. One for
+    some types is the same when it has the name and one of the types. */
 function withStrangers(store, root, config) {
-  let here; try { here = readFlow(root).flow; } catch { return config; }
-  if (here.name !== config.flow.name) return config;
-  const strangers = new Map([...here.steps.flatMap((step) => step.agents), ...here.bench].filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member]));
-  return strangers.size ? { ...config, flow: mapAgents(config.flow, (agent) => (agent.member || !strangers.has(agent.id) ? agent : { ...agent, member: strangers.get(agent.id) })) } : config;
+  let here; try { here = readFlow(root); } catch { return config; }
+  const kept = (flow, from) => {
+    const strangers = from?.name === flow.name ? new Map([...from.steps.flatMap((step) => step.agents), ...from.bench].filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member])) : new Map();
+    return strangers.size ? mapAgents(flow, (agent) => (agent.member || !strangers.has(agent.id) ? agent : { ...agent, member: strangers.get(agent.id) })) : flow;
+  };
+  const others = config.others?.map((other) => ({ ...other, flow: kept(other.flow, here.others?.find(({ types, flow }) => flow.name === other.flow.name && types.some((type) => other.types.includes(type)))?.flow) }));
+  return { ...config, flow: kept(config.flow, here.flow), ...(others ? { others } : {}) };
 }
 export const planned = (root, config, store, options = {}) => plan(root, withStrangers(store, root, config), { projects: store.projects().items.filter(({ path }) => path), ...options });
 /** Plans and writes, and plans again when a task started meanwhile. */
@@ -43,7 +47,7 @@ export async function bring(root, config, store, studio, options) {
   for (;;) { const next = await planned(root, config, store, options); if (apply(root, next, studio)) { if (config === studio) saw(store, root, config); return next; } }
 }
 /** What this computer wrote from Studio is not a new flow when an older commit brings it back. */
-export function saw(store, root, { flow }) { const project = studioProject(store, root); if (project) store.sawFlow(project.id, flow); }
+export function saw(store, root, config) { const project = studioProject(store, root); if (project) store.sawFlow(project.id, ...allFlows(config)); }
 /** Whether this Studio heard from the account, and told it what is new. Without an account there is nothing to hear. */
 export function heard(store, news = false) {
   const sync = store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) });
@@ -76,7 +80,7 @@ const holds = (there, was, now) => ["areas", "tests"].every((kind) => [...(was[k
     or replaced them here when they chose a flow. `held` says that it has some of the replaced ones, and Studio does not. */
 function answersIn(store, root, project) {
   const here = readFlow(root), marks = { areas: here.areas, tests: here.tests?.map(({ dir, command }) => ({ dir, command: markOfCommand(command) })) };
-  const gone = [project.out, store.replacedIn(project.id, here.flow)], agree = (list, kind, dir) => says(list?.[kind], dir) === says(marks[kind], dir);
+  const gone = [project.out, store.replacedIn(project.id, here)], agree = (list, kind, dir) => says(list?.[kind], dir) === says(marks[kind], dir);
   // By folder: when either its technologies or its command are new, both are taken.
   const out = (dir) => ["areas", "tests"].some((kind) => gone.some((list) => has(list?.[kind], dir))) && ["areas", "tests"].every((kind) => !has(here[kind], dir) || has(project[kind], dir) || gone.some((list) => agree(list, kind, dir)));
   const held = ["areas", "tests"].some((kind) => (here[kind] ?? []).some(({ dir }) => has(here[kind], dir) && !has(project[kind], dir) && out(dir) && !agree(project.out, kind, dir)));
@@ -170,20 +174,27 @@ export async function freshen(root) {
     return checkedLately(root) ? "" : `Note: Toscanini could not check Studio for changes (${error.message}). This task uses the flow in the repository.\n\n`;
   }
 }
+/** The flows of the repository that a type of work does not have in Studio, by name. The main one goes alone, and each other one with its types. */
+function differing(here, studio) {
+  const main = flowMark(here.flow) !== flowMark(studio.flow), at = (config, type) => config.others?.find(({ types }) => types.includes(type))?.flow ?? config.flow;
+  const apart = typesOf(here).map(({ id }) => id).filter((type) => flowMark(at(here, type)) !== flowMark(at(studio, type))), others = here.others ?? [], back = apart.filter((type) => at(here, type) === here.flow);
+  const named = ({ name }, types) => `"${name}" for ${typeNames(here, types).join(", ")}`;
+  return [...(main ? [`"${here.flow.name}"`] : back.length ? [named(here.flow, back)] : []), ...others.flatMap(({ types, flow }) => { const mine = types.filter((type) => apart.includes(type)); return mine.length ? [named(flow, mine)] : []; })];
+}
 async function freshenNow(store, root, found, arrived) {
   const project = takeAnswers(store, root, found);
   if (!project) return "";
   const studio = studioConfig(store, project), state = stateOf(store, root, project);
   keepLessons(root, store.projectFlows(project.id));
-  const here = readFlow(root).flow, other = flowMark(here) !== flowMark(studio.flow);
-  const note = state === "both" || (state === "project" && other) ? `Note: the flow in Studio and the one in this repository are different. This task uses the repository's${other ? `, "${here.name}"` : ""}.${other && arrived ? " Studio shows both." : ""} Tell the person to choose with 'toscanini update --from studio' or '--from project'${other ? ", or in Studio, in Projects" : ""}.\n\n` : "";
+  const here = readFlow(root), names = flowsMark(here) === flowsMark(studio) ? [] : differing(here, studio), other = names.length > 0;
+  const note = state === "both" || (state === "project" && other) ? `Note: the flow in Studio and the one in this repository are different. This task uses the repository's${other ? `, ${names.join(" and ")}` : ""}.${other && arrived ? " Studio shows both." : ""} Tell the person to choose with 'toscanini update --from studio' or '--from project'${other ? ", or in Studio, in Projects" : ""}.\n\n` : "";
   if (state === "both") return note;
   // A newer Toscanini may write these files in a better way, even when the flow is the same, and a task that ended may have left agents.
   if (state !== "studio" && !newer(version, readLock(root)?.toscanini) && !leftovers(root)) return note;
-  const skills = () => Object.entries(readLock(root)?.skills ?? {}).map(([key, { title }]) => ({ name: skillName(key), title }));
+  const skills = () => skillsCopied(root).map(([key, { title }]) => ({ name: skillName(key), title }));
   const before = skills(), next = await bring(root, state === "studio" ? studio : readFlow(root), store, studio);
   // One that could not be copied is still used, and one changed by hand is still here. Each has its own note.
-  const used = skillRefs(next.config.flow, technologiesOf(next.config.areas)).map(({ id }) => skillName(id));
+  const used = allFlows(next.config).flatMap((flow) => skillRefs(flow, technologiesOf(next.config.areas))).map(({ id }) => skillName(id));
   const now = [...used, ...skills().map(({ name }) => name)], gone = [...new Set(before.filter(({ name }) => !now.includes(name)).map(({ title }) => title))];
   const said = [
     state === "studio" ? "The flow was updated from Toscanini Studio." : "",

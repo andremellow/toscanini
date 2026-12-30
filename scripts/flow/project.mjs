@@ -51,6 +51,8 @@ export function readLock(root, set = MAIN) {
   }
   return { ...lock, files, skills, tools: Array.isArray(lock.tools) ? lock.tools : TOOLS };
 }
+/** The skills that both sets have, as their lock.json says. */
+export const skillsCopied = (root) => SETS.flatMap((set) => Object.entries(readLock(root, set)?.skills ?? {}));
 export function readFlow(root) {
   const saved = readJson(inside(root, FLOW));
   if (!saved) throw new Error("This project has no Toscanini flow. Run 'toscanini init' in it.");

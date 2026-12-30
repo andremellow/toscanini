@@ -829,7 +829,7 @@ test("9: a folder set to Something else in Studio was not replaced by a choice, 
     save(first); here.task(root);
     then.forEach(save); here.task(root);
     save({ types: ["feature"] });
-    assert.match(here.task(root), /^The flow was updated from Toscanini Studio\./, which);
+    assert.match(here.task(root), /^Type of work: .*\n.*\n\nThe flow was updated from Toscanini Studio\./, which);
     assert.deepEqual([says().types, says().areas], [["feature"], then.at(-1).areas], which);
     save({ types: ["feature", "bug-fix"] });
     here.ok(root, "update"); assert.deepEqual(says().types, ["feature", "bug-fix"], which);

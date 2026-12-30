@@ -1,12 +1,13 @@
 // One flow for each type of work: what a person sees when some types of a project use another flow.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { flowDigest, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
-import { agent, computer, flowOf, known, read } from "./computer.mjs";
+import { account, agent, computer, flowOf, known, opened, read } from "./computer.mjs";
 
 const TYPES = [["feature", "New feature"], ["small-fix", "Small fix"], ["bug-fix", "Bug fix"], ["production-bug", "Production bug"]].map(([id, name]) => ({ id, name }));
 const typed = (flow, types = TYPES) => ({ ...flow, types });
@@ -416,4 +417,207 @@ test("types 44: a machine in the cloud with a key and no Studio runs the flow of
   assert.match(out.stdout, /^Type of work: Bug fix\. Flow: Bug hunt\.\n[\s\S]*toscanini-bug-fix--dev/);
   assert.equal(cloud.git(root, "status", "--porcelain"), "");
   cloud.studio((store) => assert.deepEqual(store.projects().items, []));
+});
+
+// ---- the two sides
+
+/** The project as its repository has it, for another developer to change and commit, with what their Toscanini says that it wrote. */
+const commit = (here, root, change) => { const config = change(structuredClone(readFlow(root))), { others: more, ...main } = config; writeFileSync(join(root, ".toscanini/flow.json"), `${JSON.stringify(main, null, 2)}\n`); const file = join(root, ".toscanini/flows/types.json"); if (more?.length) { mkdirSync(join(root, ".toscanini/flows"), { recursive: true }); writeFileSync(file, `${JSON.stringify({ schemaVersion: 1, flows: more }, null, 2)}\n`); } else rmSync(file, { force: true });
+  for (const [path, at] of [[".toscanini/flow.json", ".toscanini/lock.json"], [".toscanini/flows/types.json", ".toscanini/flows/lock.json"]]) if (existsSync(join(root, at)) && existsSync(join(root, path))) { const lock = JSON.parse(read(root, at)); lock.files[path] = createHash("sha256").update(read(root, path)).digest("hex"); writeFileSync(join(root, at), `${JSON.stringify(lock, null, 2)}\n`); }
+  here.git(root, "add", "."); here.git(root, "commit", "-qm", "flows"); };
+const sayIn = (flow, instructions) => { flow.steps[0].agents[0].instructions = instructions; return flow; };
+/** What each type of the project runs in Studio, by the name of the flow and the words of its first agent. */
+const runsIn = (here, root) => here.studio((store) => Object.fromEntries(store.projectFlows(store.projectAt(root).id).flatMap(({ types, flow }) => types.map((type) => [type, `${flow.name}: ${flow.steps[0].agents[0].instructions}`]))));
+/** Nothing is left to do or to choose. */
+const settled = (here, root) => {
+  const files = filesIn(root);
+  assert.equal(here.ok(root, "update"), "This project is up to date.\n");
+  assert.doesNotMatch(here.task(root), /Note:/); assert.doesNotMatch(here.talk(root), /Note:/);
+  assert.deepEqual(filesIn(root), files);
+};
+const saved = (here, root = here.root) => { here.git(root, "add", "."); here.git(root, "commit", "-qm", "files"); };
+
+test("types 23: a change only in the project reaches the repository with the next task, and one in the shared flow waits for the person", () => {
+  const here = hunting();
+  here.studio((store) => { const flow = store.flows([]).items.find(({ name }) => name === "Bug hunt"); store.saveFlow(flow.id, sayIn(structuredClone(flow), "Shared words."), flow.rev); });
+  here.task(here.root);
+  assert.match(read(here.root, ".claude/agents/toscanini-bug-fix--dev.md"), /Hunt it\./);
+  here.studio((store) => { const project = store.projectAt(here.root); project.others[0].changes = { agents: { dev: { instructions: "Only here." } }, added: [] }; store.saveProject(project.id, project, project.rev); });
+  assert.match(here.task(here.root), /The flow was updated from Toscanini Studio\./);
+  assert.match(read(here.root, ".claude/agents/toscanini-bug-fix--dev.md"), /Only here\./);
+  rewrite(here, "Bug hunt", (flow) => flow);
+  here.studio((store) => { const project = store.projectAt(here.root); project.others[0].changes = { agents: {}, added: [] }; store.saveProject(project.id, project, project.rev); });
+  here.task(here.root);
+  assert.match(read(here.root, ".claude/agents/toscanini-bug-fix--dev.md"), /Shared words\./);
+  settled(here, here.root);
+});
+
+test("types 24: a repository that Studio does not know comes in with all its flows", () => {
+  const first = hunting(), here = computer(); saved(first);
+  const root = join(here.top, "shop"); here.git(here.top, "clone", "-q", first.root, root);
+  const said = here.task(root);
+  assert.doesNotMatch(said, /Note:/);
+  assert.deepEqual(here.shows(), { flows: ["Bug hunt*", "Mine*"], projects: ["shop: Mine"] });
+  assert.deepEqual(runsIn(here, root), { feature: "Mine: Do dev.", "small-fix": "Mine: Do dev.", "bug-fix": "Bug hunt: Hunt it.", "production-bug": "Bug hunt: Hunt it." });
+  assert.equal(here.changed(root), "");
+  settled(here, root);
+  assert.deepEqual(here.shows().flows, ["Bug hunt*", "Mine*"]);
+});
+
+test("types 24, 28: a flow for a type that another developer adds shows in Studio, and Use it here takes it with its types", async () => {
+  const here = known(MAIN), added = projectConfig({ flow: HUNT }).flow;
+  commit(here, here.root, (config) => ({ ...config, others: [{ types: ["bug-fix"], flow: added }] }));
+  const said = here.ok(here.root, "task", "start", "X", "--type", "bug-fix", "--session", "a");
+  assert.match(said, /^Type of work: Bug fix\. Flow: Bug hunt\./);
+  assert.match(said, /This task uses the repository's, "Bug hunt" for Bug fix\. Studio shows both\. Tell the person to choose/);
+  assert.deepEqual(here.shows().flows, ["Bug hunt*", "Mine"]);
+  here.task(here.root); assert.deepEqual(here.shows().flows, ["Bug hunt*", "Mine"], "a second task adds nothing");
+  const call = await opened(here), { id } = here.project(here.root), { repository } = (await call("GET", "/api/activity")).body[id];
+  assert.deepEqual([repository.name, repository.flows, repository.replaces], ["Mine", [{ name: "Bug hunt", types: [{ id: "bug-fix", name: "Bug fix" }], flow: here.studio((store) => store.flows([]).items.find(({ name }) => name === "Bug hunt").id), flowRev: 1 }], []]);
+  assert.equal((await here.uses(call, here.root)).status, 200);
+  assert.deepEqual(runsIn(here, here.root)["bug-fix"], "Bug hunt: Hunt it.");
+  assert.deepEqual(here.shows(), { flows: ["Bug hunt*", "Mine"], projects: ["shop: Mine"] });
+  // The files are the ones of the other developer, so only the agents that they did not commit are new.
+  here.ok(here.root, "update"); settled(here, here.root);
+});
+
+test("types 25: the next version of a flow for a type takes the place of the one that came, unless the person edited it", () => {
+  for (const edited of [false, true]) {
+    const here = known(MAIN), given = projectConfig({ flow: HUNT }).flow, other = projectConfig({ flow: typed(flowOf("Small", "One line.")) }).flow;
+    commit(here, here.root, (config) => ({ ...config, others: [{ types: ["small-fix"], flow: other }, { types: ["bug-fix"], flow: given }] }));
+    here.task(here.root);
+    assert.deepEqual(here.shows().flows, ["Bug hunt*", "Mine", "Small*"]);
+    if (edited) here.edit("Bug hunt", "Mine now.");
+    commit(here, here.root, (config) => { sayIn(config.others[1].flow, "Hunt twice."); return config; });
+    here.task(here.root);
+    assert.deepEqual(here.shows().flows, edited ? ["Bug hunt*", "Bug hunt*", "Mine", "Small*"] : ["Bug hunt*", "Mine", "Small*"]);
+    here.studio((store) => assert.ok(store.flows([]).items.some((flow) => flow.name === "Bug hunt" && flow.steps[0].agents[0].instructions === "Hunt twice.")));
+  }
+});
+
+test("types 26: a branch from before the other flows runs the main one, changes nothing in Studio, and back is as it was", () => {
+  const here = known(MAIN); here.git(here.root, "branch", "before");
+  here.studio((store) => store.createFlow(HUNT)); choose(here, here.root, [["Bug hunt", "bug-fix"]]); here.ok(here.root, "update"); saved(here);
+  const shown = here.shows(), runs = runsIn(here, here.root), files = filesIn(here.root);
+  here.git(here.root, "checkout", "-q", "before");
+  const said = here.ok(here.root, "task", "start", "X", "--type", "bug-fix", "--session", "a");
+  assert.match(said, /^Type of work: Bug fix\. Flow: Mine\./);
+  assert.match(said, /This task uses the repository's, "Mine" for Bug fix\./);
+  assert.deepEqual([here.shows(), runsIn(here, here.root), here.changed(here.root)], [shown, runs, ""]);
+  here.git(here.root, "checkout", "-q", "main");
+  settled(here, here.root); assert.deepEqual(filesIn(here.root), files);
+  // Two working copies, one of each.
+  const copy = join(here.top, "copy"); here.git(here.root, "worktree", "add", "-q", copy, "before");
+  for (let turn = 0; turn < 2; turn += 1) { here.task(copy); here.task(here.root); here.talk(copy); }
+  assert.deepEqual([here.changed(copy), here.changed(here.root), here.shows(), runsIn(here, here.root)], ["", "", shown, runs]);
+});
+
+test("types 27: a change in one flow on each side waits for the person, and after each choice nothing changes by itself", () => {
+  for (const from of ["studio", "project"]) {
+    const here = hunting(); saved(here);
+    commit(here, here.root, (config) => { sayIn(config.others[0].flow, "Theirs."); return config; });
+    here.edit("Mine", "Ours."); rewrite(here, "Mine", (flow) => flow);
+    const files = filesIn(here.root), said = here.task(here.root);
+    assert.match(said, /different\. This task uses the repository's, "Mine", and "Bug hunt" for Bug fix, Production bug\.|different\. This task uses the repository's, "Mine" and "Bug hunt" for Bug fix, Production bug\./);
+    assert.deepEqual(filesIn(here.root), files);
+    assert.equal(here.run(here.root, ["update"]).status, 1);
+    here.ok(here.root, "update", "--from", from);
+    assert.deepEqual([runsIn(here, here.root).feature, runsIn(here, here.root)["bug-fix"]], from === "studio" ? ["Mine: Ours.", "Bug hunt: Hunt it."] : ["Mine: Do dev.", "Bug hunt: Theirs."]);
+    assert.match(read(here.root, ".claude/agents/toscanini-bug-fix--dev.md"), from === "studio" ? /Hunt it\./ : /Theirs\./);
+    assert.match(read(here.root, ".claude/agents/toscanini-dev.md"), from === "studio" ? /Ours\./ : /Do dev\./);
+    settled(here, here.root);
+  }
+});
+
+test("types 28: Use it here says which flow of which types it replaces, and that flow stays in Studio", async () => {
+  const here = hunting(); saved(here);
+  here.studio((store) => { const project = store.projectAt(here.root); project.others[0].changes = { agents: { dev: { instructions: "Only here." } }, added: [] }; store.saveProject(project.id, project, project.rev); });
+  here.ok(here.root, "update"); saved(here);
+  commit(here, here.root, ({ others: _, ...config }) => config);
+  const call = await opened(here), { id } = here.project(here.root), { repository } = (await call("GET", "/api/activity")).body[id];
+  assert.deepEqual([repository.name, repository.flows, repository.replaces], ["Mine", [], ["flow for Bug fix, Production bug: Bug hunt"]]);
+  // The person did not see this one.
+  const late = await here.uses(call, here.root, { replaces: [] });
+  assert.match(late.body.error, /This project changed since you looked/);
+  assert.equal((await here.uses(call, here.root)).status, 200);
+  assert.deepEqual([here.project(here.root).others, here.shows().flows], [[], ["Bug hunt", "Bug hunt, as shop had it*", "Mine"]]);
+  here.ok(here.root, "update"); settled(here, here.root);
+  assert.deepEqual(second(here.root), []);
+});
+
+test("types 28: the choice keeps each flow of its own when the one of the repository is the shared text that the main one changed", () => {
+  const here = known(MAIN);
+  here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, changes: { agents: { dev: { instructions: "Only here." } }, added: [] } }, project.rev); });
+  here.ok(here.root, "update"); saved(here);
+  commit(here, here.root, (config) => ({ ...config, others: [{ types: ["bug-fix"], flow: projectConfig({ flow: MAIN }).flow }] }));
+  here.ok(here.root, "update", "--from", "project");
+  assert.deepEqual([runsIn(here, here.root).feature, runsIn(here, here.root)["bug-fix"]], ["Mine: Only here.", "Mine: Do dev."]);
+  assert.deepEqual(others(here.root), [["Mine", "bug-fix"]]);
+  settled(here, here.root);
+});
+
+test("types 29: init keeps all the flows, and --flow changes only the main one", () => {
+  const first = hunting(); saved(first);
+  const here = computer(), root = join(here.top, "shop"); here.git(here.top, "clone", "-q", first.root, root);
+  assert.match(here.ok(root, "init", "--yes"), /\nFlow: Mine\nFor Bug fix, Production bug: Bug hunt\nFor: /);
+  const files = filesIn(root); here.ok(root, "init", "--yes"); assert.deepEqual(filesIn(root), files); settled(here, root);
+  assert.match(here.ok(root, "doctor"), /^Flow: Mine \([0-9a-f]{8}\)\nFor Bug fix, Production bug: Bug hunt\n/);
+  here.studio((store) => store.createFlow(typed(flowOf("Third", "Third way."), TYPES.slice(0, 3))));
+  assert.match(here.ok(root, "init", "--flow", "Third", "--yes"), /Flow: Third\nFor Bug fix: Bug hunt\n/);
+  assert.deepEqual([runsIn(here, root), others(root)], [{ feature: "Third: Third way.", "small-fix": "Third: Third way.", "bug-fix": "Bug hunt: Hunt it." }, [["Bug hunt", "bug-fix"]]]);
+  settled(here, root);
+  // The flow of a type as the main one leaves nothing for the others, and says what was changed only there.
+  here.studio((store) => { const project = store.projectAt(root), hunt = store.flows([]).items.find(({ name }) => name === "Bug hunt"); store.shareFlow(hunt.id); const now = store.projectAt(root); now.others[0].changes = { agents: { dev: { instructions: "Only here." } }, added: [] }; store.saveProject(project.id, now, now.rev); });
+  here.ok(root, "update");
+  const said = here.ok(root, "init", "--flow", "Bug hunt", "--yes");
+  assert.match(said, /Flow: Bug hunt\nFor: /);
+  assert.match(said, /Note: "shop" has changes of its own in the flow it uses for Bug fix, "Bug hunt"\./);
+  assert.deepEqual([here.project(root).others, second(root)], [[], []]); settled(here, root);
+  // In a project Studio does not know, only the chosen flow is there after it.
+  const other = computer(), away = join(other.top, "shop"); other.git(other.top, "clone", "-q", first.root, away);
+  other.studio((store) => store.createFlow(typed(flowOf("Third", "Third way."))));
+  assert.match(other.ok(away, "init", "--flow", "Third", "--yes"), /This is only in the repository, and goes away:\n- flow for Bug fix, Production bug: Bug hunt\n/);
+  assert.deepEqual(second(away), []); settled(other, away);
+});
+
+test("types 10: a type that the main flow does not have anymore leaves the project, and its flow stays in Studio", () => {
+  const here = hunting(MAIN, HUNT, "production-bug");
+  rewrite(here, "Mine", (flow) => ({ ...flow, types: TYPES.slice(0, 3) }));
+  here.ok(here.root, "update");
+  assert.deepEqual([here.project(here.root).others, second(here.root), here.shows().flows], [[], [], ["Bug hunt", "Mine"]]);
+  settled(here, here.root);
+});
+
+test("types 31, 45: in the flow of a type, a teammate of somebody else stays as they are, and one of this Studio stays linked", () => {
+  const here = hunting(), ana = { name: "Ana", face: "plain", color: "#112233", about: "Reads.", skill: null, skills: {}, instructions: "Read twice.", rules: [] };
+  commit(here, here.root, (config) => { config.others[0].flow.steps[1].agents[0].member = "somebody-abc123"; return config; });
+  assert.doesNotMatch(here.task(here.root), /Note:/);
+  here.studio((store) => { const project = store.projectAt(here.root); project.others[0].changes = { agents: { dev: { instructions: "Only here." } }, added: [] }; store.saveProject(project.id, project, project.rev); });
+  here.task(here.root);
+  assert.deepEqual([readFlow(here.root).others[0].flow.steps.map((step) => step.agents[0].member), readFlow(here.root).others[0].flow.steps[0].agents[0].instructions], [["", "somebody-abc123"], "Only here."]);
+  settled(here, here.root);
+  const team = hunting();
+  const { id } = team.studio((store) => store.createMember(ana));
+  rewrite(team, "Bug hunt", (flow) => ({ ...flow, steps: [flow.steps[0], { ...flow.steps[1], agents: [{ ...flow.steps[1].agents[0], ...ana, member: id, instructions: "" }] }] }));
+  team.ok(team.root, "update"); saved(team);
+  commit(team, team.root, (config) => { sayIn(config.others[0].flow, "Theirs."); return config; });
+  assert.doesNotMatch(team.ok(team.root, "update", "--from", "project"), /teammate:/);
+  team.studio((store) => { const member = store.team().items[0]; store.saveMember(member.id, { ...member, instructions: "Read three times." }, member.rev); });
+  team.task(team.root);
+  assert.match(read(team.root, ".claude/agents/toscanini-bug-fix--rev.md"), /Read three times\./);
+  commit(team, team.root, (config) => { config.others[0].flow.steps[1].agents[0].instructions = "Read once."; return config; });
+  assert.match(team.ok(team.root, "update", "--from", "project"), /- teammate: Ana \(this agent is not the one of your team/);
+});
+
+test("types 7: one flow for everything on one computer takes the files away on another one too", async () => {
+  const here = hunting(), { web, meet } = await account(here); await here.later(here.root, "task", "start", "X", "--type", "feature", "--session", "b"); await meet();
+  const [project] = web.projects().items; assert.deepEqual(project.others.map(({ types }) => types), [["bug-fix", "production-bug"]]);
+  web.saveProject(project.id, { ...project, others: [], types: null }, project.rev); await meet();
+  await here.later(here.root, "task", "start", "X", "--type", "bug-fix", "--session", "a");
+  assert.deepEqual([second(here.root), readFlow(here.root).others], [[], undefined]);
+});
+
+test("types 39: a flow that serves only some types cannot be deleted while the project uses it", () => {
+  const here = hunting();
+  here.studio((store) => { const { id } = store.flows([]).items.find(({ name }) => name === "Bug hunt"); assert.throws(() => store.removeFlow(id), /shop still follows this flow/); });
 });
