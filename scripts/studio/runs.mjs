@@ -26,21 +26,29 @@ const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
 /** What is known to be a secret by its form, or by the name before it: `DB_PASSWORD=`, `"client_secret": "`, `**API key**: `, `--token `, `Bearer `. */
 const NAMED = /(?<![\w-])(?:[\w-]{0,60}?(?:passw(?:or)?d|passphrase|passcode|senha|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)[\w-]{0,30}|[\w-]{1,60}[-_](?:pass|pwd|key)|pwd|pass(?==))/;
 const PLAIN_WORD = /^(none|null|true|false|yes|no|missing|required|optional|empty|unknown|invalid|expired|wrong|ok)$/i;
+/** Such a name with what stands between it and its secret. */
+const BEFORE = `${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S{0,2000}(?:\\d|\\[secret))|\\s*\\|\\s*(?=\\S{0,2000}(?:\\d|\\[secret)))`;
+/** A value that is itself the name of a secret, with its own value after it: `Secrets:\n  DB_PASSWORD: ...`. */
+const NEXT = `(?!\\S{0,60}?(?:${BEFORE}|(?:authorization|cookie)["'\`*]{0,3}\\s*[:=]|(?:bearer|basic|password|passwd|passphrase|passcode|senha)\\s)|--?[\\w-]{0,40}(?:password|secret|token|key|user|u)\\s)`;
+/** A secret after its name. `not` says what is no value. */
+const afterName = (not = "") => [new RegExp(`(${BEFORE})${not}("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
+  // "Password: show an error" goes on as a sentence.
+  const word = value.replace(/[.!?]+$/, "");
+  return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
+}];
 const SECRETS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|$)/g, "[secret]"],
   [/(?<![\w-])(?:sk|pk|rk|gh[pousr]|github_pat|glpat|npm|xox[abprs]|hf|whsec|GOCSPX)[-_][-\w]{10,}|\bA[KS]IA[0-9A-Z]{12,}|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]+)?/g, "[secret]"],
-  [/(\bauthorization["'`*]{0,3}\s{0,3}[:=]["'`*]{0,3}\s{0,3}["'`]?)(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*\d)[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
-  [/((?:set-)?cookie["'`*]{0,3}\s{0,3}:["'`*]{0,3}\s{0,3})[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
+  // First what comes after the last of some names in a row. Then, after all the others, also a name in the place of a value: it can be the secret.
+  afterName(NEXT),
+  [/(\b(?:(?:proxy-)?authorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`*]{0,3}){1,3})(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*(?:\d|\[secret))[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
+  [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
   [/(\b(?:bearer|basic)\s+)(?=[^\s"'`,]*\d|[^\s"'`,]{16})[^\s"'`,]{8,}/gi, "$1[secret]"],
-  [new RegExp(`(${NAMED.source}["'\`*]{0,3}(?:\\s{0,3}[:=]["'*]{0,3}\\s{0,3}|\\s+is\\s+(?=\\S*\\d)|\\s{0,3}\\|\\s{0,3}(?=\\S*\\d)))("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
-    // "Password: show an error" goes on as a sentence.
-    const word = value.replace(/[.!?]+$/, "");
-    return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
-  }],
   [/((?<!\S)--?[\w-]{0,40}(?:password|secret|token|key)\s+)(?=\S*\d)[^\s"'`]{6,}/gi, "$1[secret]"],
   [/((?<!\S)(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g, "$1[secret]"],
   [/(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g, "$1[secret]"],
   [/(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi, "$1[secret]"],
+  afterName(),
   // Data of people, as far as it has a form. A name has none.
   [/(?<![\w.+-])[\w.+-]{1,64}@[a-z0-9-]{1,60}(?:\.[a-z0-9-]{1,60}){0,5}\.[a-z]{2,20}(?![\w-])/gi, "[email]"],
   [/(?<![\w.-])(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}-\d{2}-\d{4}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\+\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]?\d{3,5}[ .-]?\d{4})(?![\w-])/g, "[number]"],
@@ -115,6 +123,8 @@ function lastPart(path) {
   return parts.at(-1) ?? "~";
 }
 
+/** The start of a text that is too long. */
+const cut = (text, longest) => (text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text);
 /** What an agent wrote, without the code, the folders of the computer and what looks like a secret. It goes by the looks of each line, so a
     piece of code inside a sentence can still get through. */
 export function plain(value, longest = LONGEST) {
@@ -129,9 +139,16 @@ export function plain(value, longest = LONGEST) {
   }
   // Addresses on the web are not paths.
   text = lines.join("\n").replace(/(?<![\w./:~-])(?:file:\/\/|~|[A-Za-z]:)?(?:[\\/][\w.@+-]+)+[\\/]?/g, lastPart);
-  text = text.replace(/\n{3,}/g, "\n\n").trim();
-  return text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text;
+  return cut(text.replace(/\n{3,}/g, "\n\n").trim(), longest);
 }
+
+/** What history.mjs says of an agent that gave no verdict yet. Its work is done by the main agent, or the person is asked to go on without it,
+    and then the reason comes after. Both are texts, so where the texts did not go nobody knows which agent it is. */
+export const DOING = "the main agent does its work", ASKED = "asked to go on without it: ";
+/** Whether these words, of one visit here, still count for the same visit with other numbers: they are about that moment only. The time that
+    was worked does not go on while the person is asked about an agent, so another one is another question. The time of a
+    file can be a few milliseconds before the one written in it. */
+const stillSo = (why, mine, visit) => (why.startsWith(ASKED) ? visit.state === "waiting" && Math.abs(visit.worked - mine.worked) < 10 : !why.startsWith(DOING) || ["open", "waiting"].includes(visit.state));
 
 const VERDICTS = ["approve", "reject", "working", ""], STATES = ["passed", "back", "open", "waiting", "cancelled"], STATUS = ["open", "waiting", "finished", "cancelled"];
 function refuse(what) { throw new Error(`${what} is not right`); }
@@ -272,16 +289,24 @@ export function withWords(kind, body, words) {
     visits: body.visits.map((visit, at) => {
       const mine = words.visits[at];
       if (mine?.step !== visit.step) return visit;
-      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
+      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why && stillSo(own.why, mine, visit) ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
     }),
   };
 }
 
-/** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
+/** A note as the account takes it, in parts of up to 2000 characters. */
+function parts(note) {
+  if (note.length <= 2000) return [note];
+  const space = note.lastIndexOf(" ", 2000), end = space > 1000 ? space : 2000;
+  return [note.slice(0, end).trimEnd(), ...parts(note.slice(end).trimStart())];
+}
+/** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. The notes and why
+    each agent is in or out are sentences of Toscanini with texts in them: those came through `plain` there, each by itself, and here a sentence
+    is only cut. */
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
-    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
-    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000), links: detail.links });
+    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: cut(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: cut(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
+    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).flatMap((note) => (longest === LONGEST ? parts(note) : cut(note, longest ? 1000 : 200))), reason: plain(detail.reason, 1000), links: detail.links });
     if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
   }
 }

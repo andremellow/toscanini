@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { lookout } from "../scripts/flow/arrive.mjs";
 import { parsed } from "../scripts/flow/common.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock, unusedIn } from "../scripts/flow/project.mjs";
-import { account, agent, computer, flowOf, known, opened, read } from "./computer.mjs";
+import { account, agent, computer, flowOf, known, opened, read, UNSEEN } from "./computer.mjs";
 
 const TYPES = [["feature", "New feature"], ["small-fix", "Small fix"], ["bug-fix", "Bug fix"], ["production-bug", "Production bug"]].map(([id, name]) => ({ id, name }));
 const typed = (flow, types = TYPES) => ({ ...flow, types });
@@ -54,7 +54,7 @@ function before(commit) {
   writeFileSync(join(folder, "VERSION"), "0.10.0\n");
   return join(folder, "scripts/toscanini.mjs");
 }
-const BEFORE = "0668226", old = before(BEFORE), skip = old ? false : `the commit ${BEFORE} is not here`;
+const BEFORE = "af0fda2", old = before(BEFORE), skip = old ? false : `the commit ${BEFORE} is not here`;
 /** Runs the version before, with the data of this computer. */
 const byOld = (here, cwd, ...args) => { const out = spawnSync(process.execPath, ["--import", resolve("tests/offline.mjs"), old, ...args], { cwd, encoding: "utf8", env: here.env }); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
 const skill = { source: "catalog", id: "catalog:addyosmani/agent-skills/skills/spec-driven-development", title: "Spec-driven development", repo: "addyosmani/agent-skills", path: "skills/spec-driven-development", sha: "702dac3bb2282d8c88c003acb15070e21331cd08" };
@@ -242,7 +242,7 @@ test("types 36: the version before runs the main flow for everything, and takes 
   assert.deepEqual(kept(), Object.fromEntries(own.map((path) => [path, files[path]])));
   assert.doesNotMatch(read(here.root, "AGENTS.md"), /Another flow/);
   const said = here.ok(here.root, "task", "start", "Y", "--type", "bug-fix", "--session", "new");
-  assert.doesNotMatch(said, /Note:|choose/);
+  assert.doesNotMatch(said.replace(UNSEEN, ""), /Note:|choose/);
   assert.match(read(here.root, "AGENTS.md"), /Another flow is used for Bug fix/);
   assert.match(read(here.root, ".claude/agents/toscanini-dev.md"), /Do more\./);
   assert.deepEqual(kept(), Object.fromEntries(own.map((path) => [path, files[path]])));
@@ -264,7 +264,7 @@ const briefOf = (root, task, id) => read(root, `.toscanini/runtime/tasks/${task.
 
 test("types 3, 19: each type runs its flow, and the first lines say the type and the flow, also with one flow only", () => {
   const here = hunting(), bug = talking(here, "a"), feature = talking(here, "b");
-  assert.match(bug.start("bug-fix"), /^Type of work: Bug fix\. Flow: Bug hunt\.\nTell the person both in one line, and go on\. If they say it is another type and no code was written yet: toscanini task cancel "<their words>" --session a, and start it again with --type <type>\.\n\nStep 1 of 2[\s\S]*- toscanini-bug-fix--dev /);
+  assert.match(bug.start("bug-fix"), /^Type of work: Bug fix\. Flow: Bug hunt\.\nTell the person both in one line, and go on\. If they say it is another type and no code was written yet: toscanini task cancel "<their words>" --session a, and start it again with --type <type>\.\n\nNote: Toscanini's hooks do not see [^\n]*\n[^\n]*\n\nStep 1 of 2[\s\S]*- toscanini-bug-fix--dev /);
   assert.match(feature.start("feature"), /^Type of work: New feature\. Flow: Mine\.\n[\s\S]*- toscanini-dev /);
   assert.deepEqual([bug.record().slot, bug.record().flow.name, "slot" in feature.record()], ["bug-fix", "Bug hunt", false]);
   assert.match(briefOf(here.root, bug.record(), "dev"), /Type of work: Bug fix\n[\s\S]*read `\.claude\/agents\/toscanini-bug-fix--dev\.md` completely/);
@@ -315,7 +315,7 @@ test("types 13: in a task only the agents of its own flow count, by their whole 
   // By hand it is the id, or the name of the subagent.
   for (const [at, name] of ["dev", "bug-fix--dev", "toscanini-bug-fix--dev", "toscanini_bug_fix__dev"].entries()) {
     const free = talking(here, `n${at}`); free.start("bug-fix");
-    assert.equal(here.ok(here.root, "task", "done", name, "approve", "Good.", "--session", `n${at}`), "Recorded. Run 'toscanini task next'.\n");
+    assert.equal(here.ok(here.root, "task", "done", name, "approve", "Good.", "--run", "a1", "--session", `n${at}`), "Recorded. Run 'toscanini task next'.\n");
   }
 });
 
@@ -892,8 +892,8 @@ const reaches = (here, change, first = "") => {
   }
   settled(here, here.root);
 };
-/** What a command, a task or a conversation says in its notes, each once. */
-const notesIn = (said) => [...said.matchAll(/^Note: (.*)$/gm)].map(([, note]) => note);
+/** What a command, a task or a conversation says in its notes, each once. That no hook sees a conversation is only for who starts a task in it. */
+const notesIn = (said) => [...said.replace(UNSEEN, "").matchAll(/^Note: (.*)$/gm)].map(([, note]) => note);
 /** The person writes in types.json, here and nowhere else. */
 const byHand = (here, change) => { const path = join(here.root, ".toscanini/flows/types.json"), saved = JSON.parse(read(path)); change(saved.flows); writeFileSync(path, `${JSON.stringify(saved, null, 2)}\n`); };
 
@@ -1249,4 +1249,177 @@ test("types 24: while Studio is open, a change only in the list of the other flo
     assert.deepEqual(look.fresh(), [here.root]);
     assert.deepEqual([look.look(look.fresh()), shows(), look.fresh()], [true, 1, []]);
   });
+});
+
+// ---- agents that really run, in the flow of a type
+
+/** Which subagents a text says to start, and which work it gives the main agent, in order. */
+const calls = (said) => [...said.matchAll(/^- (toscanini[-_]\S+) |work of (\w+) yourself/gm)].map(([, name, own]) => name ?? `me: ${own}`);
+/** A task for a bug in a conversation that the hooks see, unless it is said otherwise. */
+function working({ main = MAIN, hunt = HUNT, session = "a", type = "bug-fix", seen = "claude" } = {}) {
+  const here = hunting(main, hunt), talk = talking(here, session);
+  // The tests may run inside a coding agent, which a script does not.
+  here.env.CLAUDECODE = "";
+  const hook = (event, more = {}) => { const out = here.run(here.root, ["hook", seen || "claude"], JSON.stringify({ hook_event_name: event, session_id: session, cwd: here.root, ...more })); assert.equal(out.status, 0, out.stderr); return out.stdout ? JSON.parse(out.stdout) : null; };
+  if (seen) hook("SessionStart", { source: "startup" });
+  const said = talk.start(type), no = (...args) => { const was = talk.record(), out = here.run(here.root, ["task", ...args, "--session", session]); assert.notEqual(out.status, 0, out.stdout); assert.deepEqual(talk.record(), was, "a refusal changes nothing"); return out.stderr; };
+  /** The person answers in the conversation. */
+  const person = (words, ...how) => { if (seen) hook("UserPromptSubmit", { prompt: words }); return talk.task("answer", words, ...how); };
+  return { ...here, ...talk, hook, said, no, person, report: () => read(here.root, `.toscanini/runtime/tasks/${talk.record().id}/report.md`), brief: (id) => briefOf(here.root, talk.record(), id) };
+}
+const PASSED = /every step of the flow passed/;
+
+test("types 49: the hooks see an agent of the flow of the type run, and the one of the main flow with the same id proves nothing", () => {
+  const { said, hook, says, task, no, record, report } = working();
+  assert.doesNotMatch(said, /Note:|--run/);
+  // Its start, its end and what it hands back: none of them is of this task.
+  says("toscanini-dev"); hook("SubagentStart", { agent_type: "toscanini-dev", agent_id: "m1" });
+  hook("PostToolUse", { tool_name: "SubagentHandback", agent_type: "toscanini-dev", agent_id: "m1", tool_input: { message: "VERDICT: APPROVE" } });
+  hook("SubagentStop", { agent_type: "toscanini-dev", agent_id: "m1", last_assistant_message: "VERDICT: APPROVE" });
+  assert.deepEqual([record().results, record().running], [{}, {}]);
+  assert.match(task("next"), /- toscanini-bug-fix--dev /);
+  const why = no("done", "dev", "approve", "It ran.");
+  assert.match(why, /reads the verdict of toscanini-bug-fix--dev by itself[\s\S]*toscanini task without dev "<why>" --session a/); assert.doesNotMatch(why, /toscanini-dev/);
+  hook("SubagentStart", { agent_type: "toscanini-bug-fix--dev", agent_id: "d1" });
+  assert.equal(record().running.d1.agent, "dev");
+  hook("PostToolUse", { tool_name: "SubagentHandback", agent_type: "toscanini-bug-fix--dev", agent_id: "d1", tool_input: { message: "Done.\nVERDICT: APPROVE" } });
+  hook("SubagentStop", { agent_type: "toscanini-bug-fix--dev", agent_id: "d1", last_assistant_message: "" });
+  assert.deepEqual([record().results.dev.witnessed, record().results.dev.run], [true, "d1"]);
+  assert.match(task("next"), /- toscanini-bug-fix--rev /); says("toscanini-bug-fix--rev");
+  assert.match(task("next"), PASSED); assert.doesNotMatch(report(), /proof|not seen/);
+});
+
+test("types 49: a command about an agent takes its short id and its whole name, and never the one of another flow of the project", () => {
+  for (const name of ["dev", "bug-fix--dev", "toscanini-bug-fix--dev", "toscanini_bug_fix__dev"]) {
+    const { task, record } = working();
+    assert.match(task("without", name, "it does not start"), /decides if it goes on without dev\. The reason given: it does not start/, name);
+    assert.equal(record().question.leave, "dev");
+  }
+  const bug = working({ seen: "" });
+  for (const name of ["toscanini-dev", "toscanini_dev", "toscanini-feature--dev"]) {
+    for (const args of [["without", name, "it does not start"], ["done", name, "approve", "Good.", "--run", "r1"]]) assert.match(bug.no(...args), new RegExp(`${name.replaceAll("_", "-")} is not expected now\\. Waiting for: toscanini-bug-fix--dev`));
+  }
+  const feature = working({ seen: "", type: "feature" });
+  for (const args of [["without", "toscanini-bug-fix--dev", "it does not start"], ["done", "toscanini-bug-fix--dev", "approve", "Good.", "--run", "r1"]]) assert.match(feature.no(...args), /bug-fix--dev is not expected now\. Waiting for: dev/);
+  assert.match(feature.task("without", "toscanini-dev", "it does not start"), /goes on without dev/);
+});
+
+test("types 49: the person leaves out a reviewer of the flow of a type for the whole task, and nobody calls it back", () => {
+  const hunt = typed({ ...flowOf("Bug hunt", "Hunt it."), steps: [HUNT.steps[0], { ...HUNT.steps[1], agents: [agent("rev", { onReject: "step:build" }), agent("ios", { name: "Phone", onReject: "step:build" })] }] });
+  const { says, task, person, no, record, report, studio } = working({ hunt });
+  says("toscanini-bug-fix--dev"); assert.deepEqual(calls(task("next")), ["toscanini-bug-fix--rev", "toscanini-bug-fix--ios"]);
+  task("without", "toscanini-bug-fix--ios", "it stops at once");
+  // The one of the main flow with the id of who still works changes nothing, and who does work goes on.
+  says("toscanini-rev"); assert.equal(record().status, "waiting"); assert.equal(record().results.rev, undefined);
+  says("toscanini-bug-fix--rev", "It breaks.\nVERDICT: REJECT"); assert.equal(record().results.rev.verdict, "reject");
+  assert.deepEqual(calls(person("Go on", "--go-on")), ["toscanini-bug-fix--dev"]);
+  assert.match(no("call", "toscanini-bug-fix--ios", "it matters"), /Phone is out of this task, as the person decided, so it cannot be called/);
+  says("toscanini-bug-fix--dev"); assert.deepEqual(calls(task("next")), ["toscanini-bug-fix--rev"]);
+  says("toscanini-bug-fix--rev"); assert.match(task("next"), /^The task is finished, without Phone, as the person decided\./);
+  assert.match(report(), /Bug fix, with the flow "Bug hunt"\.[\s\S]*Phone stayed out, left out by the person/);
+  assert.deepEqual(studio((store) => store.runs().map(({ type, status, flow }) => [type, status, flow.name])), [["Bug fix", "finished", "Bug hunt"]]);
+});
+
+test("types 49: when the person lets the main agent write the code, only it and the agent of this flow can", () => {
+  const { edit, says, task, person, no, record, report, brief, hook } = working();
+  assert.match(edit(""), /only toscanini-bug-fix--dev changes code\. Start it as a subagent/);
+  task("without", "toscanini-bug-fix--dev", "it does not start");
+  assert.match(edit(""), /waiting for the person/); assert.match(edit("toscanini-dev"), /waiting for the person/);
+  const said = person("Write it yourself", "--go-on");
+  assert.deepEqual(calls(said), ["me: dev"]); assert.match(said, /toscanini task done dev approve\|reject "<what you did, and the evidence>" --session a/); assert.doesNotMatch(said, /--run/);
+  assert.match(brief("dev"), /read `\.claude\/agents\/toscanini-bug-fix--dev\.md` completely/);
+  assert.equal(edit(""), ""); assert.equal(edit("toscanini-bug-fix--dev"), "");
+  assert.match(edit("toscanini-dev"), /only toscanini-bug-fix--dev changes code, or the main agent itself, as the person decided\./);
+  assert.match(no("done", "dev", "approve", "Mine.", "--run", "r1"), /If toscanini-bug-fix--dev ran after all, Toscanini reads its verdict/);
+  // Someone of the main flow that ends now does not end this work.
+  says("toscanini-dev"); assert.deepEqual(record().results, {});
+  task("done", "toscanini-bug-fix--dev", "approve", "Wrote it.");
+  assert.equal(record().results.dev.main, true);
+  assert.deepEqual(calls(task("next")), ["toscanini-bug-fix--rev"]); says("toscanini-bug-fix--rev");
+  assert.match(task("next"), /^The task is finished, but the main agent did the work of dev, as the person decided\./);
+  assert.match(report(), /the main agent did the work of dev \(as the person decided\) and approved it/);
+  assert.equal(hook("Stop"), null);
+});
+
+test("types 49: an agent of the flow of the type that runs after all ends the question about it, and one of the main flow does not", () => {
+  const { says, task, record } = working();
+  task("without", "dev", "it does not start");
+  says("toscanini-dev"); assert.deepEqual([record().status, record().question.leave], ["waiting", "dev"]);
+  says("toscanini-bug-fix--dev"); assert.deepEqual([record().status, record().results.dev.witnessed], ["open", true]);
+  assert.deepEqual(calls(task("next")), ["toscanini-bug-fix--rev"]);
+});
+
+test("types 49: where no hook sees the agents, each verdict in the flow of a type needs a run, and no name of an agent is one", () => {
+  const { said, no, task, report } = working({ seen: "" });
+  assert.match(said, /- toscanini-bug-fix--dev \(toscanini_bug_fix__dev in Codex\) — tell it[\s\S]*toscanini task done dev approve\|reject "<its final message>" --run <id of its run> --session a/);
+  assert.match(no("done", "dev", "approve", "Good."), /Say which run of toscanini-bug-fix--dev this is, with --run <id>/);
+  for (const run of ["dev", "toscanini-bug-fix--dev", "toscanini_bug_fix__dev", "Toscanini-Bug-Fix--Rev", "bug-fix--rev", "toscanini-dev", "toscanini_rev", "toscanini-feature--dev", "a"]) assert.match(no("done", "dev", "approve", "Good.", "--run", run), /is not the id of a run/, run);
+  task("done", "toscanini-bug-fix--dev", "approve", "Good.", "--run", "r1"); task("next");
+  assert.match(no("done", "toscanini-bug-fix--rev", "approve", "Good.", "--run", "r1"), /already the one of dev/);
+  task("done", "toscanini_bug_fix__rev", "approve", "Good.", "--run", "r2");
+  assert.match(task("next"), /^The task is finished, but 2 of 2 agents have no proof that they ran: dev, rev\./);
+  assert.match(report(), /dev approved \(declared, not seen, run r1\)/);
+});
+
+test("types 49: in Codex the names with underscores are the ones to start, that count, and that a command takes", () => {
+  const { said, hook, record, task, person } = working({ seen: "codex" });
+  assert.deepEqual(calls(said), ["toscanini_bug_fix__dev"]); assert.match(said, /agent_type and task_name both set to the name below/);
+  const ends = (name, id) => { hook("SubagentStart", { agent_type: name, agent_id: id }); hook("SubagentStop", { agent_type: name, agent_id: id, last_assistant_message: "VERDICT: APPROVE" }); };
+  ends("toscanini_dev", "m1"); assert.deepEqual(record().results, {});
+  ends("toscanini_bug_fix__dev", "d1"); assert.deepEqual([record().results.dev.witnessed, record().results.dev.run], [true, "d1"]);
+  assert.deepEqual(calls(task("next")), ["toscanini_bug_fix__rev"]);
+  assert.match(task("without", "toscanini_bug_fix__rev", "it does not start"), /goes on without rev/);
+  assert.match(person("Go on", "--go-on"), /^The task is finished, without rev, as the person decided\./);
+});
+
+test("types 49: a task starts with the type and the flow, then that no hook sees the conversation, and then what to do", () => {
+  const here = hunting(), first = (flag) => `Type of work: Bug fix. Flow: Bug hunt.\nTell the person both in one line, and go on. If they say it is another type and no code was written yet: toscanini task cancel "<their words>"${flag}, and start it again with --type <type>.\n\n`;
+  assert.ok(talking(here, "a").start("bug-fix").startsWith(`${first(" --session a")}${UNSEEN}Step 1 of 2: Build.`));
+  const seen = talking(here, "b"); seen.hook("SessionStart", { source: "startup" });
+  assert.ok(seen.start("bug-fix").startsWith(`${first(" --session b")}Step 1 of 2: Build.`));
+  // Under another session the warning says what to do, with the first lines still before it.
+  const own = { ...here.env, CLAUDE_CODE_SESSION_ID: "b" }, out = spawnSync(process.execPath, ["--import", resolve("tests/offline.mjs"), resolve("scripts/toscanini.mjs"), "task", "start", "X", "--type", "bug-fix", "--session", "made-up"], { cwd: here.root, encoding: "utf8", env: own });
+  assert.equal(out.status, 0, out.stderr); assert.ok(out.stdout.startsWith(`${first(" --session made-up")}Warning: this task was started with --session made-up, but this conversation is b.`), out.stdout);
+  assert.doesNotMatch(out.stdout, /Note: Toscanini's hooks/);
+});
+
+test("types 49: an open task whose type gets another flow keeps its agents, for the hooks, for the person and for the main agent", () => {
+  const here = working(), { says, edit, task, person, brief, record, no } = here;
+  here.studio((store) => store.createFlow(typed({ ...flowOf("Third", "Third way."), steps: [{ ...HUNT.steps[0], agents: [agent("dev", { edits: true, instructions: "Third way." }), agent("extra", { edits: true })] }] })));
+  choose(here, here.root, [["Third", "bug-fix", "production-bug"]]); here.ok(here.root, "update");
+  assert.match(read(here.root, ".claude/agents/toscanini-bug-fix--dev.md"), /Third way\./);
+  assert.deepEqual(calls(task("next")), ["toscanini-bug-fix--dev"]);
+  assert.match(no("without", "toscanini-bug-fix--extra", "it is new"), /extra is not expected now/); assert.match(edit("toscanini-bug-fix--extra"), /only toscanini-bug-fix--dev/);
+  task("without", "dev", "it does not start"); assert.deepEqual(calls(person("Write it yourself", "--go-on")), ["me: dev"]);
+  assert.equal(edit(""), "");
+  // The main agent reads what the agent would: the text this task started with.
+  const copy = brief("dev").match(/is of another flow[^`]*`(.+?)`/)[1]; assert.match(read(here.root, copy), /Hunt it\./);
+  task("done", "dev", "approve", "Wrote it."); task("next"); says("toscanini-bug-fix--rev");
+  assert.match(task("next"), /^The task is finished, but the main agent did the work of dev/); assert.equal(record().flow.name, "Bug hunt");
+  // Without hooks too, and when the project has one flow for everything meanwhile.
+  const quiet = working({ seen: "" }); choose(quiet, quiet.root, []); quiet.ok(quiet.root, "update");
+  assert.deepEqual(calls(quiet.task("next")), ["toscanini-bug-fix--dev"]);
+  assert.match(quiet.no("done", "dev", "approve", "Good.", "--run", "toscanini-dev"), /is not the id of a run/);
+  quiet.task("done", "toscanini-bug-fix--dev", "approve", "Good.", "--run", "r1"); assert.deepEqual(calls(quiet.task("next")), ["toscanini-bug-fix--rev"]);
+});
+
+test("types 49: what to start is named in order, with the part of the main agent where the flow puts it", () => {
+  const hunt = typed({ ...flowOf("Bug hunt"), steps: [{ ...HUNT.steps[0], agents: ["first", "middle", "last"].map((id) => agent(id, { edits: true })) }, HUNT.steps[1]] });
+  for (const [seen, name] of [["claude", (id) => `toscanini-bug-fix--${id}`], ["codex", (id) => `toscanini_bug_fix__${id}`]]) {
+    const { said, task, person } = working({ hunt, seen });
+    assert.deepEqual(calls(said), ["first", "middle", "last"].map(name));
+    task("without", name("middle"), "it does not start");
+    const then = person("Do it yourself", "--go-on"); assert.deepEqual(calls(then), [name("first"), "me: middle", name("last")]);
+    assert.match(then, /When that is finished, do the work of middle yourself, as the person decided\./);
+  }
+});
+
+test("types 49: a type that the other flow does not have takes the same answers, and a lesson about work of the main agent is of that flow", () => {
+  const here = working({ type: "production-bug", hunt: typed(flowOf("Bug hunt", "Hunt it."), [{ id: "bug-fix", name: "Bug" }]) }), { task, person, record } = here;
+  task("without", "toscanini-bug-fix--dev", "it does not start"); person("Write it yourself", "--go-on");
+  task("done", "dev", "reject", "I cannot."); task("next"); task("cancel", "Enough");
+  const id = record().id; assert.match(here.ok(here.root, "task", "learn", "--task", id), /The main agent, who did the work of dev \(dev\), in Build/);
+  assert.match(here.run(here.root, ["task", "learn", "toscanini-dev", "Look first.", "--why", "It broke.", "--task", id]).stderr, /"toscanini-dev" is not an agent of this task/);
+  here.ok(here.root, "task", "learn", "toscanini-bug-fix--dev", "Look first.", "--why", "It broke.", "--task", id);
+  assert.deepEqual(here.studio((store) => store.suggestions().map(({ type, agent }) => [type, agent])), [["production-bug", "dev"]]);
 });

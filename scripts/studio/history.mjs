@@ -3,13 +3,14 @@
 
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { agentsIn } from "../flow/join.mjs";
+import { agentsIn, asIs, clause } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
-import { readTask, usable } from "../flow/task.mjs";
+import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
+import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { goodLinks, linkName, refOf, runFrom } from "./runs.mjs";
+import { ASKED, DOING, goodLinks, linkName, plain, refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -55,8 +56,11 @@ function checked(task) {
   return task;
 }
 
-/** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. */
-function visitsOf(task, now = Date.now()) {
+/** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. For the page of
+    this computer the sentences are whole. With `leaves`, for what is kept and sent, each text that somebody wrote went through `plain` before it
+    was in any sentence. The words that Toscanini puts around it never do, because a page finds an agent by them. */
+function visitsOf(task, now = Date.now(), leaves = false) {
+  const free = leaves ? plain : asIs, whyOf = ({ why, kept }) => String(leaves ? kept ?? plain(why) : why), reasonIn = (list, id) => { const one = list?.find(({ agent }) => agent === id); return one?.why ? whyOf(one) : ""; };
   let start = time(task.started);
   const told = new Set();
   const visit = (step, results, joined, out, end, state, more = {}) => {
@@ -67,18 +71,22 @@ function visitsOf(task, now = Date.now()) {
     const waiting = state === "waiting" || (state === "cancelled" && Boolean(task.question)), last = Math.max(start, ...results.map((result) => time(result.at)));
     // Between the last agent and the answer the task was only waiting for the person.
     // Toscanini may ask before the agents and check after them, so where it did, only the time of the question itself is waiting.
-    const checks = task.checks?.some((check) => check.step === step), from = (question) => (question.asked && (checks || question.allow) ? Math.max(start, time(question.asked)) : last);
-    const asked = [...heard.map((answer) => [from(answer), time(answer.at)]), ...(waiting ? [[from({ ...task.question, asked: task.question?.at }), end]] : [])];
-    const exact = checks || heard.some(({ allow }) => allow) || task.question?.allow;
+    // The same where a question did not wait for the agents to end. One rule for the whole visit, or the same time would count twice.
+    const exact = task.checks?.some((check) => check.step === step) || heard.some(({ allow, without }) => allow || without) || (waiting && Boolean(task.question?.allow || task.question?.leave));
+    const from = (question) => (question.asked && exact ? Math.max(start, time(question.asked)) : last);
+    const asked = [...heard.map((answer) => [from(answer), time(answer.at)]), ...(waiting ? [[from({ asked: task.question?.at }), end]] : [])];
     const waited = exact ? asked.reduce((sum, [from, to]) => sum + Math.max(0, to - from), 0) : asked.length ? end - last : 0, worked = end - start - waited;
     // Agents that change code run one after the other, so each one starts when the one before ended.
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
-    const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
-    for (const agent of agents) Object.assign(agent, reason(agent.id));
+    const reason = (id) => { const why = reasonIn(joined, id); return why ? { why } : {}; };
+    for (const agent of agents) {
+      const result = results.find((result) => result.agent === agent.id), too = !result.main && mixedWhy(task, result), { why } = reason(agent.id);
+      Object.assign(agent, result.main ? { why: byMain(task, agent.id) } : too ? { why: [too, ...(why && why !== "always" ? [why] : [])].join(", ") } : reason(agent.id));
+    }
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow }) => !allow).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map((one) => ({ id: one.agent, why: whyOf(one) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
@@ -86,8 +94,10 @@ function visitsOf(task, now = Date.now()) {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
-    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(task.in?.find(({ agent }) => agent === id)?.why ? { why: String(task.in.find(({ agent }) => agent === id).why) } : {}) })));
-    if (task.status === "waiting") Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
+    const live = ["open", "waiting"].includes(task.status), stateOf = (id, works) => (live && id === task.question?.leave ? `${ASKED}${clause(task.question.why, free)}` : live && !works && leftOut(task, id)?.edits ? `${DOING}, ${decided(task, id)}` : reasonIn(task.in, id));
+    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => { const works = live && id !== task.question?.leave && working.includes(id), why = stateOf(id, works); return { id, verdict: works ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(why ? { why } : {}) }; }));
+    // An earlier version refuses a question it does not know, so one about an agent that cannot run is told by having none.
+    if (task.status === "waiting" && !task.question?.leave) Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
   }
   return visits;
@@ -96,23 +106,43 @@ function visitsOf(task, now = Date.now()) {
 /** With `toscanini task ask` the main agent asks the person in the middle of a step, which stays open in the record. */
 const statusOf = ({ status, asking }) => (status === "open" && asking ? "waiting" : status);
 /** What the page gets of a task that asks this way: its step waits too. What is kept and sent has the step as open, because an earlier
-    version says that somebody rejected a step that waits, unless it was for an OK. */
-const asked = (status, visits) => visits.map((visit, at) => (status === "waiting" && visit.state === "open" && at === visits.length - 1 ? { ...visit, state: "waiting" } : visit));
+    version says that somebody rejected a step that waits, unless it was for an OK. A step that waits by itself, with no question, is about
+    an agent that cannot run, so this one says that it is `asking`. */
+const asked = (status, visits) => visits.map((visit, at) => (status === "waiting" && visit.state === "open" && at === visits.length - 1 ? { ...visit, state: "waiting", asking: true } : visit));
 const marksOf = (status, visits) => asked(status, visits).filter((visit) => visit.agents.length || visit.waited || ["waiting", "cancelled"].includes(visit.state)).map((visit) => visit.state);
 const named = (links) => links.map((link) => ({ ...link, name: linkName(link) })), LAST_DATE = 8.64e15;
-/** Of a task that is not over: the step it is in, who joined it and gave no verdict yet, where it runs, and when it was last heard of. That
-    is as far as the times in its record go, so it needs no field of its own, and a task from an earlier version has it too. */
+/** Of a task that is not over: the step it is in, who joined it and gave no verdict yet, where it runs, and when it was last heard of. While
+    the person decides if it goes on without an agent, `about` is that one, empty where it is not known, and nobody else is named beside it. The last news
+    are as far as the times in its record go, so it needs no field of its own, and a task from an earlier version has it too. */
 function nowOf({ status, started }, flow, visits, place) {
   if (!["open", "waiting"].includes(status)) return {};
   const last = visits.at(-1), at = flow.steps.findIndex(({ id }) => id === last?.step), called = (id) => String(agentsIn(flow).find((agent) => agent.id === id)?.name ?? id).slice(0, 200);
   const news = Math.min(LAST_DATE, time(started) + visits.reduce((sum, { worked, waited }) => sum + worked + waited, 0));
-  return { now: { step: String(flow.steps[at]?.name ?? "").slice(0, 200), number: at + 1, of: flow.steps.length, who: (last?.agents ?? []).filter(({ verdict }) => !["approve", "reject"].includes(verdict)).map(({ id }) => called(id)), news: new Date(news).toISOString(), place } };
+  const without = last?.state === "waiting" && !last.question;
+  const about = (last?.agents ?? []).find(({ why = "" }) => why.startsWith(ASKED));
+  const who = (without ? [] : last?.agents ?? []).filter(({ verdict }) => !["approve", "reject"].includes(verdict)).map(({ id, why = "" }) => (why.startsWith(DOING) ? `the main agent in place of ${called(id)}` : called(id)));
+  return { now: { step: String(flow.steps[at]?.name ?? "").slice(0, 200), number: at + 1, of: flow.steps.length, who, ...(without ? { about: about ? called(about.id) : "" } : {}), news: new Date(news).toISOString(), place } };
 }
+/** Whether the main agent did the work of an agent, which then did not run. Only the texts tell it: without them it is one more verdict that no hook saw. */
+const isMain = ({ why = "" }) => why.startsWith(BY_MAIN);
+const byMainIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter(isMain).map(({ id }) => id)));
+/** How many agents gave a verdict that no hook saw. It is counted each time and never kept, so it is there for old records too, and nothing new goes to the account. */
+const unseenIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter((agent) => !agent.seen && !isMain(agent) && ["approve", "reject"].includes(agent.verdict)).map(({ id }) => id))).size;
+/** Whether the person left an agent out. Without the texts nobody knows why one stayed out, but only this makes a task wait in a step where nobody worked
+    and that then passes, also for its OK. It is told each time and never kept, too. */
+const withoutIn = (visits) => visits.some(({ state, agents, out, waited }) => out.some(({ why }) => LEFT_OUT.includes(why)) || Boolean(state === "passed" && !agents.length && out.length && waited > 0));
+/** Whether an agent ran itself after the main agent got its work, and nobody knows whose each part is. Only the texts tell it. */
+const mixedIn = (visits) => { const main = byMainIn(visits); return visits.some(({ agents }) => agents.some(({ id, why = "" }) => !main.has(id) && MIXED.some((words) => why.startsWith(words)))); };
+/** What the list says of who worked. */
+const workedIn = (visits) => ({ unseen: unseenIn(visits), byMain: byMainIn(visits).size, without: withoutIn(visits), mixed: mixedIn(visits) });
 const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
-  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits),
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), ...workedIn(visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: (task.notes ?? []).map(String), reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+const detailOf = (project, task, now, leaves) => { const visits = visitsOf(task, now, leaves); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you", leaves ? plain : asIs), ...(leaves ? task.keptNotes ?? (task.notes ?? []).map((note) => plain(note)) : task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+
+/** What is kept in Studio and sent, from a record of this computer. */
+const keptOf = (project, task, now) => runFrom(detailOf(project, task, now, true));
 
 /** Calls `see` for every record there is. One that cannot be read does not hide the others. */
 function eachRecord(projects, see) {
@@ -151,7 +181,7 @@ export function pastTask({ id: project }, id, projects) {
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, links, texts, from, taken, place, ...head }) => ({ id: task, ...head, marks: marksOf(head.status, visits), ...nowOf(head, flow, visits, place) });
+const fromRun = ({ task, flow, visits, notes, reason, links, texts, from, taken, place, ...head }) => ({ id: task, ...head, marks: marksOf(head.status, visits), ...workedIn(visits), ...nowOf(head, flow, visits, place) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -165,7 +195,7 @@ export function collect(store) {
     if (task && !learned) try { store.keepLearned(project, id, toKeep(project, task), mtimeMs); } catch { /* the next time */ }
     if (ran) return;
     // An open task is told as it was at its last change, so the same record always gives the same text.
-    if (task && store.keepRun(runFrom(detailOf(project, task, mtimeMs)), mtimeMs)) news = true;
+    if (task && store.keepRun(keptOf(project, task, mtimeMs), mtimeMs)) news = true;
   });
   return news;
 }
@@ -188,13 +218,14 @@ export function oneTask(store, project, id) {
 /** What each agent did in all the tasks together. The same agent has another id in another flow, so its name tells who it is. */
 export function agentsOver(store, project = "") {
   const agents = new Map(), alive = new Set(store.projects().items.map(({ id }) => id)), mine = (item) => alive.has(item.project) && (!project || item.project === project);
-  const of = (name, look = {}) => { if (!agents.has(name)) agents.set(name, { name, face: "plain", color: "", ran: 0, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }); const agent = agents.get(name); if (look.face) Object.assign(agent, { face: look.face, color: look.color }); return agent; };
+  const of = (name, look = {}) => { if (!agents.has(name)) agents.set(name, { name, face: "plain", color: "", ran: 0, unseen: 0, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }); const agent = agents.get(name); if (look.face) Object.assign(agent, { face: look.face, color: look.color }); return agent; };
   const runs = store.runs().filter(mine).sort((a, b) => time(a.started) - time(b.started));
   for (const { flow, visits } of runs) {
     const known = new Map(agentsIn(flow).map((agent) => [agent.id, agent]));
-    for (const { agents: ran } of visits) for (const { id, verdict, took, tokens } of ran) if (verdict === "approve" || verdict === "reject") {
+    for (const { agents: ran } of visits) for (const one of ran) if (!isMain(one) && (one.verdict === "approve" || one.verdict === "reject")) {
+      const { id, verdict, seen, took, tokens } = one;
       const { name, face, color } = known.get(id), agent = of(name, { face, color });
-      agent.ran += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
+      agent.ran += 1; if (!seen) agent.unseen += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
     }
   }
   for (const miss of store.misses().filter(mine)) for (const { name } of miss.agents) of(name).missed += 1;
@@ -220,7 +251,7 @@ export function recordsIn(folder, project) {
       if (size > LARGEST) throw new Error("its record is too large");
       const task = JSON.parse(readFileSync(join(path, "task.json"), "utf8"));
       if (!isId(task?.id) || !usable(task, task.id)) throw new Error("it is not the record of a task");
-      found.push(runFrom(detailOf(project, checked(task), mtimeMs)));
+      found.push(keptOf(project, checked(task), mtimeMs));
       learned.push(...toKeep(project, task));
     } catch (error) { problems.push(`${basename(path)}: ${error instanceof SyntaxError || error instanceof TypeError ? "it is not the record of a task" : error.message}`); }
   }

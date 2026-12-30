@@ -18,6 +18,7 @@ export const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(res
 export const agent = (id, more = {}) => ({ id, name: id, color: "#000000", face: "plain", about: "", skill: null, skills: {}, when: {}, edits: false, onReject: "ask", instructions: `Do ${id}.`, rules: [], ...more });
 export const flowOf = (name, instructions = "Do dev.") => ({ schemaVersion: 1, name, about: "", origin: "", steps: [{ id: "build", name: "Build", kind: "build", mode: "together", agents: [agent("dev", { edits: true, instructions })] }, { id: "review", name: "Review", kind: "review", mode: "together", agents: [agent("rev")] }], bench: [] });
 export const read = (...path) => readFileSync(join(...path), "utf8");
+export const UNSEEN = "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
 export const closing = [];
 after(() => closing.forEach((close) => close()));
 
@@ -41,7 +42,8 @@ export function computer() {
     return root;
   };
   let count = 0;
-  const task = (root) => ok(root, "task", "start", "X", "--type", "feature", "--session", `s${count += 1}`);
+  /** What a task says when it starts, without the note that no hook sees these conversations, which is always there. Any other note stays. */
+  const task = (root) => { const said = ok(root, "task", "start", "X", "--type", "feature", "--session", `s${count += 1}`); assert.ok(said.includes(UNSEEN), said); return said.replace(UNSEEN, ""); };
   const talk = (root) => { const out = run(root, ["hook", "claude"], JSON.stringify({ hook_event_name: "SessionStart", session_id: `t${count += 1}`, cwd: root, source: "startup" })); assert.equal(out.status, 0, out.stderr); return JSON.parse(out.stdout).hookSpecificOutput.additionalContext; };
   /** Each flow with a mark when it is only for one project, and each project with the name of its flow. */
   const shows = () => studio((store) => { const flows = store.flows().items; return { flows: flows.filter(({ id }) => !Object.hasOwn(readyFlows(), id)).map(({ name, project }) => `${name}${project ? "*" : ""}`).sort(), projects: store.projects().items.map((project) => `${project.name}: ${flows.find(({ id }) => id === project.flow)?.name}`).sort() }; });

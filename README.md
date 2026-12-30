@@ -25,7 +25,8 @@ Toscanini does not start the agents and has no AI inside. It says who goes next,
 
 - the steps, who joins each one, and where a rejection leads;
 - product code is edited only inside a task, in the step that writes code;
-- each verdict is read from the agent that gave it, not from the main agent;
+- each verdict is read from the agent that gave it, not from the main agent. Where the hooks do not run, it is only what the main agent says, and the report says that first;
+- only you can let a task go on without an agent;
 - a step can wait for your OK, and three rejections in one step stop the task and ask you;
 - each task ends with a report of who joined and what each one said.
 

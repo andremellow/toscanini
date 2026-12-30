@@ -259,7 +259,9 @@ toscanini task says <subject> yes|no|unsure "<why>"   what the task changes, whe
 toscanini task call "<agent>" "<why>"           bring an agent that would stay out
 toscanini task ask "<question>"                 ask the person something and wait
 toscanini task answer "<words>" --again | --back <step> | --go-on | --without
-toscanini task done <agent> approve|reject "<message>"
+toscanini task done <agent> approve|reject "<message>" --run <id>
+                                                how an agent ended, where Toscanini's hooks do not see it. The id is the one of its own run
+toscanini task without <agent> "<why>"          ask the person to go on without an agent that cannot run
 toscanini task status | list
 toscanini task take <id>                        go on with a task of this conversation that is open under another session
 toscanini task cancel "<reason>"                stop a task, when the person asks
@@ -279,6 +281,9 @@ function strange(root, given) {
   const own = ownIds();
   return given && own.length && !own.includes(given) && !tasks.readSession(root, given).seen ? own[0] : null;
 }
+
+/** The same, when the hooks know the conversation: the other session would hide from them what they see. */
+const hiding = (root, given) => (strange(root, given) && ownIds().find((own) => tasks.readSession(root, own).seen)) || null;
 
 /** Claude Code loads the agents of a project when a conversation starts or is resumed. This one may be older than the flow. */
 function unstarted(root, session) {
@@ -328,19 +333,21 @@ function withRecord(root, session, id, work) {
 }
 
 export async function taskCommand(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, conversation: { type: "boolean", default: false }, remove: { type: "boolean", default: false }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, run: { type: "string" }, unseen: { type: "boolean" }, task: { type: "string" }, conversation: { type: "boolean", default: false }, remove: { type: "boolean", default: false }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
   if (values.help || !action) return console.log(TASK_HELP);
+  if (values.unseen) throw new Error("--unseen is gone: an agent counts when Toscanini's hooks see it run, and where they do not see this conversation, 'toscanini task done' needs --run <id>, the id of that agent's own run.");
   const root = projectRoot(values.target);
   if (!root) throw new Error("This folder has no Toscanini flow. Run 'toscanini init' in the project.");
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
-    const note = await freshen(root), own = strange(root, values.session), early = unstarted(root, session);
+    const note = await freshen(root), hidden = hiding(root, values.session), own = hidden ?? strange(root, values.session), early = unstarted(root, session);
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) }));
-    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
+    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}.${hidden ? " Toscanini's hooks look for that one, so they will not find the task and will refuse the edits." : ""}\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    return console.log(`${tasks.firstLines(task)}${warning}${note}${await goOn(root, task)}\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${task.id} <address>. If you do not know one, go on. Never invent it.`);
+    const unproven = tasks.watched(root, task) || hidden ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
+    return console.log(`${tasks.firstLines(task)}${warning}${unproven}${note}${await goOn(root, task)}\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${task.id} <address>. If you do not know one, go on. Never invent it.`);
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
@@ -394,20 +401,26 @@ export async function taskCommand(args) {
     if (action === "call") { let said; ({ going, said } = tasks.call(root, task, rest[0], rest.slice(1).join(" "))); return `${said}\n\n`; }
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return `Cancelled.${hint(task)}`; }
-    if (action === "done") { tasks.declare(root, task, idFrom(rest[0], task.slot), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
+    if (action === "done" || action === "without") {
+      const own = hiding(root, values.session), id = idFrom(rest[0], task.slot);
+      if (own) throw new Error(`This conversation is ${own}, not ${values.session}, and Toscanini sees its agents only in a task of its own. Take this one first: toscanini task take ${task.id} --session ${own}`);
+      if (action === "without") { going = tasks.leaveOut(root, task, id, rest.slice(1).join(" ")); return ""; }
+      tasks.declare(root, task, id, rest[1], rest.slice(2).join(" "), { run: values.run, own: ownIds() });
+      return "Recorded. Run 'toscanini task next'.";
+    }
     if (action === "answer") {
       const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
       if (go.length !== 1) throw new Error("Choose one: --again, --back <step>, --go-on or --without");
       // Toscanini hears the person only in their own conversation, and a yes to a command stays for later.
-      const own = strange(root, values.session);
-      if (own && values["go-on"] && task.question?.allow) throw new Error(`This conversation is ${own}, and the task is under another session, where nobody can tell what the person said. Take it first: toscanini task take ${task.id} --session ${own}`);
+      const own = hiding(root, values.session) ?? strange(root, values.session);
+      if (own && ((values["go-on"] && task.question?.allow) || (task.question?.leave && hiding(root, values.session)))) throw new Error(`This conversation is ${own}, and the task is under another session, where nobody can tell what the person said. Take it first: toscanini task take ${task.id} --session ${own}`);
       going = tasks.answer(root, task, rest.join(" "), { go: go[0] });
       return "";
     }
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
   });
   console.log(going ? text + (await goOn(root, going)) + more : text);
-  if (["next", "ask", "answer", "cancel"].includes(action)) { await keepRuns(); await tellAccount(root); }
+  if (["next", "ask", "answer", "without", "cancel"].includes(action)) { await keepRuns(); await tellAccount(root); }
 }
 
 const HISTORY_HELP = `toscanini history [--project NAME]                what ran in this project, the newest first

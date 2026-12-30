@@ -95,6 +95,10 @@ test("a task without a rejection says nothing, and a warning, an accepted or a s
   assert.equal(warned.status, "finished");
   assert.deepEqual(rejectionsOf(warned), [{ agent: "style", step: "Review", text: "Long names", after: "it was only a warning" }]);
   assert.match(hint(warned), /task learn/);
+  // What the main agent rejected in place of an agent is not told as a rejection of agents.
+  const mine = structuredClone(warned); for (const { results } of mine.history) for (const result of results) if (result.verdict === "reject") result.main = true;
+  assert.match(hint(mine), /The main agent rejected work it did itself in this task\./); assert.doesNotMatch(hint(mine), /[Aa]gents rejected/);
+  mine.history.at(-1).results.push({ agent: "reviewer", verdict: "reject", text: "No" }); assert.match(hint(mine), /\n\nAgents rejected something in this task\./);
 
   // Nobody can go back from Build, so the task waits. What the person says can end it, or they stop it there.
   const flow = JSON.parse(readFileSync(join(mac.root, ".toscanini/flow.json"), "utf8")); flow.flow.steps.pop();
