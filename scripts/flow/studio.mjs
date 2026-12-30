@@ -21,9 +21,8 @@ export const studioData = (name) => JSON.parse(readFileSync(join(packageRoot, "s
 export const studioProject = (store, root) => store.projectAt(root) ?? store.projectAt(mainFolder(root)) ?? null;
 
 export function studioConfig(store, project) {
-  const found = store.projectFlow(project.id);
-  const flow = found.flow ?? found;
-  return projectConfig({ flow, areas: found.areas ?? project.areas, types: found.types && found.flow ? found.types : project.types ?? null, tests: project.tests });
+  const [{ flow }, ...others] = store.projectFlows(project.id);
+  return projectConfig({ flow, areas: project.areas, types: project.types ?? null, tests: project.tests, others });
 }
 
 /** Runs work with Studio's data, and always closes it. */

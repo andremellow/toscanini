@@ -54,7 +54,7 @@ function toolsFrom(value) {
 /** Of a skill only SKILL.md is named, and with `force` also each file that is replaced or removed: a person may have changed it.
     Without `force` in the options, the command does not have it for these files, so it is not offered. */
 function show({ changes, conflicts, problems = [] }, { force } = {}) {
-  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
+  for (const { action, path } of changes) if (!/^\.toscanini\/(flows\/)?skills\//.test(path) || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
   for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === false ? "; --force replaces it" : ""})`);
   for (const problem of problems) console.log(`\nNote: ${problem}`);
 }

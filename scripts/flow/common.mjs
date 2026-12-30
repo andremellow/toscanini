@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const version = readFileSync(join(packageRoot, "VERSION"), "utf8").trim();
 export const PREFIX = "toscanini-";
+/** The name of the file and of the subagent of an agent. Of a flow that only some types of work use it has the `slot`, the first of these types.
+    Studio gives no id with two hyphens, so it is never the name of an agent of the main flow. */
+export const calledAs = (slot, id) => `${PREFIX}${slot ? `${slot}--` : ""}${id}`;
+/** The id of an agent from any name it goes by in a task: its id, or the name of its file or its subagent. */
+export const idFrom = (name, slot) => { const id = String(name ?? "").trim().replaceAll("_", "-").replace(/^toscanini-/, ""); return slot && id.startsWith(`${slot}--`) ? id.slice(slot.length + 2) : id; };
 /** What is not product code: anybody may write documents, and the agents of a step may write tests. */
 export const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 export const TEST = /(^|\/)(tests?|__tests__|e2e|specs?|cypress|playwright|journeys)\/|\.(test|spec)\.[^/]+$|(Test|Tests|Spec)\.[^/]+$|(^|\/)test_[^/]+$|_test\.[^/]+$/;

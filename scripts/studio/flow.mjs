@@ -1,7 +1,7 @@
 // The shape of a flow on disk, and the checks every flow passes before it is written.
 
 import { createHash } from "node:crypto";
-import { tidyPlaces } from "./changes.mjs";
+import { mapAgents, tidyPlaces } from "./changes.mjs";
 
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
@@ -193,6 +193,9 @@ export function cleanFlow(value) {
     ...(value.around === true || [...steps, ...agents].some(hasSides) ? { around: true } : {}),
   };
 }
+
+/** A mark of what a flow says, whoever of the team is in it. The mark of what ran before and after an agent is no part of that. */
+export const markOfFlow = (value) => { const { around, ...said } = cleanFlow(mapAgents(value, (agent) => ({ ...agent, member: "" }))); return createHash("sha256").update(JSON.stringify(said)).digest("base64url"); };
 
 /** What a project changes in one agent: only the parts that are there. */
 function cleanPart(value) {

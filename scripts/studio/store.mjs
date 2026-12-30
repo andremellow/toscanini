@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyPlaces, whole } from "./changes.mjs";
-import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
+import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, markOfFlow, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
@@ -34,7 +34,7 @@ const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flo
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 /** A mark of what a flow says. Who of the team is in it does not count, only what they bring: a repository has that as text. */
-export const flowMark = (flow, members = []) => { const { around, ...said } = cleanFlow(mapAgents(flow, (agent) => apart(agent, members))); return createHash("sha256").update(JSON.stringify(said)).digest("base64url"); };
+export const flowMark = (flow, members = []) => markOfFlow(mapAgents(flow, (agent) => apart(agent, members)));
 /** An agent of a repository, which has all a teammate brings as text, as Studio keeps it: it stays the one of the team when Studio has them and
     they say all that is there. With another text it is an ordinary agent, or that text would be lost. */
 function inTeam(agent, members) {

@@ -64,7 +64,7 @@ export const skillRefs = (flow, technologies) => {
 /** The name a skill has in every version. Some ids, and some keys of lock.json, end with the version. */
 export const skillName = (key) => key.replace(/#\d+$/, "").replace(/@[0-9a-f]{12,40}$/, "");
 
-const FOLDER = /^(\.toscanini\/skills\/[\w-][\w.-]*)(?:\/(?!(?:.*\/)?\.\.\/)(.+))?$/;
+const FOLDER = /^(\.toscanini\/(?:flows\/)?skills\/[\w-][\w.-]*)(?:\/(?!(?:.*\/)?\.\.\/)(.+))?$/;
 /** What Toscanini wrote in each skill folder: what is still like that, what a person changed and what is not there anymore. */
 function foldersOf(root, written) {
   const folders = {};
@@ -82,10 +82,11 @@ function foldersOf(root, written) {
     changes, and its entry in lock.json stays, until the change is taken back or `force` brings the origin again.
     `skills` is by version, for the agents, and `saved` is for lock.json, where a skill with only one version is under its plain
     id. `kept` has the files of frozen folders that are changed or missing: their hash stays the old one.
-    `reading` has the folders that agents outside the flow still read, until their task ends. */
-export async function collectSkills(flow, { root, technologies, projects = [], previous = {}, written = {}, reading = [], force = false, fetcher = fetch, home } = {}) {
+    `reading` has the folders that agents outside the flow still read, until their task ends. `folder` is where the copies go, and `trees` keeps
+    what GitHub answered, for who copies more than once. */
+export async function collectSkills(flow, { root, technologies, projects = [], previous = {}, written = {}, reading = [], force = false, fetcher = fetch, home, folder = ".toscanini/skills", trees = new Map() } = {}) {
   const local = localSkills(join(packageRoot, "skills"), projects, home), refs = skillRefs(flow, technologies), folders = foldersOf(root, written);
-  const skills = {}, saved = {}, files = {}, problems = [], kept = [], trees = new Map();
+  const skills = {}, saved = {}, files = {}, problems = [], kept = [];
   const version = ({ sha }) => sha ?? "latest", alone = (ref) => refs.every((other) => other === ref || skillName(other.id) !== skillName(ref.id));
   const copies = Object.entries(previous).filter(([, entry]) => entry?.dir && FOLDER.exec(entry.dir)?.[1] === entry.dir).map(([key, entry]) => ({ key, entry, own: {}, edited: [], gone: [], ...folders[entry.dir], text: existsSync(join(root, entry.dir, "SKILL.md")) }));
   const of = (ref, frozen) => copies.filter((copy) => skillName(copy.key) === skillName(ref.id) && Boolean(copy.edited.length) === frozen);
@@ -114,7 +115,7 @@ export async function collectSkills(flow, { root, technologies, projects = [], p
     const frozen = readers.get(ref), base = slugify(ref.path?.split("/").at(-1) || ref.id.split(/[:/]/).at(-1).split("@")[0], "skill");
     if (frozen && !force) { serve(ref, frozen); continue; }
     let dir = frozen?.entry.dir;
-    for (let n = 1; !dir || (!frozen && (taken.has(dir) || another(ref, dir))); n += 1) dir = `.toscanini/skills/${base}${n > 1 ? `-${n}` : ""}`;
+    for (let n = 1; !dir || (!frozen && (taken.has(dir) || another(ref, dir))); n += 1) dir = `${folder}/${base}${n > 1 ? `-${n}` : ""}`;
     taken.add(dir);
     const put = (found, { serves, ...info }) => {
       if (frozen) held.delete(frozen.key);
@@ -129,7 +130,9 @@ export async function collectSkills(flow, { root, technologies, projects = [], p
     try {
       if (["github", "catalog"].includes(ref.source)) {
         if (before?.entry.sha && has(ref, before) && [undefined, before.entry.sha].includes(ref.sha) && !before.gone.length) { put(before.own, before.entry); continue; }
-        const found = await gitHubFiles(ref, fetcher, trees);
+        const from = `${ref.repo}/${ref.path ?? ""}@${ref.sha ?? ""}`;
+        if (!trees.has(from)) trees.set(from, gitHubFiles(ref, fetcher, trees));
+        const found = await trees.get(from);
         put(found.files, { title: ref.title, dir, repo: ref.repo, sha: found.sha });
       } else {
         const here = local.find((item) => item.id === ref.id);
