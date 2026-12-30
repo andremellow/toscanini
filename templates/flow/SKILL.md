@@ -5,11 +5,11 @@ description: Sets up Toscanini in a project, changes which flow a project uses, 
 
 # Toscanini
 
-Toscanini makes coding agents follow the person's own flow: the same steps, agents and order every time. The person designs flows in Toscanini Studio, and each project uses one.
+Toscanini makes coding agents follow the person's own flow: the same steps, agents and order every time. The person designs flows in Toscanini Studio, and each project uses one. Some types of work, such as bug fixes, can use another one: then `toscanini init` and `toscanini doctor` name it with its types.
 
 If the `toscanini` command is not found, use `~/.toscanini/bin/toscanini`.
 
-- **Start it in a project:** in the project's folder run `toscanini init --dry-run`, tell the person in a few words what would be written and which flow would be used, and then run `toscanini init --yes`. Add `--flow "<name>"` when they name a flow. An unknown name lists the flows that exist.
+- **Start it in a project:** in the project's folder run `toscanini init --dry-run`, tell the person in a few words what would be written and which flow would be used, and then run `toscanini init --yes`. Add `--flow "<name>"` when they name a flow. An unknown name lists the flows that exist. In a project that already has a flow, it changes the main one. Flows for some types of work are chosen in Studio, in Projects.
 - **The project has the earlier Toscanini:** the command says so. Explain that `toscanini init --replace` changes its fixed agents for the flow, and run it only if the person agrees.
 - **Say how the tests run:** `toscanini init` ends with a question for you. Answer it right away with `toscanini tests`, and tell the person which commands you gave. Run `toscanini tests` again when they ask, or when the way the tests run has changed.
 - **After it:** tell them to start a new conversation in the project. In Codex, they must open the project once and trust it, then run `/hooks` and trust the Toscanini hooks.
@@ -42,4 +42,4 @@ When agents rejected something in a task, or a check failed, `toscanini task nex
 
 Lessons and changes to the flow belong to the person. Propose them; do not add them.
 
-Do not edit `.toscanini/flow.json` or the `toscanini-*` agent files by hand. Changes belong in Studio.
+Do not edit `.toscanini/flow.json`, `.toscanini/flows/types.json` or the `toscanini-*` agent files by hand. Changes belong in Studio.

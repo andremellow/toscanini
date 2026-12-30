@@ -17,11 +17,28 @@ A Studio that already has a flow gets nothing by itself, and a flow you have nev
 | `.toscanini/flow.json`, `flow.md` | The flow of this project, for the tools and for people |
 | `.toscanini/skills/` | A copy of the skills that count for the technologies of this project |
 | `.claude/agents/toscanini-*.md`, `.codex/agents/toscanini-*.toml` | One file per agent |
+| `.toscanini/flows/` | Only when some types of work use another flow: these flows in `types.json`, their steps in one `.md` file each, their skills and their own `lock.json` |
+| `.claude/agents/toscanini-bug-fix--*.md`, `.codex/agents/toscanini-bug-fix--*.toml` | The agents of the flow for bug fixes. The name has the first type of work that uses the flow, and two hyphens |
 | `AGENTS.md`, and `CLAUDE.md` when it exists | A marked section that tells the coding agent to follow the flow |
 | `.claude/settings.json`, `.codex/hooks.json` | Toscanini's hooks, beside the ones that are already there. When both coding agents are used, these are always two files |
 | `.toscanini/runtime/` | Tasks and reports. Never in Git |
 
 In `.claude/settings.json`, Toscanini also allows its own `toscanini task` commands to run without asking. Commit everything else, and other developers and computers get the same flow. They need Toscanini installed for the checks to work; without it their agents still see the steps in `flow.md`.
+
+## A flow for a type of work
+
+A project has one main flow, and any type of work can use another one: for example, Bug fix and Production bug use Bug hunt, and all the others use the main flow. Choose them in Studio, in Projects, with "Different flow for a type". A type always has one flow, so you never choose between two when a task starts. Two types can share one, and then they share also what you change in it only for this project.
+
+- The types are the ones of the main flow. When the flow you choose for a type does not have it, the flow runs anyway, with nobody left out for the type. When the main flow loses a type, its row goes away, and the flow it used stays in Studio.
+- A type can also be "Not used here". A task of that type does not start, and the coding agent asks you which other one to use.
+- "Use one flow for everything" goes back to the main flow, for all types.
+- The folders, their technologies and the test commands are of the project, the same for all its flows.
+
+Your coding agent chooses the type when a task starts. The first lines of `toscanini task start` say the type and the flow, and ask the agent to tell you both. If it is another type, say so: the agent cancels the task with `toscanini task cancel` and starts it again with the right one. The cancelled task stays in History. Two things here are not enforced: Toscanini cannot see if the agent told you, and the agent does not wait for your answer. In a flow that starts with Build, code can be written before you say it. That code stays, and the new task counts it as there before.
+
+Agents of two flows can have the same id with different texts. In a task only the agents of its own flow count, by their whole name: in a bug fix `toscanini-bug-fix--dev` changes code, and `toscanini-dev` cannot. If a flow you wrote by hand has an id that gives two agents the same file, `toscanini update` names both and writes nothing.
+
+`toscanini init --flow` changes the main flow and keeps the others, for the types that the new one has too. An earlier version of Toscanini runs the main flow for every type and takes nothing of the others away. Its `toscanini update` takes the sentence about them out of `AGENTS.md`, until a newer version runs, and its `toscanini remove` leaves `.toscanini/flows` and the agents of these flows in the project.
 
 ## How a task runs
 
@@ -114,21 +131,23 @@ Still up to the coding agent, or the person:
 
 - files changed through shell commands are not stopped. In a step where no agent changes code they are noticed when it ends. In the Build step nobody can know who changed a file by the shell. The report also lists what changed after the last step that edits code;
 - how well an agent works. Toscanini knows that it ran and what it said, not whether it was right. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts;
-- the type of work, which the main agent chooses and tells the person;
+- the type of work, which the main agent chooses and is asked to tell the person, and with it the flow, when types have different ones;
 - what the words of the person mean. An answer is accepted only after a message from the person, and the report keeps that message, but the main agent decides whether it was a yes;
 - Codex does not say which subagent makes an edit, so there the step is checked and the agent is not;
 - Codex ignores the agents and hooks of a project until the person trusts the project, and skips hooks until they are trusted with `/hooks`, again after they change. Without hooks, verdicts are only declared, and the report says so.
 
 ## Changes
 
-Change flows in Studio. A change in a shared flow waits for you, also with only one project: press "Apply to projects" in the flow, or "Update this project" in the project. A change made in the project itself does not need that. Then the next task brings it into the repository, and `toscanini update` does it at once. A task that is running keeps its steps and who joins them. Its agents always read their newest text, and an agent that the flow does not have anymore stays in the project, with its skill, until no open task needs it: the next task or update after that removes it. When another developer changed the flow in the repository, the repository's version stays there and shows in Studio too; `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
+Change flows in Studio. A change in a shared flow waits for you, also with only one project: press "Apply to projects" in the flow, or "Update this project" in the project. With flows for some types, each one waits for its own. A change made in the project itself does not need that. Then the next task brings it into the repository, and `toscanini update` does it at once. A task that is running keeps its steps and who joins them. Its agents always read their newest text, and an agent that the flow does not have anymore stays in the project, with its skill, until no open task needs it: the next task or update after that removes it. When another developer changed the flow in the repository, the repository's version stays there and shows in Studio too; `toscanini update --from studio` or `--from project` chooses. The choice holds until the flow changes again in Studio. On a new computer, `toscanini init` keeps the flow that came with the repository and adds the project to Studio, or connects it to the one that came from your other computer (`--project NAME`). Files changed by hand are kept, the copies of skills too, unless you add `--force`. When you change one file of a skill copy, its whole folder stays as it is, also when no agent uses the skill anymore: it gets no new versions, and the agent that read it keeps reading it. Take the change back, or use `--force`, and the right version comes. The flow in `flow.json` is used with your edits, and `toscanini update` writes the file again with only the fields Toscanini knows.
 
 ## Where a flow lives
 
-Every flow lives in Studio, and a project uses one of them. The flow is also in the repository, in `.toscanini/flow.json`, so it travels with the code. When a repository brings a flow that Studio does not have, Studio shows it:
+Every flow lives in Studio, and a project uses one of them, or one main flow and others for some types of work. They are also in the repository, the main one in `.toscanini/flow.json` and the others in `.toscanini/flows/types.json`, so they travel with the code. When a repository brings a flow that Studio does not have, Studio shows it:
 
 - In a folder Studio does not know, the first task or conversation there adds the project, with its flow, folders, types of work and tests. "Bring in", in Projects, and `toscanini init` do the same. Nothing changes in the repository. A flow equal to one you have is not added twice, and when that one was only for another project, it becomes one for all.
 - In a project Studio knows, a flow that arrives with Git comes in as a flow only for that project, with the next task or while Studio is open. The project stays with the flow it had in Studio, because another branch or working copy can have another one. The task uses the repository's, and says so. The next version from the same folder takes its place, unless you edited it or use it. When the folder goes back to the one before, as with two branches, that one shows again.
+
+All the flows of a project are compared and chosen together. When only the one for Bug fix is different, the choice is about all of them, and the list of what is replaced names each one with its types, such as "flow for Bug fix: Bug hunt".
 
 To choose, press "Use it here" in Projects or run `toscanini update --from project`, and both sides use the repository's flow. Its folders, types of work and test commands take the place of the ones in Studio. Studio asks first, with a list of what would be replaced, and the command prints that list, so you can put back what you need. On the computer where you chose, they return when you put them back in Studio, or when the repository gets them again in the flow you chose in place of another. On an older branch or working copy, or when the repository gets them again in the same flow, Toscanini cannot tell which side is newer: it changes neither and asks you to choose. Changes you made in Studio only for that project do not come along, and Studio asks about them too. What the project ran there until then is never lost: when no flow in Studio says the same, it stays as another flow of the project. `toscanini update --from studio` writes the one from Studio in the repository. `toscanini init --flow NAME` writes another flow over the one in the repository, and says which folders and test commands go away with it.
 
@@ -153,6 +172,8 @@ In the cloud, on a machine where nobody ran `toscanini login`, a task runs with 
 "Validate my flow", above the flow in Studio, writes a request for your own coding agent. Copy it and paste it in a conversation in the project's folder. It carries the steps, who joins when and the skills, and asks the agent to read the instructions, the skills and the reports of the last tasks. The agent then says who joined for nothing, who is missing, which skills do not fit and what makes the flow slow, with at most five changes.
 
 What you change in Studio reaches the project with the next task or `toscanini update`, and a change in a shared flow only after "Apply to projects". So the request asks the agent to run `toscanini update --dry-run` first, which writes nothing in the project. When the project does not have this flow yet, the agent says so and does not judge the old texts: run `toscanini update` and ask again. A change made on the web or on another computer counts after it reached Studio on this one.
+
+In a flow that only some types of a project use, the request says which types, and where its files are.
 
 Toscanini calls no AI for this, and nothing changes by itself: you change what you want in Studio. The request leaves out your instructions and commands, and the folder of the project on your computer.
 
