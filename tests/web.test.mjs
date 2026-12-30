@@ -36,7 +36,8 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
   servers.push(server);
   await new Promise((done) => server.listen(0, done));
   const call = (method, path, { cookie, headers = {}, body, raw } = {}) => new Promise((done, fail) => {
-    const sent = request({ port: server.address().port, host: "127.0.0.1", method, path, headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) } : {}), ...headers } }, (response) => {
+    // A connection of its own: one kept open is closed by the server after five seconds, which a busy computer can take between two calls.
+    const sent = request({ agent: false, port: server.address().port, host: "127.0.0.1", method, path, headers: { host: HOST, ...(cookie ? { cookie } : {}), ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(JSON.stringify(body)) } : {}), ...headers } }, (response) => {
       let text = "";
       response.on("data", (chunk) => (text += chunk)).on("end", () => done({ status: response.statusCode, headers: response.headers, cookies: response.headers["set-cookie"] ?? [], text }));
     });
