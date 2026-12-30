@@ -26,21 +26,29 @@ const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
 /** What is known to be a secret by its form, or by the name before it: `DB_PASSWORD=`, `"client_secret": "`, `**API key**: `, `--token `, `Bearer `. */
 const NAMED = /(?<![\w-])(?:[\w-]{0,60}?(?:passw(?:or)?d|passphrase|passcode|senha|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)[\w-]{0,30}|[\w-]{1,60}[-_](?:pass|pwd|key)|pwd|pass(?==))/;
 const PLAIN_WORD = /^(none|null|true|false|yes|no|missing|required|optional|empty|unknown|invalid|expired|wrong|ok)$/i;
+/** Such a name with what stands between it and its secret. */
+const BEFORE = `${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S{0,2000}(?:\\d|\\[secret))|\\s*\\|\\s*(?=\\S{0,2000}(?:\\d|\\[secret)))`;
+/** A value that is itself the name of a secret, with its own value after it: `Secrets:\n  DB_PASSWORD: ...`. */
+const NEXT = `(?!\\S{0,60}?(?:${BEFORE}|(?:authorization|cookie)["'\`*]{0,3}\\s*[:=]|(?:bearer|basic|password|passwd|passphrase|passcode|senha)\\s)|--?[\\w-]{0,40}(?:password|secret|token|key|user|u)\\s)`;
+/** A secret after its name. `not` says what is no value. */
+const afterName = (not = "") => [new RegExp(`(${BEFORE})${not}("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
+  // "Password: show an error" goes on as a sentence.
+  const word = value.replace(/[.!?]+$/, "");
+  return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
+}];
 const SECRETS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|$)/g, "[secret]"],
   [/(?<![\w-])(?:sk|pk|rk|gh[pousr]|github_pat|glpat|npm|xox[abprs]|hf|whsec|GOCSPX)[-_][-\w]{10,}|\bA[KS]IA[0-9A-Z]{12,}|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]+)?/g, "[secret]"],
-  [/(\bauthorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`]?)(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*\d)[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
+  // First what comes after the last of some names in a row. Then, after all the others, also a name in the place of a value: it can be the secret.
+  afterName(NEXT),
+  [/(\b(?:(?:proxy-)?authorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`*]{0,3}){1,3})(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*(?:\d|\[secret))[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
   [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
   [/(\b(?:bearer|basic)\s+)(?=[^\s"'`,]*\d|[^\s"'`,]{16})[^\s"'`,]{8,}/gi, "$1[secret]"],
-  [new RegExp(`(${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S*\\d)|\\s*\\|\\s*(?=\\S*\\d)))("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
-    // "Password: show an error" goes on as a sentence.
-    const word = value.replace(/[.!?]+$/, "");
-    return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
-  }],
   [/((?<!\S)--?[\w-]{0,40}(?:password|secret|token|key)\s+)(?=\S*\d)[^\s"'`]{6,}/gi, "$1[secret]"],
   [/((?<!\S)(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g, "$1[secret]"],
   [/(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g, "$1[secret]"],
   [/(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi, "$1[secret]"],
+  afterName(),
   // Data of people, as far as it has a form. A name has none.
   [/(?<![\w.+-])[\w.+-]{1,64}@[a-z0-9-]{1,60}(?:\.[a-z0-9-]{1,60}){0,5}\.[a-z]{2,20}(?![\w-])/gi, "[email]"],
   [/(?<![\w.-])(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}-\d{2}-\d{4}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\+\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]?\d{3,5}[ .-]?\d{4})(?![\w-])/g, "[number]"],

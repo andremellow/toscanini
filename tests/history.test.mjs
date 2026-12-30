@@ -331,6 +331,22 @@ test("a secret is found however far after its name it comes, at once, and a sent
   }
 });
 
+test("the name of the next secret is not taken as the value of the one before", () => {
+  const gaps = ["", " ", "\n", "\n  ", "\n\n\n", "\n\n\n\n", "     ", "\n".repeat(50)], marks = [":", "=", " = ", ":\n\n\n\n"];
+  const clean = (text) => { const left = withoutSecrets(text); assert.doesNotMatch(left, /PRIVATE/, JSON.stringify(text)); assert.match(left, /\[secret\]/); assert.doesNotMatch(plain(text), /PRIVATE/, JSON.stringify(text)); };
+  for (const gap of gaps.slice(1)) for (const mark of marks) {
+    for (const first of ["Yes. The secrets", "DB_PASSWORD", '"credentials"', "**Token**", "Authorization", "Cookie"]) {
+      for (const next of ["API_KEY", "AWS_SECRET_ACCESS_KEY", '"db_password"', "**Token**", "`API_KEY`", "$env:DB_PASSWORD", "{password", "api key"]) for (const value of ["hunter2PRIVATE", '"hunter2PRIVATE"']) clean(`${first}${mark}${gap}${next}${mark}${gap}${value}`);
+      for (const next of ["--password hunter2PRIVATE", "password hunter2PRIVATE", "API_KEY is hunter2PRIVATE", "password | hunter2PRIVATE", "API_KEY :hunter2PRIVATE", "api key:hunter2PRIVATE", "\"DB_PASSWORD\":hunter2PRIVATE", "--user ana:hunter2PRIVATE", "Authorization: Basic PRIVATE", "Cookie: sid=PRIVATE", "Bearer hunter2PRIVATE"]) if (first !== "Authorization" && first !== "Cookie") clean(`${first}${mark}${gap}${next}`);
+    }
+    clean(`DB_PASSWORD${mark}${gap}API_KEY${mark}${gap}TOKEN${mark}${gap}hunter2PRIVATE`);
+  }
+  for (const gap of gaps.slice(1)) for (const next of ["Proxy-Authorization = ", '**Authorization:** "']) clean(`Authorization:${gap}${next}hunter2PRIVATE`);
+  // A secret that looks like a name is still one.
+  for (const text of ["PASSWORD=PRIVATEsecret=\nthen", "Password: PRIVATE-token: it has to change", "password: PRIVATE-token is 12 long", "| password | PRIVATE-key1 | note2 |", "| password | PRIVATE-key=abcd1234 |", 'password: "PRIVATE-secret="', "Password:\n\nPRIVATE-token\n2 tests", "Authorization: PRIVATE\nDB_PASSWORD=hunter2abc"]) clean(text);
+  for (const text of ["DB_PASSWORD:\n", "a_KEY=\n\n\n\n", "secrets: --password ", "token: `", "token|", "authorization: ", 'authorization:""', "x:".repeat(20) + "token: "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
+});
+
 test("a secret far after its name in an ordinary answer does not leave this computer", async () => {
   const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), [build, review] = FLOW.steps, text = "Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE"; useFlow(mac, cleanFlow({ ...FLOW, steps: [{ ...build, approval: true }, review] }));
   let task = start(mac.root, { title: "Approved", type: "feature" }); mac.say(task, "dev", "approve"); task = move(mac.root, task); hear(mac.root, task, [text]); task = answer(mac.root, task, "Yes.", { go: "on" });
@@ -1439,6 +1455,9 @@ const PASTED = [
   ["It says token=PRIVATE123456 and stops", "It says token=[secret] and stops"],
   ["Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE", "Yes. The login of the test shop, DB_PASSWORD: [secret]"],
   ["The login, \"DB_PASSWORD\":\n\n\n\nhunter2PRIVATE", "The login, \"DB_PASSWORD\": [secret]"],
+  ["Yes. The secrets:\n\n\n\nDB_PASSWORD: hunter2PRIVATE", "Yes. The secrets: [secret] [secret]"],
+  ["DB_PASSWORD=\n\n\n\nAPI_KEY = hunter2PRIVATE", "DB_PASSWORD= [code left out]"],
+  ["Secrets:\n  DB_PASSWORD:\n  API_KEY: hunter2PRIVATE", "Secrets: [secret] API_KEY: [secret]"],
   ["Ask maria.PRIVATE@acme.com", "Ask [email]"],
   ["/Users/PRIVATE/shop/app.php is not there", "app.php is not there"],
   ["First\n\n\nthen", "First then"],
