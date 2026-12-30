@@ -3161,7 +3161,7 @@ function conversation(flow) {
 test("a task started with a session that is not this conversation warns, with the way out", () => {
   const here = conversation();
   const { said, id } = here.begin("Invented", "--session", "my-session");
-  assert.match(said, new RegExp(`^Warning: .*my-session.*${REAL}[\\s\\S]*toscanini task take ${id} --session ${REAL}`));
+  assert.match(said, new RegExp(`^Type of work: .*\\n.*\\n\\nWarning: .*my-session.*${REAL}[\\s\\S]*toscanini task take ${id} --session ${REAL}`));
   assert.doesNotMatch(here.begin("Mine").said, /Warning/, "without --session");
   here.ok("task", "cancel", "no");
   assert.doesNotMatch(here.begin("Mine too", "--session", REAL).said, /Warning/);
@@ -3356,7 +3356,7 @@ test("take is refused for an invented session, and a warning also knows the id o
   assert.match(here.ok("task", "next"), /Task: Mine/);
   const codex = conversation();
   codex.env.CLAUDE_CODE_SESSION_ID = ""; codex.env.CODEX_THREAD_ID = REAL;
-  assert.match(codex.begin("Invented", "--session", "wrong").said, /^Warning/);
+  assert.match(codex.begin("Invented", "--session", "wrong").said, /^Type of work: .*\n.*\n\nWarning/);
 });
 
 test("a task that is taken waits for no agent of the old session, and ends the work without the flow", () => {
@@ -3651,10 +3651,10 @@ test("a task in a conversation that was not seen starting warns that the agents 
   const here = started(), old = "33333333-aaaa-bbbb-cccc-444444444444", compact = () => here.hook("SessionStart", { source: "compact", session_id: old });
   const start = (...more) => { const said = here.ok("task", "start", "X", "--type", "feature", ...more); here.ok("task", "cancel", "no", ...more); return said; };
   here.env.CLAUDE_CODE_SESSION_ID = old;
-  assert.match(start(), /^Warning: Toscanini did not see this conversation start[^\n]*toscanini task take \S+-x\.\n\n/);
-  assert.match(start("--session", old), /^Warning/);
+  assert.match(start(), /^Type of work: .*\n.*\n\nWarning: Toscanini did not see this conversation start[^\n]*toscanini task take \S+-x\.\n\n/);
+  assert.match(start("--session", old), /^Type of work: .*\n.*\n\nWarning/);
   compact(); compact();
-  assert.match(start(), /^Warning/, "a compaction is not a start");
+  assert.match(start(), /^Type of work: .*\n.*\n\nWarning/, "a compaction is not a start");
   here.hook("SessionStart", { source: "resume", session_id: old });
   assert.doesNotMatch(start(), /Warning/, "resumed");
   compact();
