@@ -16,8 +16,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
-import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
+import { applyChanges, apart, dress, dressProject, mapAgents, personOf, whole } from "./changes.mjs";
+import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
@@ -35,6 +35,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 /** A mark of what a flow says. Who of the team is in it does not count, only what they bring: a repository has that as text. */
 export const flowMark = (flow, members = []) => { const { around, ...said } = cleanFlow(mapAgents(flow, (agent) => apart(agent, members))); return createHash("sha256").update(JSON.stringify(said)).digest("base64url"); };
+/** An agent of a repository, which has all a teammate brings as text, as Studio keeps it: it stays the one of the team when Studio has them and
+    they say all that is there. With another text it is an ordinary agent, or that text would be lost. */
+function inTeam(agent, members) {
+  const member = members.find(({ id }) => id === agent.member), start = member?.instructions.trim() ? member.instructions : "", { instructions } = agent;
+  if (member) {
+    const own = { ...agent, ...personOf(member), instructions: instructions === start ? "" : start && instructions.startsWith(`${start}\n\n`) ? instructions.slice(start.length + 2) : instructions, rules: agent.rules.slice(member.rules.length) };
+    if (same(cleanAgent(whole(own, [member])), cleanAgent(agent))) return own;
+  }
+  return { ...agent, member: "" };
+}
 const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
 
 // The ready-made flows of earlier versions, by their marks. Add the last one here when default-flow.json or small-team-flow.json changes.
@@ -279,14 +289,16 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     if (equal?.project && equal.project !== project && !known) share(id);
     if (!id && !known) {
       const last = note.runs[folder], old = Object.hasOwn(note.came, last ?? "") && records.get("flow", last)?.body.project === project ? readFlow(last, members) : null;
-      const free = old && flowMark(old, members) === note.came[last] && !records.list("project").some(({ body }) => body.flow === last) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== folder && existsSync(other));
-      // The text already has all that people of the team brought, and they may not exist in this Studio.
-      const came = mapAgents(given, (agent) => ({ ...agent, member: "" }));
+      // The mark of what is saved comes first, for somebody of the team can have changed since, and then the one of what the repository said.
+      const [saved, said = saved] = old ? note.came[last].split(" ") : [];
+      const free = old && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => body.flow === last) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== folder && existsSync(other));
+      const came = mapAgents(given, (agent) => inTeam(agent, members));
       // The mark `around` says that what the old one ran before and after a step was taken away, as in saveFlow.
       ({ id } = writeFlow(free ? last : freeId("flow", given.name), free && old.around ? { ...came, around: true } : came, free ? old.rev + 1 : 1, project));
       // Nobody took the old one out, so it can come back.
-      if (free) note.seen = note.seen.filter((one) => one !== note.came[last]);
-      note.came[id] = mark;
+      if (free) note.seen = note.seen.filter((one) => one !== said);
+      const kept = flowMark(readFlow(id, []));
+      note.came[id] = kept === mark ? mark : `${kept} ${mark}`;
     }
     if (id) note.runs[folder] = id;
     keepArrivals(project, note, mark);
@@ -412,6 +424,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       keepArrivals(id, { ...note, left: takenOut({ areas: was("areas"), tests: was("tests"), out: note.left }, next) ?? {} });
       return { before: project, project: chosen, kept };
     }),
+    /** The flow of a repository as Studio has it, or would when it comes in. */
+    asKept: (project, flow) => { const members = team(); return equalTo(flowMark(flow), project, members) ?? mapAgents(flow, (agent) => inTeam(agent, members)); },
     /** Projects that came from another computer and have no folder here yet. */
     unplaced: () => readAll("project", readProject).items.filter(({ path }) => !path),
     placeProject: (id, path) => together(() => { readProject(id); if (at(path)) throw new Error("This folder is already in Studio"); records.put("folder", id, { path: inspectFolder(path).path }); return readProject(id); }),

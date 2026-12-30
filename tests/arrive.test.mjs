@@ -669,6 +669,50 @@ test("a teammate of another Studio does not pass to another flow with an agent o
   assert.match(here.ok(root, "update"), /up to date/);
 });
 
+test("types 45: a teammate that this Studio has stays linked when the person takes the repository's flow, and the person hears who does not", async () => {
+  for (const how of ["page", "command"]) {
+    const { root, ...here } = known(), ana = mate(here, "Ana", { instructions: "Be Ana.", rules: [{ level: "block", text: "Small." }] }), bia = mate(here, "Bia");
+    /** Another developer's commit, with the text the repository has. */
+    const theirs = (work) => { const saved = JSON.parse(read(root, ".toscanini/flow.json")), agents = saved.flow.steps.flatMap((step) => step.agents); work(agents); here.put(root, saved.flow); };
+    const team = (id, change) => here.studio((store) => { const member = store.team().items.find((one) => one.id === id); store.saveMember(id, { ...member, ...change }, member.rev); });
+    const call = how === "page" ? await opened(here) : null, shown = async () => (await call("GET", "/api/activity")).body[here.project(root).id].repository.replaces;
+    const take = async () => { if (how === "command") return here.ok(root, "update", "--from", "project"); const list = await shown(); assert.equal((await here.uses(call, root)).status, 200); return list.join("\n"); };
+    joins(here, "Mine", "dev", ana); joins(here, "Mine", "rev", bia);
+    here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, base: store.flows().items.find(({ id }) => id === project.flow) }, project.rev); });
+    here.ok(root, "update"); here.git(root, "add", "."); here.git(root, "commit", "-qm", "team");
+    assert.deepEqual(memberOf(root), [ana, bia]);
+    // The text of Bia's agent is another one there, and the one of Ana is as she is.
+    theirs(([, rev]) => { rev.about = "Reads twice."; });
+    const said = await take();
+    assert.match(said, /teammate: Bia \(this agent is not the one of your team in the repository/, how);
+    assert.doesNotMatch(said, /Ana/, how);
+    assert.match(here.studio((store) => JSON.stringify(store.projectFlow(store.projectAt(root).id))), /Reads twice\./, "the text of the repository stays");
+    team(ana, { instructions: "Be Ana, always." });
+    assert.match(here.task(root), /updated from Toscanini Studio/, how);
+    assert.match(using(here, root), /Be Ana, always\.\n\nDo dev\./, how);
+    assert.match(here.ok(root, "update"), /up to date/, how);
+    // Another version comes: the one before, that nobody edited, is in use, and Ana is still Ana with a text of this place.
+    here.git(root, "add", "."); here.git(root, "commit", "-qm", "ana");
+    theirs(([dev]) => { dev.instructions = "Be Ana, always.\n\nDo dev slowly."; });
+    assert.equal(/teammate/.test(await take()), false, how);
+    team(ana, { instructions: "Be Ana again." });
+    here.task(root);
+    assert.match(using(here, root), /Be Ana again\.\n\nDo dev slowly\./, how);
+  }
+});
+
+test("types 45: a flow that came and nobody uses gives its place to the next one also after a teammate in it changed", () => {
+  const { root, ...here } = known(), ana = mate(here, "Ana", { instructions: "Be Ana." });
+  const theirs = (text) => { const flow = flowOf("Theirs", text); Object.assign(flow.steps[0].agents[0], { name: "Ana", member: ana }); here.put(root, flow); here.task(root); };
+  theirs("Be Ana.\n\nOne.");
+  here.studio((store) => { const [member] = store.team().items; store.saveMember(ana, { ...member, instructions: "Be Ana, always." }, member.rev); });
+  theirs("Be Ana, always.\n\nTwo.");
+  assert.deepEqual(here.shows().flows, ["Mine", "Theirs*"]);
+  assert.equal(here.studio((store) => store.flows().items.find(({ name }) => name === "Theirs").steps[0].agents[0].instructions), "Two.");
+  theirs("Be Ana.\n\nOne.");
+  assert.deepEqual(here.shows().flows, ["Mine", "Theirs*"], "the one before can come back");
+});
+
 test("both sides that took away what ran after a step say the same, and nobody chooses", () => {
   const flow = flowOf("Mine"); flow.steps[0].after = { check: "true" };
   const { root, ...here } = known(flow);

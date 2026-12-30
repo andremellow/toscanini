@@ -56,8 +56,15 @@ export function goneFrom(from, to) {
   const gone = (kind, key) => (from[kind] ?? []).filter((one) => one.technology !== "other" && !saysOf(to[kind], one.dir).some((other) => other[key] === one[key]));
   return [...gone("areas", "technology").map(({ dir, technology }) => `folder ${dir}: ${technology}`), ...(to.tests ? gone("tests", "command") : []).map(({ dir, command }) => `tests of ${dir}: ${command || "none"}`)];
 }
-/** What a project has in Studio that the repository, `config`, says in another way or not at all, one text for each. */
-function replaced(project, config) {
+const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench];
+/** Who of the team an agent is in `from`, and is not anymore in `to`, where nobody of the team is that agent. */
+function leftTeam(from, to, members) {
+  const there = new Map(agentsOf(to).map((agent) => [agent.id, agent]));
+  return [...new Set(agentsOf(from).flatMap(({ id, member }) => { const known = member && members.find((one) => one.id === member); return known && there.has(id) && !there.get(id).member ? [known.name] : []; }))];
+}
+/** What a project has in Studio that the repository, `config`, says in another way or not at all, one text for each. `next` is the flow of the
+    repository as Studio has it. */
+function replaced(project, config, next, members) {
   const flow = applyChanges(project.base, project.changes);
   // All of them is the same as not having chosen.
   const chosen = (types, flow) => flow.types.filter(({ id }) => types && flow.types.some((type) => !types.includes(type.id)) && types.includes(id));
@@ -65,13 +72,14 @@ function replaced(project, config) {
   return [
     ...goneFrom(project, config),
     ...(ids(types) === ids(chosen(config.types, config.flow)) ? [] : [`types of work: ${types.map(({ name }) => name).join(", ") || "all"}`]),
+    ...(flowMark(flow, members) === flowMark(config.flow) ? [] : leftTeam(flow, next, members).map((name) => `teammate: ${name} (this agent is not the one of your team in the repository, so what you change in Team does not reach it)`)),
   ];
 }
 /** The person chose the repository's flow, so Studio follows it, and hears only what changes after it. Gives also what Studio had and lost. */
 export function takeArrived(store, root, { rev } = {}) {
   const config = readFlow(root), { before, project, kept } = store.useArrived({ id: studioProject(store, root).id, folder: root, config, rev });
   settle(store, root, project, config, true);
-  return { project, kept, replaced: replaced(before, config) };
+  return { project, kept, replaced: replaced(before, config, applyChanges(project.base, project.changes), store.team().items) };
 }
 
 const read = new Map();
@@ -93,7 +101,7 @@ export function repositories(store) {
     if (!here || here.mark === flowMark(applyChanges(project.base, project.changes), members) || !["project", "both"].includes(stateOf(store, project.path, project, homeOf(store)))) continue;
     flows ??= store.flows(members).items.map((flow) => ({ id: flow.id, rev: flow.rev, project: flow.project, mark: flowMark(flow, members) }));
     const same = flows.find((flow) => flow.mark === here.mark && [project.id, ""].includes(flow.project));
-    found[project.id] = { name: here.name, mark: here.mark, flow: same?.id ?? "", flowRev: same?.rev ?? 0, rev: project.rev, replaces: replaced(project, here.config) };
+    found[project.id] = { name: here.name, mark: here.mark, flow: same?.id ?? "", flowRev: same?.rev ?? 0, rev: project.rev, replaces: replaced(project, here.config, store.asKept(project.id, here.config.flow), members) };
   } catch { /* one project that cannot be read is not a reason to hide the others */ }
   return found;
 }
@@ -103,7 +111,7 @@ export function useRepository(store, id, { rev, mark, replaces = [] }) {
   if (!project.path || !flowIn(project.path)) throw new NotFound("The repository of this project has no flow that can be used");
   const config = readFlow(project.path);
   if (flowMark(config.flow) !== mark) throw new Error("The repository has another flow now. Look at it and choose again");
-  if (replaced(project, config).some((text) => !replaces.includes(text))) throw new Error("This project changed since you looked. Look at it and choose again");
+  if (replaced(project, config, store.asKept(id, config.flow), store.team().items).some((text) => !replaces.includes(text))) throw new Error("This project changed since you looked. Look at it and choose again");
   return takeArrived(store, project.path, { rev }).project;
 }
 /** While Studio is open: the flow of a project comes in when its file changes, one by one, so one that cannot be read stops no other. */
