@@ -529,6 +529,8 @@ export function chooseFlow(project: Project, type: string, flow: SavedFlow | nul
   const found = others.some((place) => place.flow === flow.id);
   return byType(project, found ? others.map((place) => (place.flow === flow.id ? { ...place, types: [...place.types, type] } : place)) : [...others, { types: [type], flow: flow.id, base: bare(flow), changes: NO_CHANGES }], types);
 }
+/** The project with a type just made in its main flow turned on. With no list all are on already. One that something waits for is in the list too. */
+export const turnOn = (project: Project, type: string): Project => (!project.types || project.types.includes(type) ? project : { ...project, types: [...project.types, type] });
 /** The project with only its main flow, for every type of work. */
 export const oneFlow = (project: Project) => byType(project, [], null);
 /** Another main flow means another base, so the changes made only in the project would not fit it anymore. */

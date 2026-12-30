@@ -6,7 +6,7 @@ import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { ApplyDialog, Leaving, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, follows, isBehind, joining, joinSteps, leavingOnUpdate, listed, live, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, placeHref, placeName, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, opened, usedBy, usesOf, views, whyKept, withPlace, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task, type View } from "./model";
+import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, follows, isBehind, joining, joinSteps, leavingOnUpdate, listed, live, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, placeHref, placeName, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, turnOn, opened, usedBy, usesOf, views, whyKept, withPlace, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task, type View } from "./model";
 import { History, TextsNotice } from "./History";
 import { decideInOrder } from "./Learn";
 import { Projects } from "./Projects";
@@ -158,11 +158,9 @@ export function App() {
   const saveFlow = useCallback((id: string, flow: Flow) => { put((now) => { const flows = now.flows.map((other) => (other.id === id ? { ...other, ...dress(flow, now.members) } : other)); return { ...now, flows, projects: now.projects.map((project) => live(project, flows)) }; }); save(`flow:${id}`); }, [put, save]);
   const saveProject = useCallback((project: Project) => { put((now) => ({ ...now, projects: now.projects.map((other) => (other.id === project.id ? { ...dressProject(project, now.members), rev: other.rev } : other)) })); save(`project:${project.id}`); }, [put, save]);
   /** Always over the project as it is now: whoever asks may have waited for an answer, and something else changed meanwhile. */
-  const editProject = useCallback((id: string, change: (project: Project) => Project) => { const now = latest.current?.projects.find((other) => other.id === id); if (now) saveProject(change(now)); }, [saveProject]);
+  const editProject = useCallback((id: string, change: (project: Project) => Project) => { const now = latest.current?.projects.find((other) => other.id === id); const next = now && change(now); if (next && next !== now) saveProject(next); }, [saveProject]);
   /** Only the text of that flow comes from its page. */
   const saveView = useCallback((view: View) => editProject(view.id, (now) => (follows(now, view.flow) ? withPlace(now, view.flow, view) : now)), [editProject]);
-  /** A type just made in the main flow of a project that has a list of the ones it uses. */
-  const turnOn = (id: string, type: string) => { if (latest.current?.projects.find((other) => other.id === id)?.types) editProject(id, (now) => ({ ...now, types: [...now.types!, type] })); };
   const putLesson = (lesson: Lesson) => { touched.current.touch(`lesson:${lesson.id}`); put((now) => ({ ...now, lessons: [...now.lessons.filter((other) => other.id !== lesson.id), lesson].sort((a, b) => a.addedAt.localeCompare(b.addedAt)) })); };
   /** Before something that also changes what may be edited here, what is still on its way goes first. False when it could not go. */
   const settle = async () => { clearTimeout(queue.current.timer); while (queue.current.busy) await new Promise((done) => setTimeout(done, 50)); await flush(); return !queue.current.dirty.size; };
@@ -215,7 +213,7 @@ export function App() {
       {problem && <div className="bar bad" role="alert"><span>{problem}</span>{clash ? <><button type="button" className="outline" onClick={keepMine}>Keep mine</button><button type="button" className="outline" onClick={discard}>Use the other one</button></> : <><button type="button" className="outline" onClick={retry}>Try again</button><button type="button" className="outline" onClick={discard}>Reload</button></>}</div>}
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
-      {onFlow && flow ? <FlowPage key={`${project?.id ?? ""}/${flow.id}`} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onView={saveView} onType={turnOn} reload={load} go={go} />
+      {onFlow && flow ? <FlowPage key={`${project?.id ?? ""}/${flow.id}`} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onView={saveView} onType={(id, type) => editProject(id, (now) => turnOn(now, type))} reload={load} go={go} />
         : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} decide={decide} /> : <Projects state={state} settle={settle} reload={load} onProject={editProject} />}
     </>
   );

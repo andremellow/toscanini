@@ -113,8 +113,10 @@ describe("before the changes made only in a project stop counting", () => {
     }
     const one = row({ ...plain("shop"), changes: some(2) }); one.pick("Flow of shop", "Tiny");
     expect(one.has(Leaving)!.props.texts).toEqual(["The changes made only in shop do not come along."]);
-    const buttons = all(Leaving({ title: "a", action: "Turn off", texts: ["b"], onYes: nothing, onStay: nothing })).filter(({ type }) => type === "button").map(words);
-    expect(buttons).toEqual(["Turn off", "Stay"]);
+    const pressed: string[] = [], buttons = all(Leaving({ title: "a", action: "Turn off", texts: ["b"], onYes: () => pressed.push("yes"), onStay: () => pressed.push("stay") })).filter(({ type }) => type === "button");
+    expect(buttons.map(words)).toEqual(["Turn off", "Stay"]);
+    buttons[1].props.onClick(); expect(pressed).toEqual(["stay"]);
+    buttons[0].props.onClick(); expect(pressed).toEqual(["stay", "yes"]);
   });
   it("counts a flow as staying only with its changes, also when the main flow moves to it", () => {
     const flows = [main, hunt, tiny], solo = saved("Solo", removeType(tiny, "bug-fix"));

@@ -5,7 +5,7 @@ import complete from "../data/default-flow.json";
 import small from "../data/small-team-flow.json";
 import community from "../data/community-flows.json";
 import { labelsOf } from "./labels";
-import { chooseFlow, follows, leftBehind, live, moveMain, oneFlow, placeHref, placeName, runs, theirFlows, usesOf, viewFor, views, whoUses, withPlace, insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Changes, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { chooseFlow, letGo, turnOn, whatWaits, follows, leftBehind, live, moveMain, oneFlow, placeHref, placeName, runs, theirFlows, usesOf, viewFor, views, whoUses, withPlace, insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Changes, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -492,6 +492,38 @@ describe("one flow for each type of work", () => {
     const none = chooseFlow(chooseFlow(both, "bug-fix", main), "production-bug", main);
     expect([none.types, none.others]).toEqual([null, []]);
     expect(others(moveMain(both, hunt))).toEqual([]);
+  });
+  it("keeps what waits for a type, whatever is chosen for the others meanwhile, and has it again when the type is back", () => {
+    const less = saved("Less", removeType(main, "bug-fix")), only = chooseFlow(shop, "bug-fix", hunt), off = (given: Project, type: string) => chooseFlow(given, type, null), on = (given: Project, type: string) => chooseFlow(given, type, main);
+    const ways: [string, (given: Project) => Project][] = [
+      ["nothing", (now) => now], ["one more is turned off", (now) => off(now, "small-fix")], ["one is turned off and on", (now) => on(off(now, "small-fix"), "small-fix")],
+      ["another gets another flow", (now) => chooseFlow(now, "production-bug", solo)], ["one is off and another gets another flow", (now) => chooseFlow(off(now, "small-fix"), "production-bug", solo)],
+      ["the main flow moves once more", (now) => moveMain(off(now, "small-fix"), { ...less, id: "Third" })],
+    ];
+    for (const types of [null, ["feature", "bug-fix", "production-bug"], ["feature", "bug-fix"]]) for (const [way, change] of ways) {
+      const mine = changed({ ...only, types }, "Bug hunt", 2), left = moveMain(mine, less), meanwhile = change(left), back = moveMain(meanwhile, main), which = `${way}, ${types}`;
+      expect([whatWaits(left, flows)?.names, whatWaits(meanwhile, flows)?.names, views(meanwhile).some((view) => view.flow === "Bug hunt")], which).toEqual(["Bug hunt", "Bug hunt", false]);
+      expect([leftBehind(left, meanwhile, flows), leftBehind(meanwhile, back, flows), whatWaits(back, flows)], which).toEqual([[], [], null]);
+      expect([viewFor(back, "bug-fix").flow, viewFor(back, "bug-fix").changes, viewFor(back, "bug-fix").work], which).toEqual(["Bug hunt", changes(2), ["Bug fix"]]);
+    }
+    // Only the type that waits is held: one that the person turned off meanwhile is still off when the first one is back.
+    const mine = changed(only, "Bug hunt", 2), back = moveMain(off(moveMain(mine, less), "small-fix"), main);
+    expect(main.types.map(({ id }) => id).filter((id) => back.types!.includes(id))).toEqual(["feature", "bug-fix", "production-bug"]);
+  });
+  it("discards only what waits: another flow in use stays, with its changes", () => {
+    const mine = changed(changed(chooseFlow(chooseFlow(shop, "bug-fix", hunt), "production-bug", solo), "Bug hunt", 2), "Solo", 1), left = moveMain(mine, saved("Less", removeType(main, "bug-fix")));
+    expect([others(left), whatWaits(left, flows)?.names]).toEqual([[["Solo", "production-bug"], ["Bug hunt", "bug-fix"]], "Bug hunt"]);
+    const next = letGo(left);
+    expect(next).toEqual({ ...left, others: [mine.others!.find((place) => place.flow === "Solo")] });
+    expect([whatWaits(next, flows), countChanges(viewFor(next, "production-bug").changes), viewFor(moveMain(next, main), "bug-fix").flow]).toEqual([null, 1, "Main"]);
+    expect(letGo(mine)).toBe(mine);
+  });
+  it("turns on a type just made in a project that has a list, and changes nothing where all are on", () => {
+    expect(turnOn(both, "refactor")).toBe(both);
+    const listed = { ...both, types: ["feature", "bug-fix"] };
+    expect(turnOn(listed, "refactor")).toEqual({ ...both, types: ["feature", "bug-fix", "refactor"] });
+    // One made again with the name of a type that something waits for has its id, which is in the list already.
+    expect(turnOn(listed, "bug-fix")).toBe(listed);
   });
   it("situation 6: asks only when a flow that was changed there leaves the project", () => {
     const mine = changed(both, "Bug hunt", 2), left = (from: Project, to: Project) => leftBehind(from, to, flows), one = chooseFlow(mine, "bug-fix", main);
