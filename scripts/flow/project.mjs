@@ -17,7 +17,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync,
 import { basename, dirname, join, resolve } from "node:path";
 import { tidyOthers } from "../studio/changes.mjs";
 import { cleanFlow, cleanTests, isId, markOfFlow } from "../studio/flow.mjs";
-import { calledAs, digest, git, inside, isHere, json, locked, mainFolder, readJson, real, toscaniniHome, version, write } from "./common.mjs";
+import { calledAs, digest, git, inside, isHere, json, locked, mainFolder, parsed, readJson, real, toscaniniHome, version, write } from "./common.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { agentText, claudeAgent, codexAgent, END, flowText, line, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
@@ -55,21 +55,29 @@ export function readLock(root, set = MAIN) {
 }
 /** The skills that both sets have, as their lock.json says. */
 export const skillsCopied = (root) => SETS.flatMap((set) => Object.entries(readLock(root, set)?.skills ?? {}));
+/** Why a flow in a file cannot be used. What JavaScript says of a part that is not there helps nobody. */
+const whyNot = (error) => (error instanceof TypeError ? "a part of it is missing or has another form" : error.message);
+/** The flows of a project, as its files say. The error for a file that cannot be used has its `path` and the reason, `why`. */
 export function readFlow(root) {
-  const saved = readJson(inside(root, FLOW));
-  if (!saved) throw new Error("This project has no Toscanini flow. Run 'toscanini init' in it.");
-  const using = (path, work) => { try { return work(); } catch (error) { throw new Error(`${path} cannot be used: ${error.message}. Restore it from Git and run this again.`); } };
+  const main = inside(root, FLOW);
+  if (!existsSync(main)) throw new Error("This project has no Toscanini flow. Run 'toscanini init' in it.");
+  const using = (path, work) => { try { return work(); } catch (error) { const why = whyNot(error); throw Object.assign(new Error(`${path} cannot be used: ${why}. Correct it, or restore it from Git, and run this again.`), { path, why }); } };
   const config = using(FLOW, () => {
-    const { others, ...config } = projectConfig(saved);
+    const { others, ...config } = projectConfig(parsed(readFileSync(main, "utf8")) ?? {});
     if (!config.areas.every((area) => isId(area.technology))) throw new Error("unknown technology");
     if (config.types && !config.types.every(isId)) throw new Error("unknown type of work");
     return config;
   });
   const more = inside(root, TYPES);
   return existsSync(more) ? using(TYPES, () => {
-    const flows = readJson(more)?.flows;
-    if (!Array.isArray(flows)) throw new Error("it is not a list of flows");
-    if (!flows.every((one) => Array.isArray(one?.types) && one.types.every(isId))) throw new Error("unknown type of work");
+    const flows = parsed(readFileSync(more, "utf8"))?.flows;
+    if (!Array.isArray(flows)) throw new Error('it has no list of flows, "flows"');
+    for (const [at, one] of flows.entries()) {
+      const name = typeof one?.flow?.name === "string" && one.flow.name.trim() ? `"${line(one.flow.name).slice(0, 80)}"` : `flow ${at + 1}`;
+      if (!Array.isArray(one?.types)) throw new Error(`${name} has no list of types of work, "types"`);
+      for (const type of one.types) if (!isId(type)) throw new Error(`${name} has an unknown type of work, ${JSON.stringify(type).slice(0, 80)}`);
+      try { cleanFlow(one.flow); } catch (error) { throw new Error(`in ${name}, ${whyNot(error)}`); }
+    }
     return projectConfig({ ...config, others: flows });
   }) : config;
 }

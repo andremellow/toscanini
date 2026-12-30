@@ -59,7 +59,7 @@ function projectAt(target = ".") {
   if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`There is no folder ${target}`);
   const root = projectRoot(target);
   let note = "";
-  if (root) try { const { flow, others = [], areas } = readFlow(root); return { agents: [flow, ...others.map((other) => other.flow)].flatMap(agentsIn), areas, note }; } catch { note = "Note: .toscanini/flow.json cannot be used, so the technologies come from the files."; }
+  if (root) try { const { flow, others = [], areas } = readFlow(root); return { agents: [flow, ...others.map((other) => other.flow)].flatMap(agentsIn), areas, note }; } catch (error) { note = `Note: ${error.path ?? ".toscanini/flow.json"} cannot be used, so the technologies come from the files.`; }
   // Someone may keep the whole home folder in Git. Everything of theirs is in there, so it is never a project, and neither is a folder around it.
   const home = existsSync(homedir()) && realpathSync(homedir()), hasHome = (folder) => home && join(home, "/").startsWith(join(folder, "/"));
   const top = root ?? repositoryOf(target), folder = hasHome(top) ? realpathSync(target) : top;

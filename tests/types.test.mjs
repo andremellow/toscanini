@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { lookout } from "../scripts/flow/arrive.mjs";
+import { parsed } from "../scripts/flow/common.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock, unusedIn } from "../scripts/flow/project.mjs";
 import { account, agent, computer, flowOf, known, opened, read } from "./computer.mjs";
 
@@ -212,7 +213,7 @@ test("types 30: a file with the other flows that cannot be used stops the task, 
     assert.equal(out.status, 1, out.stdout); return out.stderr;
   };
   assert.match(says("{"), /types\.json/);
-  assert.match(says("[]"), /\.toscanini\/flows\/types\.json cannot be used: .*Restore it from Git and run this again/);
+  assert.match(says("[]"), /\.toscanini\/flows\/types\.json cannot be used: .*Correct it, or restore it from Git, and run this again/);
   assert.match(says(good.replace('"bug-fix"', '"../bug"')), /unknown type of work/);
   assert.match(says(good.replace('"id": "dev"', '"id": "../dev"')), /types\.json cannot be used/);
   rmSync(path); const outside = join(here.top, "outside.json"); writeFileSync(outside, good); symlinkSync(outside, path);
@@ -993,6 +994,58 @@ test("types 45: Studio's page gets the reasons while the file is like that, and 
   const at = join(here.root, ".toscanini/flows/lock.json"), lock = read(at), more = JSON.parse(lock); more.files[LIST] = createHash("sha256").update(read(here.root, LIST)).digest("hex");
   writeFileSync(at, `${JSON.stringify(more)}\n`); assert.equal("unused" in await now(), false); writeFileSync(at, lock);
   reaches(here, (words) => rewrite(here, "Bug hunt", (flow) => sayIn(structuredClone(flow), words)), `${goesOut(why)} Tell the person.`);
+  assert.equal("unused" in await now(), false);
+});
+
+test("types 46: a file that is not JSON says what is wrong and in which line, without the words of Node", () => {
+  const good = JSON.stringify({ flows: [{ types: ["a", "b"], n: [-1.5e3, true, null, {}, []], text: "say \\ \"hi\" \u0007" }, { types: [] }] }, null, 2), line = (text) => good.split("\n").findIndex((one) => one.includes(text)) + 1;
+  assert.deepEqual(parsed(good), JSON.parse(good));
+  for (const [text, why] of [
+    [good.replace('"a",', '"a"'), `a comma is missing in line ${line('"a"')}`],
+    [good.replace("},\n", "}\n"), `a comma is missing in line ${line("},")}`],
+    [good.replace('"b"', '"b",').replaceAll("\n", "\r\n"), `there is a comma too many in line ${line('"b"')}`],
+    [`${good.slice(0, -2)},\n}`, `there is a comma too many in line ${good.split("\n").length - 1}`],
+    [good.replace('"a"', '"a'), `it stops being valid JSON in line ${line('"a"')}`],
+    [good.replace("true", "True"), `it stops being valid JSON in line ${line("true")}`],
+    [`${good}\n}`, `it stops being valid JSON in line ${good.split("\n").length + 1}`],
+    [good.replace('    {\n', '<<<<<<< HEAD\n    {\n'), "a merge conflict was left in it, in line 3"],
+    [good.replace('"a",\n', '"a",\n=======\r\n'), `a merge conflict was left in it, in line ${line('"a"') + 1}`],
+    [good.slice(0, -2), 'its end is missing, for example a "}"'], ["{", 'its end is missing, for example a "}"'],
+    ["", "it is empty"], [" \n", "it is empty"],
+    [`\ufeff${good}`, "it starts with a hidden mark, a BOM, so save it as UTF-8 without BOM"],
+    [`${"[".repeat(200_000)}x`, "it is not valid JSON"],
+  ]) assert.throws(() => parsed(text), (error) => { assert.equal(error.message, why); return true; });
+});
+
+test("types 46: a types.json that cannot be used says why in each place, stays as it is, and hides nothing of the other projects", async () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"), path = join(here.root, LIST), good = read(path), other = here.repository("two", null); here.ok(other, "init", "--flow", "Mine", "--yes");
+  const call = await opened(here), id = here.project(here.root).id, next = here.project(other).id, now = async () => { const { status, body } = await call("GET", "/api/activity"); assert.equal(status, 200); assert.ok(body[next]); assert.equal("unused" in body[next], false); return body[id]; };
+  const change = (work) => { const saved = JSON.parse(good); work(saved.flows); return JSON.stringify(saved); };
+  for (const [text, why] of [
+    [good.replace(",\n", "\n"), "a comma is missing in line 2"],
+    [`<<<<<<< HEAD\n${good}`, "a merge conflict was left in it, in line 1"],
+    ["[]", 'it has no list of flows, "flows"'], ["null", 'it has no list of flows, "flows"'],
+    [change((flows) => { flows.push(null); }), 'flow 2 has no list of types of work, "types"'],
+    [change((flows) => { delete flows[0].types; }), '"Bug hunt" has no list of types of work, "types"'],
+    [change((flows) => { flows[0].types.push("Bug Fix"); }), '"Bug hunt" has an unknown type of work, "Bug Fix"'],
+    [change((flows) => { flows[0].flow.steps[0].agents[0].more = "x"; }), 'in "Bug hunt", more skills must be a list'],
+    [change((flows) => { flows[0].flow.types = [null]; }), 'in "Bug hunt", a part of it is missing or has another form'],
+  ]) {
+    writeFileSync(path, text);
+    const says = `${LIST} cannot be used: ${why}. Correct it, or restore it from Git, and run this again.`;
+    for (const args of [["task", "start", "X", "--type", "feature"], ["update"], ["update", "--from", "studio"], ["init", "--yes"], ["doctor"]]) {
+      const out = here.run(here.root, args); assert.deepEqual([out.status, out.stdout, out.stderr], [1, "", `toscanini: ${says}\n`], args.join(" "));
+    }
+    // Also when the conversation before said it a moment ago.
+    for (let turn = 0; turn < 2; turn += 1) assert.ok(here.talk(here.root).endsWith(` command. Note: ${says} Tell the person.`), why);
+    assert.deepEqual((await now()).unused, [`It cannot be used: ${why}. No new task starts here until it is corrected.`]);
+    assert.equal(read(path), text);
+  }
+  const main = join(here.root, ".toscanini/flow.json"), flow = read(main); rmSync(main); assert.equal("unused" in await now(), false, "without a flow there is nothing to say"); writeFileSync(main, flow);
+  writeFileSync(path, good); assert.equal("unused" in await now(), false); settled(here, here.root);
+  // flow.json has the same words, in the task. It is not the file that the page speaks of.
+  writeFileSync(main, flow.replace(",\n", "\n"));
+  assert.equal(here.run(here.root, ["task", "start", "X", "--type", "feature"]).stderr, "toscanini: .toscanini/flow.json cannot be used: a comma is missing in line 2. Correct it, or restore it from Git, and run this again.\n");
   assert.equal("unused" in await now(), false);
 });
 

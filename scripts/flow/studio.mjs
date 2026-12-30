@@ -161,8 +161,8 @@ export async function keepTests(root, texts) {
     repository does not count. A problem here never stops the work. */
 export async function freshen(root) {
   const said = await freshened(root);
-  // A file that cannot be read has its own error, in the task.
-  let left = ""; try { left = unusedText(unusedIn(root)); } catch {}
+  // With flows that cannot be used no task starts, so that is all there is to say.
+  let left = ""; try { left = unusedText(unusedIn(root)); } catch (error) { if (error.path) return tellUnused(error.message); }
   return left && !said.includes(left) ? `${said}${tellUnused(left)}` : said;
 }
 const tellUnused = (text) => `Note: ${text} Tell the person.\n\n`;

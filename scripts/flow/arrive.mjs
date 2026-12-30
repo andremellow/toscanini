@@ -99,18 +99,19 @@ function stampOf(root, files = [FLOW, TYPES]) {
   return main && [main, ...more].join(" ");
 }
 const read = new Map();
-/** The name of the main flow in a repository, the mark of all its flows, what in it does not count, and all it says of the project, read again when its files change. Null without one that can be used. */
-function flowIn(root) {
+/** What the files of a project say, read again when they change: `found` is the name of the main flow, the mark of all its flows and all it says of the project, or null without one that can be used, and `unused` is what does not count. */
+function filesOf(root) {
   try {
     // lock.json says what a person did not write.
     const stamp = stampOf(root, [FLOW, TYPES, ".toscanini/flows/lock.json"]);
     if (!stamp) return null;
-    if (read.get(root)?.stamp !== stamp) { let found = null; try { const config = readFlow(root); found = { name: config.flow.name, mark: flowsMark(config), config, unused: [] }; found.unused = unusedIn(root, config); } catch { /* the next task says what is wrong, also with a lock.json that cannot be used */ } read.set(root, { stamp, found }); }
-    return read.get(root).found;
+    if (read.get(root)?.stamp !== stamp) { let found = null, unused = []; try { const config = readFlow(root); found = { name: config.flow.name, mark: flowsMark(config), config }; unused = unusedIn(root, config); } catch (error) { /* The next task says what is wrong, also with a lock.json that cannot be used. */ if (error.path === TYPES) unused = [`It cannot be used: ${error.why}. No new task starts here until it is corrected.`]; } read.set(root, { stamp, found, unused }); }
+    return read.get(root);
   } catch { return null; }
 }
-/** What a person wrote in the files of a project and does not count, one sentence for each reason. */
-export const unusedAt = (root) => flowIn(root)?.unused ?? [];
+const flowIn = (root) => filesOf(root)?.found ?? null;
+/** What a person wrote in the types.json of a project and does not count, one sentence for each reason, or why the whole file cannot be used. */
+export const unusedAt = (root) => filesOf(root)?.unused ?? [];
 /** The projects where the repository runs other flows than the ones Studio has, and nobody chose yet, each with the flow of Studio that says the
     same. The main one is `name`, `flow` and `flowRev`, and in `flows` are the ones for some types of work, with the names of these types. And what the choice would replace in the project as it is now, `rev`. */
 export function repositories(store) {
