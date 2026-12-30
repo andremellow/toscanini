@@ -234,6 +234,18 @@ describe("an agent that nobody saw run", () => {
     expect(outcome(flow, hidden(again[1], ["developer"], mine), again[2], true)).toBe("The main agent did the work of Developer, and it went on to Review");
     const apple = structuredClone(flow); findAgent(apple, "code-review")!.name = "iOS review"; expect(outcome(apple, visit("review", "back", [["code-review", "reject"]], { to: "build" }), undefined, true)).toBe("iOS review sent it back to Build");
   });
+  it("tells in the title only what is true of all, or of who it names", () => {
+    const two = visit("build", "passed", [["developer", "approve"], ["code-review", "approve"]]);
+    expect(outcome(flow, hidden(two, ["developer"], mine), undefined, true), "the main agent did one of two").toBe("Build approved it, and the task finished");
+    expect(outcome(flow, visit("review", "passed", [], { waited: 1, out: [{ id: "code-review", why: "left out by the person" }, { id: "p1-hunter", why: "off for Bug fix" }] }), undefined, true)).toBe("You left out Code review, and the task finished");
+    expect(outcome(flow, hidden(visit("review", "passed", [["code-review", "reject"], ["p1-hunter", "approve"]]), ["p1-hunter"]), undefined, true), "who rejected was seen").toBe("Code review rejected it without stopping it, and the task finished");
+    expect(outcome(flow, hidden(visit("build", "back", [["developer", "approve"]], { to: "build", checked: true }), ["developer"]), again[1], true)).toBe("The check after Build failed and sent it back to Build");
+  });
+  it("says beside an agent that runs that it is working", () => {
+    const now = visit("review", "open", [["code-review", ""], ["p1-hunter", ""]]); now.agents[0].verdict = "working";
+    const html = renderToStaticMarkup(createElement(Card, { flow, visits: [now], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }));
+    expect(html).toMatch(/>Code review<\/span><span class="quiet">working</); expect(html.match(/>working</g)).toHaveLength(1);
+  });
   it("is told where the person left it out: in the title, on the card and in who ran, all as said to the person", () => {
     const by = "left out by the person", says = "as the main agent says that the person decided", of = (...why: string[]) => visit("review", "passed", [], { waited: 1, out: ["code-review", "p1-hunter"].slice(0, why.length).map((id, at) => ({ id, why: why[at] })) });
     expect(outcome(flow, of(by, by), undefined, true)).toBe("You left out Code review and P1 Hunter, and the task finished");

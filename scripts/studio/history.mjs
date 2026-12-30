@@ -3,14 +3,14 @@
 
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { agentsIn } from "../flow/join.mjs";
+import { agentsIn, asIs, clause } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
 import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { goodLinks, linkName, refOf, runFrom } from "./runs.mjs";
+import { ASKED, DOING, goodLinks, linkName, plain, refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -56,8 +56,11 @@ function checked(task) {
   return task;
 }
 
-/** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. */
-function visitsOf(task, now = Date.now()) {
+/** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. For the page of
+    this computer the sentences are whole. With `leaves`, for what is kept and sent, each text that somebody wrote went through `plain` before it
+    was in any sentence. The words that Toscanini puts around it never do, because a page finds an agent by them. */
+function visitsOf(task, now = Date.now(), leaves = false) {
+  const free = leaves ? plain : asIs, whyOf = ({ why, kept }) => String(leaves ? kept ?? plain(why) : why), reasonIn = (list, id) => { const one = list?.find(({ agent }) => agent === id); return one?.why ? whyOf(one) : ""; };
   let start = time(task.started);
   const told = new Set();
   const visit = (step, results, joined, out, end, state, more = {}) => {
@@ -77,13 +80,13 @@ function visitsOf(task, now = Date.now()) {
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
-    const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
+    const reason = (id) => { const why = reasonIn(joined, id); return why ? { why } : {}; };
     for (const agent of agents) {
       const result = results.find((result) => result.agent === agent.id), too = !result.main && mixedWhy(task, result), { why } = reason(agent.id);
       Object.assign(agent, result.main ? { why: byMain(task, agent.id) } : too ? { why: [too, ...(why && why !== "always" ? [why] : [])].join(", ") } : reason(agent.id));
     }
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map((one) => ({ id: one.agent, why: whyOf(one) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
@@ -91,8 +94,8 @@ function visitsOf(task, now = Date.now()) {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
-    const live = ["open", "waiting"].includes(task.status), whyOf = (id, works) => (live && id === task.question?.leave ? `${ASKED}${task.question.why}` : live && !works && leftOut(task, id)?.edits ? `${DOING}, ${decided(task, id)}` : task.in?.find(({ agent }) => agent === id)?.why);
-    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => { const works = live && id !== task.question?.leave && working.includes(id), why = whyOf(id, works); return { id, verdict: works ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(why ? { why: String(why) } : {}) }; }));
+    const live = ["open", "waiting"].includes(task.status), stateOf = (id, works) => (live && id === task.question?.leave ? `${ASKED}${clause(task.question.why, free)}` : live && !works && leftOut(task, id)?.edits ? `${DOING}, ${decided(task, id)}` : reasonIn(task.in, id));
+    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => { const works = live && id !== task.question?.leave && working.includes(id), why = stateOf(id, works); return { id, verdict: works ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(why ? { why } : {}) }; }));
     // An earlier version refuses a question it does not know, so one about an agent that cannot run is told by having none.
     if (task.status === "waiting" && !task.question?.leave) Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
@@ -100,10 +103,6 @@ function visitsOf(task, now = Date.now()) {
   return visits;
 }
 
-/** Why an agent that gave no verdict yet is not who works: the person let the main agent do its work. */
-const DOING = "the main agent does its work";
-/** And of the one the person is asked about, with the reason given. It is a text, so where the texts did not go nobody knows which one it is. */
-const ASKED = "asked to go on without it: ";
 /** With `toscanini task ask` the main agent asks the person in the middle of a step, which stays open in the record. */
 const statusOf = ({ status, asking }) => (status === "open" && asking ? "waiting" : status);
 /** What the page gets of a task that asks this way: its step waits too. What is kept and sent has the step as open, because an earlier
@@ -140,7 +139,10 @@ const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
   started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), ...workedIn(visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you"), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+const detailOf = (project, task, now, leaves) => { const visits = visitsOf(task, now, leaves); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you", leaves ? plain : asIs), ...(leaves ? task.keptNotes ?? (task.notes ?? []).map((note) => plain(note)) : task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+
+/** What is kept in Studio and sent, from a record of this computer. */
+const keptOf = (project, task, now) => runFrom(detailOf(project, task, now, true));
 
 /** Calls `see` for every record there is. One that cannot be read does not hide the others. */
 function eachRecord(projects, see) {
@@ -193,7 +195,7 @@ export function collect(store) {
     if (task && !learned) try { store.keepLearned(project, id, toKeep(project, task), mtimeMs); } catch { /* the next time */ }
     if (ran) return;
     // An open task is told as it was at its last change, so the same record always gives the same text.
-    if (task && store.keepRun(runFrom(detailOf(project, task, mtimeMs)), mtimeMs)) news = true;
+    if (task && store.keepRun(keptOf(project, task, mtimeMs), mtimeMs)) news = true;
   });
   return news;
 }
@@ -249,7 +251,7 @@ export function recordsIn(folder, project) {
       if (size > LARGEST) throw new Error("its record is too large");
       const task = JSON.parse(readFileSync(join(path, "task.json"), "utf8"));
       if (!isId(task?.id) || !usable(task, task.id)) throw new Error("it is not the record of a task");
-      found.push(runFrom(detailOf(project, checked(task), mtimeMs)));
+      found.push(keptOf(project, checked(task), mtimeMs));
       learned.push(...toKeep(project, task));
     } catch (error) { problems.push(`${basename(path)}: ${error instanceof SyntaxError || error instanceof TypeError ? "it is not the record of a task" : error.message}`); }
   }

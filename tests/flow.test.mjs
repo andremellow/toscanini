@@ -834,7 +834,7 @@ test("a step can wait for the person's approval, which only a message from them 
   assert.match(here.ok("task", "answer", "yes", "--go-on", "--session", "s1"), /Step 2 of 4: look[\s\S]*no agents/);
   here.hook("UserPromptSubmit", { prompt: "Looks right" });
   assert.match(here.ok("task", "answer", "yes", "--go-on", "--session", "s1"), /Step 3 of 4: build/);
-  assert.match(here.ok("task", "status", "--session", "s1"), /Prefer plan B[\s\S]*Approved spec: Approve the plan\? Yes, go[\s\S]*Approved look: Looks right/);
+  assert.match(here.ok("task", "status", "--session", "s1"), /Prefer plan B[\s\S]*Approved spec: Approve the plan\? Yes, go[\s\S]*After look: Looks right/);
 });
 
 /** A task that waits for an approval, in a conversation that Toscanini sees. */
@@ -3994,7 +3994,7 @@ test("the reason for going on without an agent is one line, and never only a sig
   assert.equal(here.task().status, "open");
   assert.match(here.next("task", "without", "clerk", " It cannot\n\n- start  here. "), /The reason given: It cannot - start here\n/);
   here.person("Go on", "--go-on"); assert.match(here.next("task", "status"), /^- Go on without clerk\? The reason given: It cannot - start here\. The person said yes: Go on$/m);
-  here.next("task", "without", "dev", "x".repeat(400)); assert.equal(here.task().question.why.length, 300);
+  here.next("task", "without", "dev", `${"x".repeat(400)}y`); assert.match(here.next(), /The reason given: x{300}\n/);
 });
 
 test("Studio hears that a task waits for the person about an agent", () => {

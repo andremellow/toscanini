@@ -52,7 +52,7 @@ Only the person lets a task go on without an agent. The main agent runs `toscani
 
 When that leaves nobody in a step that waits for the OK of the person, there is nothing to run again. The person approves it, also with something to change, which who works next reads, or sends the task back to an earlier step.
 
-While the person decides, the other agents of the step go on: they can edit what they could before, and end. If the agent does run after all, the question is gone, and what the person already wrote is kept. The report and History keep the reason and the words of the person. When no hook heard the person, every text says that it is the main agent who says so. The flow does not change, and there is no command to take a yes back.
+While the person decides, the other agents of the step go on: they can edit what they could before, and end. If the agent does run after all, the question is gone, and what the person already wrote is kept. The report and History keep the reason and the words of the person. Code or a secret in them stays in the record of the task: Studio's copy, and what goes to the account with the texts, has the rest. When no hook heard the person, every text says that it is the main agent who says so. The flow does not change, and there is no command to take a yes back.
 
 ### Where no hook sees the agents
 

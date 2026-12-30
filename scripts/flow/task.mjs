@@ -9,14 +9,14 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { goodLinks, linkAddress, linkName, MOST_LINKS, sameAddress } from "../studio/runs.mjs";
+import { goodLinks, linkAddress, linkName, MOST_LINKS, plain, sameAddress } from "../studio/runs.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
-import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
+import { about, agentsIn, asIs, callOf, canBlock, clause, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
 import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
-import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, decided, forgetChecks, gone, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
+import { answerLines, answerSubject, askedOf, asWritten, callAgent, callLines, decided, forgetChecks, gone, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
 
 const ROUNDS = 3;
 /** Who found what a check found. No agent can have this id. */
@@ -291,7 +291,10 @@ export const mixedWhy = (task, { agent: id, at }) => { const left = leftOut(task
 export const leftOut = (task, id) => task.left?.find(({ agent }) => agent === id);
 /** Who joins a step. Of who was left out, only one that writes code still counts: the main agent does its work. Nobody takes the place of the others. */
 const joinsNow = (task, step, facts) => joining(step, facts).filter((agent) => agent.edits || !leftOut(task, agent.id));
-const whyNot = (task, step, agent, facts) => (gone(task, agent) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts));
+const whyNot = (task, step, agent, facts, free) => (gone(task, agent) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts, free));
+/** Why an agent is in or out of a step. `kept` is the same sentence for History and the account, each free text in it filtered apart. It is
+    there only where filtering the whole sentence, as for a task of an earlier version, would not give the same. */
+const because = (agent, tell) => { const why = tell(asIs), kept = tell(plain); return { agent, why, ...(kept === plain(why) ? {} : { kept }) }; };
 /** Nobody joined, so the step is passed by. Where the person left somebody out it is not: its checks and its OK still count. */
 const passedBy = (task, step, joined) => !joined.length && step.agents.length > 0 && !step.agents.some((agent) => gone(task, agent));
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
@@ -564,7 +567,7 @@ function joinsLate(root, task, step) {
   for (const id of ids) { delete task.results[id]; if (own[id]) task.folders[id] = own[id]; }
   task.joined = step.agents.map((agent) => agent.id).filter((id) => task.joined.includes(id) || ids.includes(id));
   task.out = task.out.filter(({ agent }) => !ids.includes(agent));
-  task.in = [...(task.in ?? []), ...late.map((agent) => ({ agent: agent.id, why: whyIn(step, agent, known) }))];
+  task.in = [...(task.in ?? []), ...late.map((agent) => because(agent.id, (free) => whyIn(step, agent, known, free)))];
   // What must be right before they start.
   if (task.runs?.start) task.runs.start.again = true;
 }
@@ -594,8 +597,8 @@ function advance(root, task) {
       forgetChecks(task, joined);
       task.folders = shares(step, facts_);
       task.shares = Object.keys(task.folders).length > 1 ? task.folders : null;
-      task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => ({ agent: agent.id, why: whyNot(task, step, agent, facts_) }));
-      task.in = joined.map((agent) => ({ agent: agent.id, why: whyIn(step, agent, facts_) }));
+      task.out = step.agents.filter((agent) => !joined.includes(agent)).map((agent) => because(agent.id, (free) => whyNot(task, step, agent, facts_, free)));
+      task.in = joined.map((agent) => because(agent.id, (free) => whyIn(step, agent, facts_, free)));
       delete task.turned;
       for (const id of task.joined) delete task.results[id];
     }
@@ -671,9 +674,10 @@ function finish(root, task) {
   task.status = "finished";
   task.finished = now();
   const files = task.git ? changed(root, task) : null, notes = [];
+  // Each one is made twice where filtering it whole would not give the same, as an agent's `why` is (`because`).
   if (files && task.built) {
     const after = [...new Set([...Object.keys(files), ...Object.keys(task.built)])].filter((path) => files[path] !== task.built[path]);
-    if (after.length) notes.push(`Changed after the last step that edits code, so the agents may not have seen it: ${after.slice(0, 8).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
+    if (after.length) notes.push((free) => `Changed after the last step that edits code, so the agents may not have seen it: ${after.slice(0, 8).map((path) => free(path)).join(", ")}${after.length > 8 ? ` and ${after.length - 8} more` : ""}.`);
   }
   // Without Git the files are not known, and what somebody answered or asked for still is.
   if (!files || Object.keys(files).length) {
@@ -682,16 +686,18 @@ function finish(root, task) {
       const last = task.history.findLast((entry) => entry.step === step.id);
       // Who would join only because nobody else could is not who the files are for.
       const missed = joinsNow(task, step, real).filter((agent) => (fits(agent, real) || callOf(agent, real)) && last?.out.some((entry) => entry.agent === agent.id) && ((files && at <= buildAt(task.flow)) || (task.subjects && subjectOf(agent)) || callOf(agent, real)));
-      for (const agent of missed) notes.push(`${agent.name} stayed out of ${step.name}, but ${(task.subjects && subjectOf(agent)) || callOf(agent, real) ? `later it was for it: ${whyIn(step, agent, real)}` : "the files that changed are ones it is for"}.`);
+      for (const agent of missed) notes.push((free) => `${agent.name} stayed out of ${step.name}, but ${(task.subjects && subjectOf(agent)) || callOf(agent, real) ? `later it was for it: ${whyIn(step, agent, real, free)}` : "the files that changed are ones it is for"}.`);
     }
   }
   // What was accepted before a step is not here: the step may have solved it.
   const taken = [...new Set((task.checks ?? []).filter((check) => check.when !== "start" && accepted(task, check.when, check)).map(nameOf))];
-  if (taken.length) notes.push(`The person accepted that ${taken.join(" and ")} fail${taken.length > 1 ? "" : "s"}.`);
-  notes.push(...unchecked(task));
-  if (task.moving) notes.push("Files changed each time the last checks ran, so nobody knows if those checks pass with the files as they are now. The commands may write in the project themselves.");
-  if (!task.git) notes.push("This project is not in Git, so Toscanini could not see which files changed.");
-  task.notes = notes;
+  if (taken.length) notes.push((free) => `The person accepted that ${taken.map((check) => free(check)).join(" and ")} fail${taken.length > 1 ? "" : "s"}.`);
+  notes.push(...unchecked(task).map((_, at) => (free) => unchecked(task, free)[at]));
+  if (task.moving) notes.push(() => "Files changed each time the last checks ran, so nobody knows if those checks pass with the files as they are now. The commands may write in the project themselves.");
+  if (!task.git) notes.push(() => "This project is not in Git, so Toscanini could not see which files changed.");
+  task.notes = notes.map((tell) => tell(asIs));
+  const kept = notes.map((tell) => tell(plain));
+  if (kept.some((note, at) => note !== plain(task.notes[at]))) task.keptNotes = kept;
   write(fileOf(root, task.id, "report.md"), report(task));
   log(root, task, "toscanini", "completed", `Finished: ${task.title}`);
 }
@@ -805,9 +811,8 @@ export function leaveOut(root, task, id, why) {
   if (task.needs) throw new Error(`Run 'toscanini task next${task.session ? ` --session ${task.session}` : ""}' first, and do what it says.`);
   if (!pending(task).includes(id)) throw new Error(notNow(task, id));
   if (leftOut(task, id)) throw new Error(`You already do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}.`);
-  const reason = clean(why).replace(/[.\s]+$/, "");
-  if (!reason) throw new Error(`Say why ${id} cannot run: toscanini task without ${id} "<why>"`);
-  wait(task, { step: currentStep(task).id, leave: id, why: reason, findings: [] });
+  if (!clause(why)) throw new Error(`Say why ${id} cannot run: toscanini task without ${id} "<why>"`);
+  wait(task, { step: currentStep(task).id, leave: id, why: asWritten(why), findings: [] });
   return move(root, task);
 }
 
@@ -834,7 +839,7 @@ export function record(root, task, id, { verdict, text, witnessed, run, main }) 
   task.results[id] = { verdict, text: text.trim().slice(0, 20_000), witnessed, at: now(), ...(run ? { run } : {}), ...(main ? { main } : {}) };
   hearAnswers(task, findAgent(task, id), text, now());
   // Who stays out because of a "no" now stays out for the reason of who checked it too.
-  if (task.subjects && task.out) { const known = facts(root, task), step = currentStep(task); task.out = task.out.map((item) => { const other = findAgent(task, item.agent); return subjectOf(other) && !callOf(other, known) && !fits(other, known) ? { ...item, why: whyNot(task, step, other, known) } : item; }); }
+  if (task.subjects && task.out) { const known = facts(root, task), step = currentStep(task); task.out = task.out.map((item) => { const other = findAgent(task, item.agent); return subjectOf(other) && !callOf(other, known) && !fits(other, known) ? because(other.id, (free) => whyNot(task, step, other, known, free)) : item; }); }
   task.stops = 0;
   log(root, task, main ? "main-agent" : id, verdict === "approve" ? "completed" : "blocked", `${verdict === "approve" ? "Approved" : "Rejected"}: ${text}`);
   save(root, task);
@@ -1073,11 +1078,11 @@ export function proof(task) {
   if (!short) return own && `**${capital(own)}.**`;
   return `**${short}.** Toscanini's hooks did not see ${one ? "it" : "them"}, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${own && ` ${capital(own)}.`}`;
 }
-const heardWords = (item) => `${String(item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
+const heardWords = (item, free = asIs) => `${free(item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
 /** `who` is the person, as who reads it calls them: the report tells of them, and History talks to them. */
-const leftLine = (task, item, who = "the person") => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${nameIn(task, item.without)} ran after all. ${capital(who)} had written: ${heardWords(item)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${item.heard ? capital(who) : `The main agent says that ${who}`} said ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item)}`;
+const leftLine = (task, item, who = "the person", free) => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${clause(item.why, free)}. ${nameIn(task, item.without)} ran after all. ${capital(who)} had written: ${heardWords(item, free)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${clause(item.why, free)}. ${item.heard ? capital(who) : `The main agent says that ${who}`} said ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item, free)}`;
 /** What the person decided about agents that could not run, for the report and for History. */
-export const leftLines = (task, who) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item, who));
+export const leftLines = (task, who, free) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item, who, free));
 
 function next(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
@@ -1101,7 +1106,7 @@ Show the person every command exactly as it is here, ask if Toscanini may run ${
 - they do not: toscanini task answer "<their words>" --without${flag}. The task goes on, and the report says that this was not checked.`;
     if (gone) {
       const { name, edits } = findAgent(task, gone);
-      return `${where}. The task stops here until the person decides if it goes on without ${name}. The reason given: ${reason}
+      return `${where}. The task stops here until the person decides if it goes on without ${name}. The reason given: ${clause(reason)}
 
 Tell the person this in simple words, with the reason, ask if the task goes on without ${name}, and end your turn. Do not decide for them. Then record what they said:
 - yes: toscanini task answer "<their words>" --go-on${flag}. ${edits ? `You write the code of ${name} yourself in this step, each time this task comes to it, and the report says so.` : `${name} stays out for the rest of this task, and the report says so.`}
@@ -1199,7 +1204,7 @@ export function report(task) {
   const told = [...answerLines(task), ...callLines(task)];
   const when = { start: "Before", end: "After", last: "Again after" }, checks = (task.checks ?? []).map((item) => `- ${when[item.when]} ${item.name}: ${endWords(item)}.`);
   const ran = checks.length ? `\n## Checked by Toscanini\n\n${checks.join("\n")}\n` : task.status === "finished" && task.flow.steps.some(edits) ? "\n## Checked by Toscanini\n\nNothing. This flow has no check before or after its steps, so whether the tests pass is only what the agents said.\n" : "";
-  return `# ${task.title}\n\n${type ? `${type}, with` : "With"} the flow "${task.flow.name}".\n\n${proof(task) && `${proof(task)}\n\n`}${lines.join("\n")}\n${ran}${told.length ? `\n## What was said about this task\n\n${told.join("\n")}\n` : ""}${warnings.length ? `\n## Rejected but not blocking\n\n${warnings.join("\n")}\n` : ""}${task.answers.length ? `\n## Decided by the person\n\n${task.answers.map((item) => (item.without ? `- ${leftLine(task, item)}` : `- ${item.allow ? `About running ${item.allow.join(" and ")}: ` : ""}${item.approval && item.go === "on" ? `Approved ${task.flow.steps.find((step) => step.id === item.step)?.name}: ` : ""}${heardWords(item)}`)).join("\n")}\n` : ""}${notes.length ? `\n## Notes\n\n${notes.map((note) => `- ${note}`).join("\n")}\n` : ""}`;
+  return `# ${task.title}\n\n${type ? `${type}, with` : "With"} the flow "${task.flow.name}".\n\n${proof(task) && `${proof(task)}\n\n`}${lines.join("\n")}\n${ran}${told.length ? `\n## What was said about this task\n\n${told.join("\n")}\n` : ""}${warnings.length ? `\n## Rejected but not blocking\n\n${warnings.join("\n")}\n` : ""}${task.answers.length ? `\n## Decided by the person\n\n${task.answers.map((item) => (item.without ? `- ${leftLine(task, item)}` : `- ${item.allow ? `About running ${item.allow.join(" and ")}: ` : ""}${item.approval && item.go === "on" ? `${task.history.some((entry) => entry.step === item.step && entry.results.length) ? "Approved" : "After"} ${task.flow.steps.find((step) => step.id === item.step)?.name}: ` : ""}${heardWords(item)}`)).join("\n")}\n` : ""}${notes.length ? `\n## Notes\n\n${notes.map((note) => `- ${note}`).join("\n")}\n` : ""}`;
 }
 
 /** Old tasks and sessions are only useful for a while. */

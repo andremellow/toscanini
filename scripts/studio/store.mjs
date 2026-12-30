@@ -20,7 +20,7 @@ import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./ch
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
-import { cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
+import { ASKED, cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
 import { suggestionsIn } from "./suggestions.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
@@ -206,7 +206,9 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return ({ id, body }) => (records.words("run", body.project, refOf(body.task))?.own ? "" : !/^run-[0-9a-f]{12}$/.test(id) || body.from ? "elsewhere" : full ? "unknown" : "cloud");
   }
 
-  const waitsFor = ({ visits }) => { const last = visits.at(-1); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked}`; };
+  const waitsFor = ({ visits }) => { const last = visits.at(-1), about = last?.agents.find(({ why }) => why?.startsWith(ASKED)); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked} ${about?.id} ${about?.why}`; };
+  /** What 0.11.0 and before tell in another way: who did the work of an agent and why, and an answer about one as if it was any other. */
+  const whoWorked = ({ visits }) => visits.map(({ agents, out, answers }) => [[...agents, ...out].map(({ id, why }) => [id, why]), answers.length]);
   const noteOf = (stamp, links) => (links ? `${stamp} ${JSON.stringify(links)}` : String(stamp)), linksIn = (note) => JSON.parse(/ (\[.*)$/.exec(note ?? "")?.[1] ?? "[]");
 
   function flowRev(id) {
@@ -525,8 +527,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       const { links: _, ...most } = !sameLinks && words && RECORDS.run.ahead(words.body, told) ? words.body : told, run = { ...most, ...(links ? { links } : {}) };
       const before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
       // An earlier version read this very record. Without other links there is nothing to say again, unless it does not know
-      // that the task waits for an answer.
-      if (stamp !== undefined && sameLinks && !(run.status === "waiting" && before?.body.status === "open") && records.note(read("words")) === String(stamp)) { records.setNote(read("links"), noteOf(stamp, given)); return false; }
+      // that the task waits for an answer, or what the person decided about an agent.
+      if (stamp !== undefined && sameLinks && !(run.status === "waiting" && before?.body.status === "open") && !(before && !isDeepStrictEqual(whoWorked(before.body), whoWorked(run))) && records.note(read("words")) === String(stamp)) { records.setNote(read("links"), noteOf(stamp, given)); return false; }
       if (before && sameLinks && words?.own && before.body.status === run.status && (run.status === "open" || (run.status === "waiting" && waitsFor(run) === waitsFor(before.body))) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
       const news = keepRecord("run", run);
       if (stamp !== undefined) { records.setNote(read("words"), String(stamp)); records.setNote(read("links"), noteOf(stamp, given)); }
