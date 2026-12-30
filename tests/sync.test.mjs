@@ -855,7 +855,8 @@ test("the rules let an account follow its own number, and nothing else", { skip:
 });
 
 /** A version from before `around` keeps everything of a flow but that. */
-const before0110 = (value) => JSON.parse(JSON.stringify(value, (key, inside) => (["around", "before", "after"].includes(key) ? undefined : inside)));
+const without = (value, ...keys) => JSON.parse(JSON.stringify(value, (key, inside) => (keys.includes(key) ? undefined : inside)));
+const before0110 = (value) => without(value, "around", "before", "after", "blocks", "rounds"), as0110 = (value) => without(value, "blocks", "rounds");
 
 test("the shared copy puts back what an earlier version leaves out, always from the last one", async () => {
   const hub = createHub(newDrive()), place = () => { const store = openStore(temporary("home")); closing.push(() => store.close()); return { store, sync: store.sync({ connect: () => ({ account: "a", exchange: (since, changes) => hub.exchange("a", since, changes) }) }) }; };
@@ -924,7 +925,7 @@ test("the ready-made flow of 0.10.7 to 0.10.9 gives way after an upgrade", async
   const place = account(), web = place(), home = temporary("upgraded"), flow = JSON.parse(readFileSync(new URL("../studio/data/default-flow.json", import.meta.url), "utf8"));
   rename(web.store, FIRST, "Edited on the web"); await web.sync.now();
   for (const step of flow.steps) delete step.after;
-  openStore(home, flow).close();
+  openStore(home, as0110(flow)).close();
   const mac = place({ home }); await mac.sync.now();
   assert.deepEqual(mac.names(), ["Edited on the web"]);
 });
@@ -1220,4 +1221,45 @@ test("types 10, 35: the flow that waits, and who is in it, come back when an ear
   for (const [kind, thing] of [["flow", hunt.id], ["member", ana.id]]) { const last = await shared(kind, thing); await exchange(last.seq, [{ kind, id: thing, base: last.seq, body: null }]); }
   await quiet();
   for (const { store } of [mac, pro]) assert.deepEqual([store.flows().items.some((flow) => flow.id === hunt.id), store.team().items.map(({ name }) => name)], [true, ["Ana"]]);
+});
+
+// ---- what sends a task back, and how often
+
+const levelsOf = ({ blocks, rounds }) => [blocks, rounds];
+test("levels 10: a computer with 0.11.0 and an old page do not take away what sends a task back", async () => {
+  const hub = createHub(newDrive()), store = openStore(temporary("home")); closing.push(() => store.close());
+  const sync = store.sync({ connect: () => ({ account: "a", exchange: (since, changes) => hub.exchange("a", since, changes) }) }), flowOf = (id) => store.flows().items.find((flow) => flow.id === id);
+  const [first, second] = store.flows().items; store.saveFlow(first.id, { ...first, blocks: "P1", rounds: 5 }, first.rev);
+  const made = store.createProject({ name: "Shop", path: temporary("shop"), areas: [], types: null, flow: first.id }), { id, rev, project, ...base } = second;
+  store.saveProject(made.id, { ...made, others: [{ types: ["bug-fix"], flow: second.id, base, changes: { agents: {}, added: [] } }] }, made.rev); await sync.now();
+  const { things } = await hub.exchange("a", 0, []), sent = things.filter(({ kind, id }) => kind === "project" || (kind === "flow" && id === first.id));
+  assert.equal(sent.length, 2);
+  await hub.exchange("a", Math.max(...things.map(({ seq }) => seq)), sent.map(({ kind, id, seq, body }) => { const old = as0110(JSON.parse(body)); (old.flow.name ? old.flow : old).name = "Renamed"; return { kind, id, base: seq, body: JSON.stringify(old) }; }));
+  await sync.now();
+  const shows = () => { const [shop] = store.projects().items; return [levelsOf(flowOf(first.id)), ...[shop, ...shop.others].map((place) => levelsOf(place.base))]; }, all = [["P1", 5], ["P1", 5], ["P2", 3]];
+  assert.deepEqual([flowOf(first.id).name, store.projects().items[0].name], ["Renamed", "Renamed"]); assert.deepEqual(shows(), all);
+  // A page of 0.11.0 that is still open, which says nothing of the flows for some types either.
+  for (const sides of [true, undefined]) {
+    const flow = flowOf(first.id), [shop] = store.projects().items; store.saveFlow(flow.id, as0110({ ...flow, name: "By the page" }), flow.rev, sides); assert.deepEqual(shows(), all);
+    store.saveProject(shop.id, as0110({ ...shop, name: "By the page" }), shop.rev, sides); assert.deepEqual(shows(), all);
+    const [now] = store.projects().items; store.saveProject(now.id, { ...as0110(now), others: undefined }, now.rev, sides); assert.deepEqual(shows(), all);
+  }
+  // One that never had the choice gets none.
+  const own = store.createFlow(as0110(base)); store.saveFlow(own.id, { ...own, name: "Own" }, own.rev); assert.deepEqual(levelsOf(flowOf(own.id)), [undefined, undefined]);
+});
+
+test("levels 10: the account puts back one choice alone, in a flow or a project with nothing else to keep", async () => {
+  const flow = { schemaVersion: 1, name: "Bare", about: "", origin: "", steps: [], bench: [] }, bodies = (more) => [["flow", { flow: { ...flow, ...more }, agents: [] }], ["project", { name: "Shop", areas: [], types: null, flow: "bare", base: { ...flow, ...more }, changes: { agents: {}, added: [] } }]];
+  for (const more of [{ blocks: "P1" }, { rounds: 0 }]) for (const [kind, body] of bodies(more)) {
+    const hub = createHub(newDrive()), send = async (base, value) => (await hub.exchange("a", base, [{ kind, id: "bare", base, body: JSON.stringify(value) }])).done[0].seq;
+    const seq = await send(0, body); await send(seq, as0110(body));
+    const [{ body: kept }] = (await hub.exchange("a", 0, [])).things; assert.deepEqual(JSON.parse(kept), body, `${kind} ${Object.keys(more)}`);
+  }
+});
+
+test("levels 12: the ready-made flows of 0.11.0 give way after an upgrade", async () => {
+  const place = account(), web = place(), home = temporary("upgraded"), ready = readyFlows(); assert.deepEqual(Object.values(ready).map(levelsOf), [["P2", 3], ["P2", 3]]);
+  rename(web.store, FIRST, "Mine"); await web.sync.now(); openStore(home, as0110(ready)).close();
+  const mac = place({ home, ready }); assert.deepEqual(mac.store.flows().items.map(levelsOf), [[undefined, undefined], [undefined, undefined]], "an upgrade changes no flow");
+  await mac.sync.now(); assert.deepEqual(mac.names(), ["Mine"]);
 });

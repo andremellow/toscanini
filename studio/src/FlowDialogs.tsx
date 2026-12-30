@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { agentsOf, apart, bare, clashes, isBehind, listed, mapAgents, skillsOf, techName, techsOf, validationRequest, type Flow, type Member, type SavedFlow, type View } from "./model";
+import { agentsOf, apart, backWords, bare, clashes, isBehind, listed, mapAgents, skillsOf, techName, techsOf, validationRequest, type Flow, type Level, type Member, type SavedFlow, type View } from "./model";
 import { Dialog, Face } from "./ui";
 
 export function Faces({ flow }: { flow: Flow }) {
@@ -23,6 +23,21 @@ export function ApplyDialog({ flow, projects, leaves, onClose, onApply }: { flow
         <div className="row foot"><button className="solid" disabled={!ids.length}>Apply</button><button type="button" className="outline" onClick={onClose}>Not now</button></div>
       </form>
       {asking && <Leaving title={`Apply to ${listed(chosen.map(({ name }) => name))}?`} action="Apply" texts={texts} onYes={() => onApply(ids)} onStay={() => setAsking(false)} />}
+    </Dialog>
+  );
+}
+
+const LEVELS: [Level, string, string][] = [["P1", "Only P1", "Breaks what you asked, loses data or opens a security hole."], ["P2", "P1 and P2", "Also real errors in real cases."], ["P3", "Everything", "Also style, wording and rare cases."]];
+const TIMES = Array.from({ length: 11 }, (_, times) => (times ? `${times} ${times === 1 ? "time" : "times"}` : "Always ask me"));
+/** What sends a task back, and how many times before it asks. With `shared`, a project follows that flow and only looks at it here. */
+export function BlocksDialog({ flow, shared, onEdit, onClose }: { flow: Flow; shared: SavedFlow | null; onEdit: (patch: Pick<Flow, "blocks" | "rounds">) => void; onClose: () => void }) {
+  const { blocks = "P3", rounds } = flow;
+  if (shared) return <Dialog title="What sends the task back" onClose={onClose}><p>{backWords(flow).full}</p><p className="quiet">This project follows a shared flow. <a href={`#/flow/${shared.id}`}>Change it in {shared.name}</a>, and then update this project.</p></Dialog>;
+  return (
+    <Dialog title="What sends the task back" onClose={onClose}>
+      <div role="radiogroup" aria-label="What sends the task back">{LEVELS.map(([level, name, about]) => <label key={level} className="check"><input type="radio" name="blocks" checked={blocks === level} onChange={() => onEdit({ blocks: level })} /><span><strong>{name}</strong><br /><span className="quiet">{about}</span></span></label>)}</div>
+      <p className="quiet">{blocks === "P3" ? "Small problems hold the task too." : "The rest goes to the report."}</p>
+      <label className="stack">Times it goes back before asking you<select value={rounds ?? ""} onChange={(event) => onEdit({ rounds: Number(event.target.value) })}>{rounds === undefined && <option value="">3 rejections in the same step</option>}{TIMES.map((name, times) => <option key={name} value={times}>{name}</option>)}</select></label>
     </Dialog>
   );
 }

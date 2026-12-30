@@ -1,5 +1,6 @@
 import type { Agent, CatalogSkill, Changes, Flow, Member, Project, SkillRef } from "../../studio/src/model";
 export function applyChanges(base: Flow, changes: Changes): Flow;
+export function keepChosen<F extends Flow>(old: Flow, now: F): F;
 /** A flow that a project follows, with the text it had then, what is changed only there, and the types of work that use it. */
 export type Place = { types: string[]; flow: string; base: Flow; changes: Changes };
 type Placed = Pick<Project, "types" | "flow" | "base" | "changes"> & { others?: Place[] };
@@ -7,6 +8,7 @@ export function isChanged(place: Pick<Place, "changes">): boolean;
 /** The changed flows that wait in `others` because the main flow lost all their types. No other function here gives them. */
 export function waitingIn(project: Placed): Place[];
 export function placesOf(project: Placed): Place[];
+export function keepChosenIn<P extends Placed>(old: Placed, now: P): P;
 export function follows(project: { flow: string; others?: { flow: string }[] }, id: string): boolean;
 export function placeFor(project: Placed, type: string | null): Place;
 export function withPlace<P extends Placed>(project: P, flow: string, place: Pick<Place, "base" | "changes">): P;

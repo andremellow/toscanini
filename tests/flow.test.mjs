@@ -12,6 +12,7 @@ import { joining, touched, whyOut } from "../scripts/flow/join.mjs";
 import { inside, write } from "../scripts/flow/common.mjs";
 import { addTokens } from "../scripts/flow/task.mjs";
 import { apply, flowDigest, plan, projectConfig, readFlow, readLock } from "../scripts/flow/project.mjs";
+import { leftIn, levelOf } from "../scripts/flow/levels.mjs";
 import { agentText } from "../scripts/flow/render.mjs";
 import { collectSkills } from "../scripts/flow/skills.mjs";
 import { REST, skillKey, skillsFor, withSkills } from "../scripts/studio/changes.mjs";
@@ -1053,7 +1054,8 @@ test("who joins follows the type of work, the planned files and then the real on
   here.says("dev", "VERDICT: APPROVE");
   assert.match(here.ok("task", "next", "--session", "s1"), /toscanini-look/);
   here.says("look", "Ugly.\nVERDICT: REJECT");
-  assert.match(here.ok("task", "next", "--session", "s1"), /finished[\s\S]*Rejected but not blocking[\s\S]*Ugly[\s\S]*designer stayed out of plan/);
+  const end = here.ok("task", "next", "--session", "s1");
+  assert.match(end, /finished[\s\S]*Rejected but not blocking[\s\S]*Ugly[\s\S]*designer stayed out of plan/); assert.doesNotMatch(end, /What was left/);
 });
 
 /** A project with more than one technology, each in its folder, and a specialist for each. The dirs are written as people type them. */
@@ -1514,6 +1516,248 @@ test("in the first round a reviewer does not read what the other one said", () =
   const here = atWork(small([build(), checks("review", "rev", "hunter")]));
   here.turn({ dev: "" }); here.turn({ hunter: "Leaks." });
   assert.doesNotMatch(here.brief("rev"), /Leaks|came back/);
+});
+
+// ---- what sends a task back, and how often
+
+const choosing = (more = {}, steps = [build(), checks("review", "rev", "hunter")]) => ({ ...small(steps), blocks: "P2", rounds: 3, ...more });
+/** Each one ends with a level: "P3 bad" rejects for it, "P3 ok" approves with it open, and "ok" has nothing. */
+const ends = (here, said) => {
+  for (const [who, [how, text = ""]] of Object.entries(said)) {
+    const [, level = "NONE", verdict] = how.match(/^(?:(P\d|NONE) )?(ok|bad)$/);
+    assert.equal(here.says(who, `${text}\n\nWORST: ${level}\nVERDICT: ${verdict === "ok" ? "APPROVE" : "REJECT"}`), null);
+  }
+  return here.next();
+};
+const DONE = { dev: ["ok"] }, FINE = { rev: ["ok"], hunter: ["ok"] };
+const part = (text, title) => text.split(`## ${title}\n\n`)[1]?.split("\n\n## ")[0].split(/\n## |\n\nShow this result/)[0].trim();
+
+test("levels 1: a flow without the choice says nothing of levels, and one with it says which send the task back", () => {
+  const text = (flow) => agentText(flow, flow.steps[1], flow.steps[1].agents[0], { areas: [], skills: {} });
+  const plain = projectConfig({ flow: small([build(), checks("review", "rev")]) }).flow, chosen = (blocks) => projectConfig({ flow: { ...plain, blocks, rounds: 2 } }).flow;
+  assert.ok(!("blocks" in plain) && !("rounds" in plain)); assert.doesNotMatch(text(plain), /WORST|level/);
+  assert.ok(text(chosen("P1")).startsWith(text(plain).trimEnd()), "it only adds to the text");
+  assert.match(text(chosen("P1")), /In this flow P1 sends the task back\. List P2 and P3 too: they do not hold the task/);
+  assert.match(text(chosen("P2")), /In this flow P1 and P2 send the task back\. List P3 too: it does not hold/);
+  assert.match(text(chosen("P3")), /In this flow P1, P2 and P3 send the task back\.\n/);
+  const here = started({ ...chosen("P2"), name: "Small" }), steps = read(here.root, ".toscanini/flow.md");
+  assert.match(steps, /goes back by itself up to 2 times in all\. After that it stops and asks the person\./);
+  assert.match(steps, /If it rejects: the task goes back to build for P1 and P2, and what is less serious stays in the report\./);
+});
+
+test("levels 2: a rejection only for a lower level does not hold the task, and the report has it", () => {
+  const here = atWork(choosing()); ends(here, DONE);
+  const said = ends(here, { rev: ["P3 bad", "Small things.\n\n- **P3**: app.js:1, odd name\n- [P3] app.js:2 typo\nP1: none"], hunter: ["ok"] });
+  assert.match(said, /The task is finished/); assert.match(said, /- review: rev rejected only for P3, which does not send the task back, hunter approved\.\n/);
+  assert.equal(part(said, "What was left"), "- P3, from rev:\n\n  Small things.\n\n  - **P3**: app.js:1, odd name\n  - [P3] app.js:2 typo\n  P1: none");
+  assert.match(said, /say what was left and what the notes say/); assert.doesNotMatch(said, /Rejected but not blocking|task learn/);
+  assert.deepEqual(here.task().history.map(({ step, back }) => [step, back]), [["build", undefined], ["review", undefined]]);
+  assert.match(here.ok("task", "learn", "--task", here.id), /nothing to learn/);
+  // The same rejection where everything sends it back.
+  const all = atWork(choosing({ blocks: "P3" })); ends(all, DONE);
+  assert.match(ends(all, { rev: ["P3 bad", "P3: odd name"], hunter: ["ok"] }), /came back to this step/);
+  assert.match(all.brief("dev"), /odd name/); assert.doesNotMatch(all.brief("dev"), /Which problems to fix/);
+});
+
+test("levels 3 and 4: Build gets only what must be fixed, and the report only the last word of each one", () => {
+  const here = atWork(choosing()); ends(here, DONE);
+  ends(here, { rev: ["P3 bad", "P3: odd name"], hunter: ["P1 bad", "P1: loses data\nP3: long line"] });
+  const brief = here.brief("dev");
+  assert.match(brief, /Fix P1 and P2, and what has no level\. Leave the less serious ones as they are/); assert.match(brief, /### From hunter\n\nP1: loses data/); assert.doesNotMatch(brief, /odd name|From rev/);
+  ends(here, DONE);
+  assert.match(here.brief("hunter"), /### From rev, in review, left for the report\n\nP3: odd name/); assert.match(here.brief("hunter"), /Must be fixed or answered now|### From hunter, in review\n/);
+  const said = ends(here, { rev: ["ok"], hunter: ["P3 ok", "Solved.\nP3: long line"] });
+  assert.equal(part(said, "What was left"), "- P3, from hunter:\n\n  Solved.\n  P3: long line"); assert.equal(here.task().returns, 1);
+});
+
+test("levels 5: a level that is missing or not chosen is asked for once, and then a rejection goes back", () => {
+  const here = atWork(choosing()), stop = (who, text, more) => here.hook("SubagentStop", { agent_type: `toscanini-${who}`, agent_id: who, last_assistant_message: text, ...more }); ends(here, DONE);
+  for (const text of ["Bad.\nVERDICT: REJECT", "Good.\nVERDICT: APPROVE", "WORST: P3\nWORST: P1|P2|P3|NONE\nVERDICT: REJECT", "WORST: P1, P2, P3 or NONE\nVERDICT: REJECT"]) assert.match(stop("rev", text).reason, /Your flow also asks for this[\s\S]*\nP2: a real error/, text);
+  assert.equal(stop("rev", "Bad.\nVERDICT: REJECT", { stop_hook_active: true }), null); assert.equal(stop("hunter", "**WORST:** `none`\n**VERDICT: APPROVE**"), null);
+  assert.match(here.next(), /came back to this step/); assert.equal(part(here.brief("dev"), "Must be fixed or answered now"), "### From rev\n\nBad.\nVERDICT: REJECT");
+  // Handed back with the tool of Claude Code it is asked once too.
+  const hand = (message) => here.hook("PostToolUse", { tool_name: "SubagentHandback", tool_input: { message }, agent_type: "toscanini-rev", agent_id: "again" }); ends(here, DONE);
+  assert.match(hand("VERDICT: APPROVE").reason, /WORST/); assert.equal(hand("VERDICT: APPROVE"), null); assert.equal(here.task().results.rev.verdict, "approve");
+  // Without hooks nobody can ask again.
+  const alone = unseen(choosing()); alone.done("dev", "d1"); alone.next(); alone.done("rev", "r1", "reject", "Bad"); alone.done("hunter", "h1", "reject", "P3: odd\nWORST: P3");
+  assert.equal(alone.task().results.hunter.below, true); assert.match(alone.next(), /came back to this step/);
+});
+
+test("levels 6: a question stops the task, and does not go back", () => {
+  const here = atWork(choosing()); ends(here, DONE);
+  const said = ends(here, { rev: ["NONE bad", "Which currency?"], hunter: ["P1 bad", "P1: loses data"] });
+  assert.match(said, /The task stops here until the person decides\.\n\nrev says:\nWhich currency\?[\s\S]*hunter says:\nP1: loses data/);
+  assert.match(here.person("Euro", "--back", "build"), /came back/); assert.match(here.brief("dev"), /- Euro\n[\s\S]*Which currency\?[\s\S]*loses data/); assert.equal(here.task().returns, 0);
+});
+
+test("levels 7: the rounds count in the whole task, and start again only after a decision about a problem", () => {
+  const steps = [build(), checks("review", "rev", "hunter"), { ...step("ok", []), approval: true }, checks("qa", "tester")], here = atWork(choosing({ rounds: 2 }, steps));
+  const bad = { rev: ["P1 bad", "P1: a"], hunter: ["ok"] }, reach = () => { ends(here, DONE); assert.match(ends(here, FINE), /asked to approve/); return here.person("Yes", "--go-on"); };
+  ends(here, DONE); assert.match(ends(here, bad), /came back/); reach();
+  assert.match(ends(here, { tester: ["P2 bad", "P2: b"] }), /came back/); assert.equal(here.task().returns, 2, "an approval in between restarts nothing");
+  reach(); const said = ends(here, { tester: ["P2 bad", "P2: c"] });
+  assert.match(said, /until the person decides\. It already went back by itself 2 times, the limit of this flow\.\n\ntester says:\nP2: c/); assert.doesNotMatch(said, /times in this step/);
+  here.person("Try more", "--back", "build"); for (let round = 0; round < 2; round += 1) { ends(here, DONE); assert.match(ends(here, bad), /came back/); }
+  ends(here, DONE); assert.match(ends(here, bad), /went back by itself 2 times/);
+  // At the limit the person can take it as it is.
+  here.person("Leave it", "--go-on"); here.person("Yes", "--go-on"); const end = ends(here, { tester: ["ok"] });
+  assert.equal(part(end, "What was left"), "- P1, from rev, accepted by the person:\n\n  P1: a");
+  const never = atWork(choosing({ rounds: 0 })); ends(never, DONE); assert.match(ends(never, bad), /This flow asks before each time it goes back\./);
+  assert.match(read(never.root, ".toscanini/flow.md"), /never goes back by itself/);
+});
+
+test("levels 8: who asks, only warns or changes code has no level, and does what it did", () => {
+  const steps = [build(), step("review", [agent("asks"), agent("warns", { onReject: "warn" })]), step("polish", [agent("fixer", { edits: true, onReject: "step:build" })])], here = atWork(choosing({}, steps));
+  for (const who of ["asks", "warns", "fixer", "dev"]) assert.doesNotMatch(read(here.root, `.claude/agents/toscanini-${who}.md`), /WORST/);
+  here.turn({ dev: "" }); const said = here.turn({ asks: "Sure?\nWORST: P3", warns: "P3: odd\nWORST: P3" });
+  assert.match(said, /stops here until the person decides\.\n\nasks says/); here.person("Yes", "--go-on");
+  assert.match(here.turn({ fixer: "Could not finish.\nWORST: P3" }), /came back/); here.turn({ dev: "" }); here.turn({ asks: "", warns: "Hm." });
+  assert.equal(part(here.turn({ fixer: "" }), "What was left"), "- No level, from warns, as a warning:\n\n  Hm.");
+});
+
+/** What the report says is left, when this was the last message of `rev`. */
+const leftBy = (text, verdict = "approve", { onReject = "step:build", ...more } = {}) => {
+  const flow = { ...choosing(), steps: [build(), step("review", [agent("rev", { onReject })])] }, [who] = flow.steps[1].agents;
+  return leftIn({ flow, history: [{ results: [{ agent: "rev", verdict, text, ...levelOf(flow, who, verdict, text), ...more }] }] });
+};
+
+test("levels 16: what was left is the whole last message of the agent, under the level it ended with", () => {
+  const end = "\nWORST: P3\nVERDICT: APPROVE", entry = (words, who = "P3, from rev") => [`- ${who}:\n\n${words}`];
+  // Nothing in it is read, taken out or put together: not what is solved, not a heading with nothing, not a list.
+  assert.deepEqual(leftBy(`## P1\n\nNone.\n\n## P3\n\n- app.js:1 odd\n  - and here\nThe P1 of the last round is solved.${end}`), entry("  ## P1\n\n  None.\n\n  ## P3\n\n  - app.js:1 odd\n    - and here\n  The P1 of the last round is solved."));
+  assert.deepEqual(leftBy("P1: none\nWORST: the total can be wrong\n\n**WORST:** `P2`\n\n**VERDICT: APPROVE**\n"), entry("  P1: none\n  WORST: the total can be wrong", "P2, from rev"));
+  assert.deepEqual(leftBy(`${"x".repeat(4000)}${end}`), entry(`  ${"x".repeat(4000)}`));
+  assert.deepEqual(leftBy(`${"x".repeat(4001)}${end}`), entry(`  ${"x".repeat(4000)}…\n\n  This message is longer. History, in Studio, has more of it.`));
+});
+
+test("levels 17: only the last line of an agent says if something is left", () => {
+  for (const last of ["WORST: NONE", "", "WORST: P1|P2|P3|NONE"]) assert.deepEqual(leftBy(`P3: app.js:1 odd\n${last}\nVERDICT: APPROVE`), [], last);
+  assert.deepEqual(leftBy("P3: odd\nWORST: P3", "approve", { onReject: "ask" }), [], "it has no levels");
+  assert.deepEqual(leftBy("All good.", "approve", { onReject: "warn" }), [], "it warned of nothing");
+  assert.deepEqual(leftBy("P1: loses data\nWORST: P1", "reject"), [], "it went back to be fixed");
+  // A question that the person answered with a yes, beside a problem.
+  assert.deepEqual(leftBy("Which currency?\nP1: loses data\nWORST: NONE", "reject", { accepted: true }), ["- No level, from rev, accepted by the person:\n\n  Which currency?\n  P1: loses data"]);
+  assert.match(agentText(choosing(), choosing().steps[1], choosing().steps[1].agents[0], { areas: [], skills: {} }), /Give every problem that is still open its level, like [^\n]*When a problem is solved, say so plainly\.\n/);
+});
+
+const planned = (more) => choosing(more, [step("plan", [agent("planner")]), step("critique", [agent("critic", { onReject: "step:plan" })]), build(), checks("review", "rev", "hunter")]);
+test("levels 18: what a reviewer before Build left for the report is not work for Build", () => {
+  const here = atWork(planned()); ends(here, { planner: ["ok", "The plan."] });
+  ends(here, { critic: ["P3 bad", "P3: odd title"] });
+  assert.match(here.brief("dev"), /## Agreed before the code\n\n### planner\n\nThe plan\./); assert.doesNotMatch(here.brief("dev"), /odd title|From critic|Which problems to fix/);
+  ends(here, DONE); assert.doesNotMatch(here.brief("rev"), /odd title/);
+  assert.equal(part(ends(here, FINE), "What was left"), "- P3, from critic:\n\n  P3: odd title");
+  // With an approval the agreement goes on, with the order to leave what is open.
+  const open = atWork(planned()); ends(open, { planner: ["ok"] }); ends(open, { critic: ["P3 ok", "Use cents.\nP3: odd title"] });
+  assert.match(open.brief("dev"), /### critic\n\nUse cents\.\nP3: odd title[\s\S]*## Which problems to fix\n\nFix P1 and P2/);
+  ends(open, DONE); assert.doesNotMatch(open.brief("rev"), /Which problems to fix/);
+  const clean = atWork(planned()); ends(clean, { planner: ["ok"] }); ends(clean, { critic: ["ok"] }); assert.doesNotMatch(clean.brief("dev"), /Which problems to fix/);
+});
+
+test("levels 19: which problems to fix is only for who has to fix them", () => {
+  const here = atWork(planned()), fix = /## Which problems to fix/; ends(here, { planner: ["ok"] }); ends(here, { critic: ["P1 bad", "P1: no total\nP3: odd title"] });
+  assert.match(here.brief("planner"), fix); ends(here, { planner: ["ok"] });
+  assert.match(here.brief("critic"), /Must be fixed or answered now\n\n### From critic/); assert.doesNotMatch(here.brief("critic"), fix);
+  // Each step on the way from where it went back to who found it, and nobody after.
+  const long = atWork(choosing({}, [step("plan", [agent("planner")]), step("design", [agent("designer")]), step("critique", [agent("critic", { onReject: "step:plan" })]), build()]));
+  ends(long, { planner: ["ok"] }); ends(long, { designer: ["ok"] }); ends(long, { critic: ["P1 bad", "P1: no total\nP3: odd title"] }); ends(long, { planner: ["ok"] });
+  assert.match(long.brief("designer"), /## Which problems to fix[\s\S]*Must be fixed or answered now\n\n### From critic/); ends(long, { designer: ["ok"] }); assert.doesNotMatch(long.brief("critic"), fix);
+  ends(long, { critic: ["ok"] }); assert.doesNotMatch(long.brief("dev"), fix);
+  // Build fixes what goes back further than it, also when it was found beside it.
+  const far = atWork(choosing({}, [step("plan", [agent("planner")]), build(), step("review", [agent("rev", { onReject: "step:plan" })])]));
+  ends(far, { planner: ["ok"] }); ends(far, DONE); ends(far, { rev: ["P1 bad"] }); ends(far, { planner: ["ok"] }); assert.match(far.brief("dev"), fix);
+  const beside = atWork(choosing({}, [step("plan", [agent("planner")]), step("build", [agent("dev", { edits: true }), agent("rev", { onReject: "step:plan" })])]));
+  ends(beside, { planner: ["ok"] }); ends(beside, { ...DONE, rev: ["P1 bad"] }); ends(beside, { planner: ["ok"] }); assert.match(beside.brief("dev"), fix); assert.doesNotMatch(beside.brief("rev"), fix);
+});
+
+test("levels 20: who left something open reads it when the task comes back, and what is said again stays in the report", () => {
+  const here = atWork(choosing()); ends(here, DONE); ends(here, { rev: ["P3 ok", "P3: app.js:1, odd name"], hunter: ["P1 bad", "P1: loses data\nP3: long line"] });
+  assert.doesNotMatch(here.brief("dev"), /odd name/); ends(here, DONE);
+  assert.match(here.brief("rev"), /### What you left open\n\n- P3, from rev:\n\n  P3: app\.js:1, odd name\n\nThe report keeps only your last message\. Look at [^\n]*say each one that is still open again/);
+  assert.match(here.brief("hunter"), /The report keeps only your last message/); assert.doesNotMatch(here.brief("hunter"), /What you left open|odd name/);
+  ends(here, { rev: ["P3 bad", "P3: app.js:1, odd name"], hunter: ["P2 bad", "P2: wrong total\nP3: long line"] }); ends(here, DONE);
+  assert.equal(here.brief("rev").split("app.js:1, odd name").length, 2, "once");
+  assert.equal(part(ends(here, { rev: ["P3 ok", "P3: app.js:1, odd name"], hunter: ["ok"] }), "What was left"), "- P3, from rev:\n\n  P3: app.js:1, odd name");
+  const plain = atWork(small([build(), checks("review", "rev", "hunter")])); ends(plain, DONE); ends(plain, { rev: ["ok"], hunter: ["P1 bad"] }); ends(plain, DONE); assert.doesNotMatch(plain.brief("rev"), /report keeps/);
+  // It has to say everything again, so its brief has a long message whole. Only the report is cut.
+  const long = atWork(choosing()), list = `${"P3: app.js:1, odd name\n".repeat(200)}P3: last.js:9, the last one`; ends(long, DONE); ends(long, { rev: ["P3 ok", list], hunter: ["P1 bad"] }); ends(long, DONE);
+  assert.match(long.brief("rev"), /\n  P3: last\.js:9, the last one\n\nThe report keeps/); assert.doesNotMatch(long.brief("rev"), /This message is longer/);
+  const report = part(ends(long, { rev: ["P3 ok", list], hunter: ["ok"] }), "What was left"); assert.match(report, /This message is longer/); assert.doesNotMatch(report, /last\.js/);
+});
+
+test("levels 21: a rejection that went back is not left when the task is cancelled, and one that leads to no earlier step has no level", () => {
+  const here = atWork(choosing()); ends(here, DONE); ends(here, { rev: ["P3 ok", "P3: odd name"], hunter: ["P1 bad", "P1: loses data"] }); here.ok("task", "cancel", "Enough", "--session", "s1");
+  assert.deepEqual(leftIn(here.task()), ["- P3, from rev:\n\n  P3: odd name"]);
+  const steps = (to) => [build(), step("review", [agent("rev", { onReject: `step:${to}` })]), checks("qa", "tester")];
+  for (const to of ["review", "qa"]) { const flow = choosing({}, steps(to)); assert.doesNotMatch(agentText(flow, flow.steps[1], flow.steps[1].agents[0], { areas: [], skills: {} }), /WORST/); assert.deepEqual(levelOf(flow, flow.steps[1].agents[0], "reject", "WORST: P3"), {}); }
+});
+
+test("levels 23: an answer about an agent that cannot run is no round and starts no count again, and what it left open before stays in the report", () => {
+  const here = atWork(choosing({ rounds: 1 })); ends(here, DONE); ends(here, { rev: ["P3 ok", "P3: odd name"], hunter: ["P1 bad", "P1: a"] }); assert.equal(here.task().returns, 1);
+  ends(here, DONE); leave(here, "rev", "No, run it", "--again"); assert.equal(here.task().returns, 1);
+  // While the person decides about one, the other one ends below the level.
+  here.next("task", "without", "rev", "cannot start"); here.says("hunter", "P3: long line\nWORST: P3\nVERDICT: REJECT"); assert.deepEqual([here.task().status, here.task().results.hunter.below], ["waiting", true]);
+  const end = here.person("Go on without it", "--go-on");
+  assert.match(end, /^The task is finished, without rev, as the person decided\.\n[\s\S]*- review: hunter rejected only for P3, which does not send the task back; rev stayed out, left out by the person\./);
+  assert.equal(part(end, "What was left"), "- P3, from rev:\n\n  P3: odd name\n- P3, from hunter:\n\n  P3: long line"); assert.match(end, /say what was left and what the notes say/);
+  // The same answer when the limit is reached.
+  const last = atWork(choosing({ rounds: 1 })); ends(last, DONE); ends(last, { rev: ["ok"], hunter: ["P1 bad", "P1: a"] }); ends(last, DONE); last.says("hunter", "P1: b\nWORST: P1\nVERDICT: REJECT");
+  assert.match(leave(last, "rev", "Go on", "--go-on"), /It already went back by itself 1 time, the limit of this flow\.\n\nhunter says:\nP1: b/); assert.equal(last.task().returns, 1);
+});
+
+test("levels 24: work that the main agent did has no level, also when its message names one, and the report says whose it was", () => {
+  // Its rejection leads to an earlier step, as the one of a reviewer.
+  const here = atWork(choosing({ rounds: 0 }, [step("plan", [agent("planner")]), step("build", [agent("dev", { edits: true, onReject: "step:plan" })]), checks("review", "rev", "hunter")])); ends(here, { planner: ["ok"] }); leave(here, "dev", "Write it yourself", "--go-on");
+  assert.match(here.next("task", "done", "dev", "reject", "P3: half done\nWORST: P3") && here.next(), /This flow asks before each time it goes back\.\n\nThe main agent, who did the work of dev, says:\nP3: half done/);
+  const { worst, below, main } = here.task().results.dev; assert.deepEqual([worst, below, main], [undefined, undefined, true]);
+  here.person("Fine", "--go-on"); const end = ends(here, FINE);
+  assert.match(end, /- build: the main agent did the work of dev \(as the person decided\) and rejected it, and the person accepted it\./);
+  assert.equal(part(end, "What was left"), "- No level, from the main agent, who did the work of dev, accepted by the person:\n\n  P3: half done");
+  // It gets the same order as the agent when its work comes back.
+  const again = atWork(choosing()); leave(again, "dev", "Write it yourself", "--go-on"); again.next("task", "done", "dev", "approve", "Done"); again.next();
+  assert.match(ends(again, { rev: ["P1 bad", "P1: a"], hunter: ["P3 bad", "P3: b"] }), /do the work of dev yourself, as the person decided/i);
+  assert.match(again.brief("dev"), /Fix P1 and P2[\s\S]*P1: a/); assert.doesNotMatch(again.brief("dev"), /P3: b/);
+});
+
+test("levels 25: what an agent found is in the report, once, also when it did not look again, and then the report says so", () => {
+  // `rev` says this, the task goes back, and then it cannot run again.
+  const left = (said, other = ["P1 bad", "P1: b"], more = {}) => { const here = atWork(choosing(more)); ends(here, DONE); ends(here, { rev: said, hunter: other }); return here; };
+  const without = (here) => { ends(here, DONE); leave(here, "rev", "Go on without it", "--go-on"); return here; }, report = (here) => part(ends(here, { hunter: ["ok"] }), "What was left");
+  const unseen = (level, words) => `- ${level}, from rev, who did not look again, so it may be solved:\n\n${words}`, found = ["P2 bad", "P2: wrong total\nP3: odd name"], open = unseen("P2", "  P2: wrong total\n  P3: odd name");
+  const here = without(left(found, ["ok"])), end = ends(here, { hunter: ["ok"] });
+  assert.equal(part(end, "What was left"), open); assert.match(end, /say what was left and what the notes say/); assert.equal(part(reportOf(here), "What was left"), open);
+  // The task goes back once more, for somebody else.
+  const again = without(left(found, ["ok"])); assert.match(ends(again, { hunter: ["P1 bad", "P1: b"] }), /came back/); ends(again, DONE); assert.equal(report(again), open);
+  // What it left for the report itself is there as before, and an approval with nothing open is not.
+  for (const how of ["P3 ok", "P3 bad"]) assert.equal(report(without(left([how, "P3: odd name"]))), "- P3, from rev:\n\n  P3: odd name", how);
+  assert.equal(report(without(left(["ok", "All good."]))), undefined);
+  // Only its last word counts: the second time it found nothing.
+  const solved = left(found, ["ok"]); ends(solved, DONE); ends(solved, { rev: ["ok"], hunter: ["P1 bad", "P1: b"] }); assert.equal(report(without(solved)), undefined);
+  // A question has no level, and there can be problems beside it.
+  const question = left(["NONE bad", "Which currency?\nP1: loses data"], ["ok"]); question.person("Euro", "--back", "build"); assert.equal(report(without(question)), unseen("No level", "  Which currency?\n  P1: loses data"));
+  // What the person accepted is told as that, also when the task went back later.
+  const taken = atWork(choosing({ rounds: 0 }, [build(), checks("review", "rev"), checks("qa", "hunter")])); ends(taken, DONE); ends(taken, { rev: ["P2 bad", "P2: wrong total"] }); taken.person("Leave it", "--go-on");
+  ends(taken, { hunter: ["P1 bad", "P1: b"] }); taken.person("Fix it", "--back", "build");
+  assert.equal(report(without(taken)), "- P2, from rev, accepted by the person:\n\n  P2: wrong total");
+  // Its files no longer match, so it does not look again, and nobody left it out. While the task goes on, or when it is cancelled, nothing is left.
+  const db = () => { const it = atWork(choosing({}, [build(), step("review", [agent("rev", { onReject: "step:build", when: { globs: ["**/*.sql"] } }), agent("hunter", { onReject: "step:build" })])])); it.put("m.sql", "drop table a;"); ends(it, DONE); ends(it, { rev: ["P1 bad", "P1: deletes data\nP2: no limit"], hunter: ["ok"] }); rmSync(join(it.root, "m.sql")); it.put("app.js", "2"); ends(it, DONE); return it; };
+  const out = db(), over = ends(out, { hunter: ["ok"] }), both = unseen("P1", "  P1: deletes data\n  P2: no limit");
+  assert.equal(out.task().left, undefined); assert.equal(part(over, "What was left"), both); assert.match(over, /say what was left and what the notes say/); assert.equal(part(reportOf(out), "What was left"), both);
+  const stopped = db(); assert.deepEqual(leftIn(stopped.task()), []); stopped.ok("task", "cancel", "Enough", "--session", "s1"); assert.deepEqual(leftIn(stopped.task()), []);
+  // The same for one that writes code and could not finish, in a step after Build.
+  const coder = atWork(choosing({}, [build(), step("data", [agent("rev", { edits: true, onReject: "step:build", when: { globs: ["**/*.sql"] } })]), checks("review", "hunter")])); coder.put("m.sql", "drop table a;"); ends(coder, DONE);
+  ends(coder, { rev: ["bad", "The table is in use."] }); rmSync(join(coder.root, "m.sql")); coder.put("app.js", "2"); ends(coder, DONE); assert.equal(report(coder), unseen("No level", "  The table is in use."));
+  // A flow without the choice stays as it was.
+  const plain = atWork(small([build(), checks("review", "rev", "hunter")])); ends(plain, DONE); ends(plain, { rev: found, hunter: ["ok"] }); assert.equal(report(without(plain)), undefined);
+});
+
+test("levels 15: a value that is not one of the choices is refused by name, and nothing is written", () => {
+  const here = started(choosing()), file = ".toscanini/flow.json", good = read(here.root, file);
+  for (const [field, value, why] of [["blocks", "P4", /blocks must be one of P1, P2, P3/], ["blocks", null, /blocks must be/], ["rounds", 11, /rounds must be a whole number from 0 to 10/], ["rounds", 1.5, /rounds must be/], ["rounds", "3", /rounds must be/], ["rounds", -1, /rounds must be/]]) {
+    const saved = JSON.parse(good); saved.flow[field] = value; const text = JSON.stringify(saved); here.put(file, text);
+    for (const command of [["update"], ["task", "start", "X", "--type", "feature"]]) assert.match(here.no(...command), why);
+    assert.equal(read(here.root, file), text); assert.equal(existsSync(join(here.root, ".toscanini/runtime/tasks")), false);
+  }
 });
 
 test("the paths of `task files` are read from the project or from the folder they are typed in", () => {

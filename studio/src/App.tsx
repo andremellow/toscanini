@@ -4,9 +4,9 @@ import { AgentPanel } from "./AgentPanel";
 import { api, Refused, saves, type Decision, type State } from "./api";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
-import { ApplyDialog, Leaving, PublishDialog, ValidateDialog } from "./FlowDialogs";
+import { ApplyDialog, Leaving, BlocksDialog, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
-import { addStep, addType, applyChanges, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, follows, isBehind, joining, joinSteps, leavingOnUpdate, listed, live, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, placeHref, placeName, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, turnOn, opened, usedBy, usesOf, views, whyKept, withPlace, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task, type View } from "./model";
+import { addStep, addType, applyChanges, backWords, bare, clashes, countChanges, createTouched, diff, dress, dressProject, everywhere, FILE_KINDS, findAgent, follow, follows, isBehind, joining, joinSteps, leavingOnUpdate, listed, live, merge, moveStep, news, NO_CHANGES, notes, techChoices, techNotes, patchStep, place, placeHref, placeName, reason, removeType, renameType, repeated, same, sharedFlows, switchType, techName, techsOf, turnOn, opened, undone, usedBy, usesOf, views, whyKept, withPlace, type Flow, type Lesson, type Member, type Place, type Project, type SavedFlow, type Task, type View } from "./model";
 import { History, TextsNotice } from "./History";
 import { decideInOrder } from "./Learn";
 import { Projects } from "./Projects";
@@ -229,7 +229,7 @@ export function FlowPage({ version, team, saving, state, flow, project: home, on
   const selected = shown.agent ?? null, stepId = shown.step ?? null;
   const setSelected = (agent: string | null) => setShown({ agent }), setStepId = (step: string | null) => setShown({ step });
   const [adding, setAdding] = useState<Place | null>(null);
-  const [dialog, setDialog] = useState<"" | "settings" | "apply" | "update" | "publish" | "validate">("");
+  const [dialog, setDialog] = useState<"" | "settings" | "apply" | "update" | "publish" | "validate" | "blocks">("");
   const [typeId, setTypeId] = useState(""); // the type of work whose flow is on screen
   const [typeDialog, setTypeDialog] = useState<"" | "new" | "edit">("");
   const [sample, setSample] = useState<Sample | null>(null);
@@ -268,16 +268,16 @@ export function FlowPage({ version, team, saving, state, flow, project: home, on
     setRunning(-1);
     if (current.current.project) onView(next as View); else onFlow(flow.id, next as Flow);
   };
-  const edit = (change: (now: Flow) => Flow) => {
+  const edit = (change: (now: Flow) => Flow, remember = true) => {
     const { doc: now, project: mine } = current.current;
     const next = change(now);
     if (same(next, now)) return;
-    store(mine ? { ...mine, changes: diff(mine.base, next) } : next);
+    store(mine ? { ...mine, changes: diff(mine.base, next) } : next, remember);
   };
   const update = () => { if (project) store({ ...project, ...follow(project, flow) }); setDialog(""); };
   /** What a project is asked before it takes the newest text of this flow. */
   const leaves = (view: View) => { const now = state.projects.find(({ id }) => id === view.id); return now ? leavingOnUpdate(now, view, flow, state.flows) : ""; };
-  const undo = () => { const last = past.at(-1); if (!last) return; setPast(past.slice(0, -1)); store(last, false); };
+  const undo = () => { const last = past.at(-1); if (!last) return; setPast(past.slice(0, -1)); store(undone(current.current.project ?? current.current.doc, last), false); };
 
   useEffect(() => {
     if (running < 0) return;
@@ -309,6 +309,7 @@ export function FlowPage({ version, team, saving, state, flow, project: home, on
               {state.projects.length > 0 && <optgroup label="Projects">{state.projects.flatMap(views).map((other) => <option key={placeHref(other)} value={placeHref(other)}>{placeName(other)}</option>)}</optgroup>}
             </select></label>
           {!project && <button type="button" className="outline" onClick={() => setDialog("settings")}>Name and icon</button>}
+          <button type="button" className="outline" onClick={() => setDialog("blocks")}>{backWords(doc).button}</button>
           {home && areas.map((id) => <Tech key={id} id={id} />)}
           {project ? <span>Follows <a href={`#/flow/${flow.id}`}>{flow.name}</a>{count > 0 && <>, with {count} {count === 1 ? "change" : "changes"} only here <button type="button" className="link" onClick={() => store({ ...project, changes: NO_CHANGES })}>Undo them all</button></>}</span>
             : <span className="quiet">{usedBy(flow, state.projects)}</span>}
@@ -360,6 +361,8 @@ export function FlowPage({ version, team, saving, state, flow, project: home, on
         onDelete={() => { if (type) edit((now) => removeType(now, type.id)); setTypeId(""); setTypeDialog(""); }} />}
       {adding && <AddAgent type={sample ? null : type} state={state} flow={doc} where={adding} technologies={techs} onClose={() => setAdding(null)} onEmpty={(gap, name) => { edit((now) => addStep(now, gap, name)); setAdding(null); }} onDone={(next, id) => { edit(() => next); setAdding(null); setSelected(id); }} />}
       {dialog === "settings" && <FlowSettings flow={doc} blocked={whyKept(flow, state.flows, state.projects)} onClose={() => setDialog("")} onEdit={(patch) => edit((now) => ({ ...now, ...patch }))} onDelete={async () => { await api.removeFlow(flow.id); go("#/flows"); await reload(); }} />}
+      {/* The first choice has nothing to go back to, so it is no step of undo. */}
+      {dialog === "blocks" && <BlocksDialog flow={doc} shared={project ? flow : null} onClose={() => setDialog("")} onEdit={(patch) => edit((now) => ({ ...now, ...patch }), (Object.keys(patch) as (keyof typeof patch)[]).every((key) => doc[key] !== undefined))} />}
       {dialog === "apply" && <ApplyDialog flow={flow} projects={behind} leaves={leaves} onClose={() => setDialog("")} onApply={(ids) => { behind.filter((other) => ids.includes(other.id)).forEach((other) => onView({ ...other, ...follow(other, flow) })); setDialog(""); }} />}
       {dialog === "update" && project && late && <Leaving title={`Update ${project.name}?`} action="Update" texts={[leaves(project)]} onYes={update} onStay={() => setDialog("")} />}
       {dialog === "validate" && <ValidateDialog flow={doc} home={home} name={name} onClose={() => setDialog("")} />}

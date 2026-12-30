@@ -27,8 +27,8 @@ Toscanini does not start the agents and has no AI inside. It says who goes next,
 - product code is edited only inside a task, in the step that writes code;
 - each verdict is read from the agent that gave it, not from the main agent. Where the hooks do not run, it is only what the main agent says, and the report says that first;
 - only you can let a task go on without an agent;
-- a step can wait for your OK, and three rejections in one step stop the task and ask you;
-- each task ends with a report of who joined and what each one said.
+- a step can wait for your OK, and each flow says which problems send the task back, and how many times before it stops and asks you;
+- each task ends with a report of who joined, what each one said and what was left.
 
 **It has limits.** Toscanini runs the tests of your project where your flow asks for it, with the command that your coding agent told it and you allowed. It does not know if the tests are good. Each agent is asked for evidence, but Toscanini does not check it: an approval without any still counts. Edits made through shell commands are noticed, not stopped. In Codex the hooks work only after you trust the project and its hooks. The [whole list](docs/flows.md#what-is-enforced-and-what-is-not) is in the documentation.
 

@@ -6,6 +6,7 @@ import { DOCUMENT, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
 import { agentsIn } from "./join.mjs";
 import { addTokens, calledIn, currentStep, findAgent, hear, inTurn, leftOut, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { owedLevel } from "./levels.mjs";
 import { decided, owed } from "./subjects.mjs";
 import { personWords } from "./words.mjs";
 
@@ -112,10 +113,10 @@ async function handle(root, input, tool) {
       const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
       // The verdict of this ending is already here. The next stop of the same agent is another ending.
       const over = !handing && before === "verdict";
-      const lines = known && verdict ? owed(fresh, id, text) : [];
+      const answers = known && verdict ? owed(fresh, id, text) : [], lines = known && verdict ? [...answers, ...owedLevel(fresh.flow, known, text)] : [];
       if (known && pending(fresh).includes(id) && (!verdict || lines.length) && !over && !(handing ? before === "asked" : input.stop_hook_active)) {
         if (handing) { fresh.handed = { ...fresh.handed, [key]: "asked" }; store(root, fresh); }
-        if (lines.length) return { decision: "block", reason: `Your brief also asks for this, just before the verdict:\n\n${lines.join("\n")}\n\nEnd again with your whole message, with the ${lines.length > 1 ? "lines" : "line"} and the verdict.` };
+        if (lines.length) return { decision: "block", reason: `Your ${answers.length ? "brief" : "flow"} also asks for this, just before the verdict:\n\n${lines.join("\n")}\n\nEnd again with your whole message, with the ${lines.length > 1 ? "lines" : "line"} and the verdict.` };
         return { decision: "block", reason: "End with your findings and evidence, and make the last line exactly VERDICT: APPROVE or VERDICT: REJECT." };
       }
       delete fresh.running[key];

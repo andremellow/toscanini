@@ -107,6 +107,31 @@ describe("the way a task took", () => {
     // Nobody rejected it: the person sent it back, so it is from the whole step.
     expect(ranIn(flow, [visit("review", "back", [["code-review", "approve"], ["p1-hunter", "approve"]], { to: "build" })], 0, false).lit?.agents).toEqual(["code-review", "p1-hunter"]);
   });
+  it("situation 3: does not blame a rejection for less than what sends it back", () => {
+    const mixed = visit("review", "back", [["code-review", "reject"], ["p1-hunter", "reject"]], { to: "build" });
+    Object.assign(mixed.agents[0], { below: true, text: "P3: a name" }); mixed.agents[1].text = "P1: it breaks";
+    expect(outcome(flow, mixed, undefined, false)).toBe("P1 Hunter sent it back to Build");
+    expect(ranIn(flow, [mixed], 0, false).lit?.agents).toEqual(["p1-hunter"]);
+    const said = renderToStaticMarkup(createElement(Said, { flow, visit: mixed, title: "Review" }));
+    expect(said.match(/did not send it back/g)).toHaveLength(1);
+    expect(said).toMatch(/Code review<\/strong><span[^>]*>rejected, did not send it back/);
+    // The main agent rejected it, and nobody says that it was the one that did not send it back.
+    const byMain = { ...mixed, agents: [{ ...mixed.agents[0], why: "written by the main agent, as the person decided" }] };
+    expect(renderToStaticMarkup(createElement(Said, { flow, visit: byMain, title: "" }))).toContain(">rejected by the main agent, did not send it back<");
+    const alone: Visit = { ...mixed, state: "passed", to: undefined, agents: [mixed.agents[0]] };
+    expect(outcome(flow, alone, undefined, true)).toBe("Code review rejected it without stopping it, and the task finished");
+    // Neither the drawing nor the card shows it in red, as they do one that sent it back.
+    expect(ranIn(flow, [alone], null, true).agents["code-review"]).toEqual({ text: "rejected, went on", tone: "" });
+    expect(ranIn(flow, [mixed], null, false).agents["p1-hunter"]).toEqual({ text: "rejected", tone: "bad" });
+    // After several answers only the last one went on, and the text is short enough for the drawing.
+    const both = structuredClone(alone); delete both.agents[0].below;
+    expect(ranIn(flow, [both, alone], null, true).agents["code-review"]).toEqual({ text: "✗ ✗ went on", tone: "" });
+    both.agents[0].verdict = "approve";
+    expect(ranIn(flow, [both, alone], null, true).agents["code-review"].text).toBe("✓ ✗ went on");
+    const card = renderToStaticMarkup(createElement(Card, { flow, visits: [mixed], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }));
+    expect(card.match(/went on<\/span><span class="verdict low" title="rejected, went on" role="img" aria-label="rejected, went on"/g)).toHaveLength(1);
+    expect(card.match(/class="verdict bad"/g)).toHaveLength(1);
+  });
   it("does not blame who only warns for a return", () => {
     const warned = structuredClone(flow);
     findAgent(warned, "code-review")!.onReject = "warn";
@@ -141,6 +166,8 @@ describe("the way a task took", () => {
     const groups = (...agents: ReturnType<typeof one>[]) => sameWords(agents).map((group) => group.map(({ id }) => id)), said = (...agents: ReturnType<typeof one>[]) => renderToStaticMarkup(createElement(Said, { flow, visit: { ...visit("review", "back", [], { to: "build" }), agents }, title: "" }));
     expect(groups(one("code-review", "approve", "Fine"), one("p1-hunter", "reject", "Bad"), one("qa", "approve", "Fine"))).toEqual([["code-review", "qa"], ["p1-hunter"]]);
     expect(groups(one("code-review", "approve", "Same"), one("qa", "reject", "Same"))).toEqual([["code-review"], ["qa"]]);
+    // One of them sent the task back and the other did not.
+    expect(groups({ ...one("code-review", "reject", "Same"), below: true }, one("qa", "reject", "Same"))).toEqual([["code-review"], ["qa"]]);
     // A text that was cut may have been another one.
     expect(groups(one("code-review", "reject", "…"), one("qa", "reject", "…"))).toEqual([["code-review"], ["qa"]]);
     const html = said(one("code-review", "reject", "The limit"), one("p1-hunter", "reject", "The limit"), one("qa", "reject", "The limit"));

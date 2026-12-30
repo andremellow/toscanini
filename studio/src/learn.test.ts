@@ -67,6 +67,11 @@ describe("what to learn from a task", () => {
   it("shows nothing for a task without rejections, still open, or already looked at", () => {
     for (const more of [{ learn: undefined, visits: [visit("approve")] }, { learn: undefined, status: "open" as const }, { learn: "none" as const }, { learn: "done" as const }]) expect(whatToLearn(detail(more), [])).toBeNull();
   });
+  it("shows nothing when the only rejection was for less than what sends the task back", () => {
+    const below = visit("reject"); below.agents[0].below = true;
+    expect(whatToLearn(detail({ learn: undefined, visits: [below] }), [])).toBeNull();
+    expect(whatToLearn(detail({ learn: undefined, visits: [below, visit("reject")] }), [])?.text).toMatch(/^No suggestions here/);
+  });
   it("asks to look at a task where only a check failed", () => {
     expect(whatToLearn(detail({ visits: [visit("approve")], failedChecks: 1 }), [])?.text).toMatch(/^Nobody looked at this yet/);
   });

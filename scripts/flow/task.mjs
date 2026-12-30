@@ -17,6 +17,7 @@ import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, callOf, canBlock, clause, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
 import { calledAs, digest, DOCUMENT, git, idFrom, inside, isHere, json, locked, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, OWN, readFlow, RUNTIME, typesOf } from "./project.mjs";
+import { fixLevels, leftBefore, leftIn, levelOf } from "./levels.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, decided, forgetChecks, gone, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
 
@@ -624,15 +625,16 @@ function advance(root, task) {
       if (task.changed?.length) task.notices = [...(task.notices ?? []), shellNote(step.name, task.changed)];
     }
     const rejected = task.joined.map((id) => findAgent(task, id)).filter((agent) => task.results[agent.id].verdict === "reject" && !task.results[agent.id].accepted);
-    const blocking = rejected.filter((agent) => agent.onReject !== "warn");
+    const blocking = rejected.filter((agent) => agent.onReject !== "warn" && !task.results[agent.id].below);
     if (!blocking.length) {
       const checked = endsWell(root, task, step);
       if (!checked) return;
       if (checked !== true) {
         const to = fixer(task), findings = checked.map((result) => foundBy(task, step, "end", result, ` after ${step.name}`));
-        task.rounds[step.id] = (task.rounds[step.id] ?? 0) + 1;
+        const tired = enough(task, step);
         // Nobody can fix a command that never ends, or one with no step that edits code before it.
-        if (to < 0 || checked.some((result) => result.late || result.stopped) || task.rounds[step.id] >= ROUNDS) { wait(task, { step: step.id, check: "end", findings, tired: task.rounds[step.id] >= ROUNDS }); return; }
+        if (to < 0 || checked.some((result) => result.late || result.stopped) || tired) { wait(task, { step: step.id, check: "end", findings, tired }); return; }
+        task.returns = (task.returns ?? 0) + 1;
         goBack(task, to, findings);
         continue;
       }
@@ -647,13 +649,22 @@ function advance(root, task) {
     }
     const targets = blocking.map((agent) => stepNamed(task, agent.onReject));
     const findings = blocking.map((agent) => ({ agent: agent.id, step: step.id, text: task.results[agent.id].text, folders: task.folders?.[agent.id], ...(task.results[agent.id].main ? { main: true } : {}) }));
-    task.rounds[step.id] = (task.rounds[step.id] ?? 0) + 1;
-    if (targets.some((at) => at < 0 || at >= task.at) || task.rounds[step.id] >= ROUNDS) {
-      wait(task, { step: step.id, findings, tired: task.rounds[step.id] >= ROUNDS });
+    const tired = enough(task, step);
+    // A question is for the person, and another round would not answer it.
+    if (targets.some((at) => at < 0 || at >= task.at) || tired || blocking.some((agent) => task.results[agent.id].asks)) {
+      wait(task, { step: step.id, findings, tired });
       return;
     }
+    task.returns = (task.returns ?? 0) + 1;
     goBack(task, Math.min(...targets), findings);
   }
+}
+
+/** Whether the task went back by itself as often as it may: in all, when its flow says how often, or else from this step. */
+function enough(task, step) {
+  if (task.flow.rounds !== undefined) return (task.returns ?? 0) >= task.flow.rounds;
+  task.rounds[step.id] = (task.rounds[step.id] ?? 0) + 1;
+  return task.rounds[step.id] >= ROUNDS;
 }
 
 function wait(task, question) {
@@ -858,6 +869,7 @@ export function record(root, task, id, { verdict, text, witnessed, run, main }) 
   }
   awaitNoMore(task, id);
   task.results[id] = { verdict, text: text.trim().slice(0, 20_000), witnessed, at: now(), ...(run ? { run } : {}), ...(main ? { main } : {}) };
+  Object.assign(task.results[id], levelOf(task.flow, findAgent(task, id), verdict, text));
   hearAnswers(task, findAgent(task, id), text, now());
   // Who stays out because of a "no" now stays out for the reason of who checked it too.
   if (task.subjects && task.out) { const known = facts(root, task), step = currentStep(task); task.out = task.out.map((item) => { const other = findAgent(task, item.agent); return subjectOf(other) && !callOf(other, known) && !fits(other, known) ? { ...item, why: whyNot(task, step, other, known) } : item; }); }
@@ -921,6 +933,7 @@ export function answer(root, task, words, { go }) {
   task.status = "open";
   task.question = null;
   if (!asked) task.rounds[step.id] = 0;
+  if (!asked && !approval) task.returns = 0;
   if (go === "without") task.refused = [...new Set([...(task.refused ?? []), ...asked.map(sameCheck)])];
   else if (go === "on") {
     for (const { agent } of findings) if (agent !== CHECK) task.results[agent].accepted = true;
@@ -990,14 +1003,16 @@ function cameBack(root, task, agent, told) {
   const since = from === undefined ? [] : task.history.slice(from), back = since.filter((entry) => entry.back);
   if (!back.length) return "";
   const found = since.flatMap((entry) => [...entry.results.filter((result) => result.verdict === "reject"), ...(entry.found ?? []).map((text) => ({ agent: CHECK, text }))].map((result) => ({ ...result, name: entry.name })));
-  const more = found.filter((item) => !told.some((finding) => finding.agent === item.agent && finding.text === item.text));
-  const how = (item) => (item.accepted ? ", accepted by the person" : findAgent(task, item.agent).onReject === "warn" ? ", as a warning" : "");
+  const mine = own >= 0 ? task.history[own].results.find((result) => result.agent === agent.id) : null;
+  const more = found.filter((item) => !(item.below && item.agent === agent.id) && !told.some((finding) => finding.agent === item.agent && finding.text === item.text));
+  const how = (item) => (item.accepted ? ", accepted by the person" : item.below ? ", left for the report" : findAgent(task, item.agent).onReject === "warn" ? ", as a warning" : "");
   const old = since[0].tree, tree = old && picture(root, task), arrived = fromOthers(root, task);
   const [top, prefix] = tree ? repository(root) : [], files = differ(root, old, tree)?.filter((path) => !path.startsWith(prefix) || !arrived.has(path.slice(prefix.length))) ?? null, inner = tree ? repositories(top, tree) : [];
   return [
     `## The task came back`,
     `${own >= 0 ? "You looked at this task before." : others >= 0 ? "This step looked at this task before, without you." : "You look at this task for the first time, but it already came back."} Since then it went back to ${[...new Set(back.map((entry) => name(entry.back)))].join(" and ")}. ${told.length ? "Answer first what is above. " : ""}Check that what was found is solved, and look at what changed with the same care as the first time: a fix can bring a new problem.`,
     ...more.map((item) => `### From ${voice(task, item)}, in ${item.name}${how(item)}\n\n${item.text}`),
+    leftBefore(task.flow, agent, mine),
     found.length ? "" : "No agent rejected it. The person sent it back: read what they decided.",
     files === null ? "### What changed since then is not known\n\nToscanini could not compare the files. Look again at everything this task changed."
       : `### What changed since then\n\n${files.length ? `\`git diff --no-renames --no-ext-diff --no-relative ${old.slice(0, 12)} ${tree.slice(0, 12)}\` shows it, with new and deleted files${arrived.size ? ". It also shows what came from the main branch, which is not in this list" : ""}${prefix ? ". The paths are from the top of the Git repository" : ""}:\n\n${files.slice(0, 200).map((file) => `- ${file}`).join("\n")}${files.length > 200 ? `\n\nAnd ${files.length - 200} more.` : ""}` : inner.length ? "No file that Toscanini can compare." : "No file."}${inner.length ? `\n\nChanges inside ${inner.map((path) => `\`${path}\``).join(", ")} may be missing here: each is a repository of its own.` : ""}`,
@@ -1009,7 +1024,8 @@ function brief(root, task, agent) {
   const files = task.git ? Object.keys(changed(root, task)) : [];
   const passed = task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results.map((result) => ({ ...result, step: entry.step, name: entry.name })));
   // Reviewers do not read each other's opinions, so each one looks with its own eyes. What was planned they do need.
-  const early = passed.filter((result, at) => task.flow.steps.findIndex((item) => item.id === result.step) < buildAt(task.flow) && passed.findLastIndex((other) => other.agent === result.agent) === at);
+  // A rejection that did not send the task back is for the report, and nobody agreed on it.
+  const early = passed.filter((result, at) => !result.below && task.flow.steps.findIndex((item) => item.id === result.step) < buildAt(task.flow) && passed.findLastIndex((other) => other.agent === result.agent) === at);
   // After Build, only the step a finding was sent to must answer it. For the others it is something to check, in the part about the task that came back.
   const upToBuild = task.at <= buildAt(task.flow), later = (finding) => task.flow.steps.findIndex((item) => item.id === finding.step) > task.at;
   const findings = task.findings.filter((finding) => agent.edits || (upToBuild && finding.agent === agent.id) || (later(finding) && (upToBuild || finding.to === step.id)));
@@ -1036,6 +1052,7 @@ function brief(root, task, agent) {
     own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",
     task.answers.some((item) => !item.allow) ? `## What the person decided\n\n${task.answers.filter((item) => !item.allow).map((item) => `- ${item.without ? leftLine(task, item) : item.words}`).join("\n")}` : "",
     early.length ? `## Agreed before the code\n\n${early.map((item) => `### ${voice(task, item, "The")}\n\n${item.text}`).join("\n\n")}` : "",
+    fixLevels(task.flow, [...findings.filter((finding) => agent.edits || later(finding)), ...(agent.edits ? early.filter((result) => result.worst !== "NONE") : [])].map((item) => findAgent(task, item.agent))),
     fix.length ? `## Must be fixed or answered now\n\n${agent.edits && task.shares?.[agent.id] ? "Fix the part that is in your folders, and what is in none of the folders of this step.\n\n" : ""}${fix.map((item) => `### From ${voice(task, item)}\n\n${item.text}`).join("\n\n")}` : "",
     theirs.length ? `## Found by who checks the other folders\n\nWhatever it says about your folders, ${ours(agent.id)}, is yours to fix. The agent named with each one fixes the rest. Read it all for what your part must fit with.\n\n${theirs.map((item) => `### From ${voice(task, item)}, who checks ${item.folders.map((dir) => `\`${dir}\``).join(", ")}, with ${owners(item).map((id) => findAgent(task, id).name).join(" and ")} for the rest\n\n${item.text}`).join("\n\n")}` : "",
     agent.edits ? "" : cameBack(root, task, agent, fix),
@@ -1116,6 +1133,11 @@ function leftLine(task, item, who = "the person") {
 /** What the person decided about agents that could not run, for the report and for History. */
 export const leftLines = (task, who) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item, who));
 
+function tiredWords({ flow: { rounds }, returns = 0 }, check) {
+  if (rounds === undefined) return `${check ? "A check failed" : "It was rejected"} ${ROUNDS} times in this step.`;
+  return rounds ? `It already went back by itself ${returns} time${returns === 1 ? "" : "s"}, the limit of this flow.` : "This flow asks before each time it goes back.";
+}
+
 function next(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
   const step = currentStep(task), where = step && `Step ${task.at + 1} of ${task.flow.steps.length}: ${step.name}`;
@@ -1123,7 +1145,7 @@ function next(root, task) {
     const gone = goneWords(task), { main, short, own } = unproven(task), first = short || own, given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
     const part = given.length ? ` ${given.every((id) => heardYes(task, id)) ? "The person let the main agent" : "The main agent says that the person let it"} do the work of ${given.map((id) => nameIn(task, id)).join(", ")} too, so part of it can be its own.` : "";
     const how = first ? `, but ${first}. Tell the person this first.${short && own && ` ${capital(own)}.`}${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
-    return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
+    return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say ${leftIn(task).length ? "what was left and " : ""}what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
   }
   if (task.status === "cancelled") return `This task was cancelled: ${stoppedFor(task)}`;
   if (task.status === "waiting") {
@@ -1152,7 +1174,7 @@ ${[task.joined.map((id) => spoken(task, { agent: id, ...task.results[id] })).joi
 ${answered(task)}Show the person this result in simple words${answerLines(task).length ? ", with what was answered and who stays out because of it" : ""}, ask if they approve it, and end your turn. Wait for their reply: a message about something else is not an approval. Then record it:
 ${task.joined.length ? `- they approve: toscanini task answer "<their words>" --go-on${flag}
 - they want something different: toscanini task answer "<their words>" --again${flag}` : `- they approve${task.at < task.flow.steps.length - 1 ? ", or want something different from here on, which who works next reads in their words" : ""}: toscanini task answer "<their words>" --go-on${flag}`}${earlier ? `\n- they want to go back to an earlier step: toscanini task answer "<their words>" --back <${earlier}>${flag}` : ""}`;
-    return `${where}. The task stops here until the person decides.${tired ? ` ${check ? "A check failed" : "It was rejected"} ${ROUNDS} times in this step.` : ""}${check === "start" ? " Something that must be right before this step is not." : ""}
+    return `${where}. The task stops here until the person decides.${tired ? ` ${tiredWords(task, check)}` : ""}${check === "start" ? " Something that must be right before this step is not." : ""}
 
 ${findings.map((item) => spoken(task, item)).join("\n\n")}
 
@@ -1223,15 +1245,15 @@ export function report(task) {
   const type = task.flow.types.find((item) => item.id === task.type)?.name;
   const lines = task.history.map((entry) => {
     const ran = entry.results.map((result) => {
-      const verdict = result.verdict === "approve" ? "approved" : "rejected", accepted = result.verdict === "reject" && result.accepted ? ", and the person accepted it" : "";
-      if (result.main) return `the main agent did the work of ${name(result.agent)} (${heardYes(task, result.agent) ? "as the person decided" : "it says that the person decided this"}) and ${verdict} it${accepted}`;
-      return `${name(result.agent)} ${verdict}${accepted}${result.witnessed ? "" : ` (declared, not seen, run ${result.run ?? "not known"})`}`;
+      const verdict = result.verdict === "approve" ? "approved" : "rejected", below = result.below && !result.accepted ? ` only for ${result.worst}, which does not send the task back` : "", accepted = result.verdict === "reject" && result.accepted ? ", and the person accepted it" : "";
+      if (result.main) return `the main agent did the work of ${name(result.agent)} (${heardYes(task, result.agent) ? "as the person decided" : "it says that the person decided this"}) and ${verdict} it${below}${accepted}`;
+      return `${name(result.agent)} ${verdict}${below}${accepted}${result.witnessed ? "" : ` (declared, not seen, run ${result.run ?? "not known"})`}`;
     });
     const out = entry.out.map((item) => `${name(item.agent)} stayed out, ${item.why}`);
     const why = (entry.in ?? []).filter((item) => item.why !== "always" && entry.results.some((result) => result.agent === item.agent)).map((item) => `${name(item.agent)} joined, ${item.why}`);
     return `- ${entry.name}: ${[ran.join(", ") || "nobody joined", ...why, ...out].join("; ")}.${entry.checked && entry.back ? " A check failed." : ""}${entry.back ? ` Went back to ${task.flow.steps.find((step) => step.id === entry.back)?.name}.` : ""}`;
   });
-  const warnings = task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results).filter((result) => result.verdict === "reject").map((result) => `- ${voice(task, result, "The")}: ${result.text.replace(/\s*VERDICT:.*$/s, "").replace(/\s+/g, " ").slice(0, 600)}`);
+  const left = leftIn(task), warnings = task.flow.blocks ? [] : task.history.filter((entry) => !entry.back).flatMap((entry) => entry.results).filter((result) => result.verdict === "reject").map((result) => `- ${voice(task, result, "The")}: ${result.text.replace(/\s*VERDICT:.*$/s, "").replace(/\s+/g, " ").slice(0, 600)}`);
   const unknown = [...new Set(task.history.filter((entry) => task.git && entry.changed === null).map((entry) => entry.name))];
   // Only here, once: `next` would repeat it at every step, with nothing that says something changed.
   const hidden = task.history.filter((entry) => entry.changed && entry.inner?.length), inner = [...new Set(hidden.flatMap((entry) => entry.inner))];
@@ -1243,7 +1265,7 @@ export function report(task) {
   const told = [...answerLines(task), ...callLines(task)];
   const when = { start: "Before", end: "After", last: "Again after" }, checks = (task.checks ?? []).map((item) => `- ${when[item.when]} ${item.name}: ${endWords(item)}.`);
   const ran = checks.length ? `\n## Checked by Toscanini\n\n${checks.join("\n")}\n` : task.status === "finished" && task.flow.steps.some(edits) ? "\n## Checked by Toscanini\n\nNothing. This flow has no check before or after its steps, so whether the tests pass is only what the agents said.\n" : "";
-  return `# ${task.title}\n\n${type ? `${type}, with` : "With"} the flow "${task.flow.name}".\n\n${proof(task) && `${proof(task)}\n\n`}${lines.join("\n")}\n${ran}${told.length ? `\n## What was said about this task\n\n${told.join("\n")}\n` : ""}${warnings.length ? `\n## Rejected but not blocking\n\n${warnings.join("\n")}\n` : ""}${task.answers.length ? `\n## Decided by the person\n\n${task.answers.map((item) => (item.without ? `- ${leftLine(task, item)}` : `- ${item.allow ? `About running ${item.allow.join(" and ")}: ` : ""}${item.approval && item.go === "on" ? `After ${task.flow.steps.find((step) => step.id === item.step)?.name}: ` : ""}${heardWords(item)}`)).join("\n")}\n` : ""}${notes.length ? `\n## Notes\n\n${notes.map((note) => `- ${note}`).join("\n")}\n` : ""}`;
+  return `# ${task.title}\n\n${type ? `${type}, with` : "With"} the flow "${task.flow.name}".\n\n${proof(task) && `${proof(task)}\n\n`}${lines.join("\n")}\n${ran}${told.length ? `\n## What was said about this task\n\n${told.join("\n")}\n` : ""}${left.length ? `\n## What was left\n\n${left.join("\n")}\n` : ""}${warnings.length ? `\n## Rejected but not blocking\n\n${warnings.join("\n")}\n` : ""}${task.answers.length ? `\n## Decided by the person\n\n${task.answers.map((item) => (item.without ? `- ${leftLine(task, item)}` : `- ${item.allow ? `About running ${item.allow.join(" and ")}: ` : ""}${item.approval && item.go === "on" ? `After ${task.flow.steps.find((step) => step.id === item.step)?.name}: ` : ""}${heardWords(item)}`)).join("\n")}\n` : ""}${notes.length ? `\n## Notes\n\n${notes.map((note) => `- ${note}`).join("\n")}\n` : ""}`;
 }
 
 /** Old tasks and sessions are only useful for a while. */

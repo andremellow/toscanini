@@ -1570,3 +1570,16 @@ test("types 49: a type that the other flow does not have takes the same answers,
   here.ok(here.root, "task", "learn", "toscanini-bug-fix--dev", "Look first.", "--why", "It broke.", "--task", id);
   assert.deepEqual(here.studio((store) => store.suggestions().map(({ type, agent }) => [type, agent])), [["production-bug", "dev"]]);
 });
+
+test("types 50: each flow of a project has its own choice of what sends a task back, and how often, and a wrong one in the list is named", () => {
+  const steps = [HUNT.steps[0], { ...HUNT.steps[1], agents: [agent("rev", { onReject: "step:build" })] }], minor = "P3: odd name\nWORST: P3\nVERDICT: REJECT";
+  const flows = { main: { ...MAIN, steps, blocks: "P3", rounds: 0 }, hunt: { ...HUNT, steps, blocks: "P1", rounds: 4 } };
+  const feature = working({ ...flows, type: "feature" }); feature.says("toscanini-dev"); feature.task("next"); feature.says("toscanini-rev", minor);
+  assert.match(feature.task("next"), /This flow asks before each time it goes back\.\n\nrev says:\nP3: odd name/);
+  const bug = working(flows); bug.says("toscanini-bug-fix--dev"); bug.task("next"); bug.says("toscanini-bug-fix--rev", minor);
+  assert.match(bug.task("next"), PASSED); assert.match(bug.report(), /rev rejected only for P3[\s\S]*## What was left\n\n- P3, from rev:/);
+  assert.match(read(bug.root, ".toscanini/flow.md"), /never goes back by itself/); assert.match(read(bug.root, ".toscanini/flows/bug-fix.md"), /up to 4 times in all[\s\S]*goes back to Build for P1, and/);
+  assert.match(read(bug.root, ".claude/agents/toscanini-bug-fix--rev.md"), /In this flow P1 sends the task back/); assert.match(read(bug.root, ".claude/agents/toscanini-rev.md"), /In this flow P1, P2 and P3 send the task back/);
+  const file = join(bug.root, ".toscanini/flows/types.json"), saved = JSON.parse(read(file)); saved.flows[0].flow.blocks = "P4"; writeFileSync(file, JSON.stringify(saved));
+  assert.throws(() => readFlow(bug.root), /types\.json cannot be used: in "Bug hunt", blocks must be one of P1, P2, P3\./);
+});

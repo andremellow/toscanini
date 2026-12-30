@@ -1,7 +1,7 @@
 // The shape of a flow on disk, and the checks every flow passes before it is written.
 
 import { createHash } from "node:crypto";
-import { mapAgents, tidyPlaces } from "./changes.mjs";
+import { keepChosen, keepChosenIn, mapAgents, tidyPlaces } from "./changes.mjs";
 
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
@@ -32,6 +32,8 @@ const list = (value, name, limit = LIMIT.agents) => {
   if (value.length > limit) throw new Error(`${name} has more than ${limit} entries`);
   return value;
 };
+/** How often a task goes back by itself before it asks. */
+const cleanRounds = (value) => { if (!Number.isInteger(value) || value < 0 || value > 10) throw new Error("rounds must be a whole number from 0 to 10"); return value; };
 const id = (value, name) => {
   if (!isId(value)) throw new Error(`${name} must use lowercase letters, numbers and hyphens`);
   return value;
@@ -191,6 +193,9 @@ export function cleanFlow(value) {
     bench,
     // Stays also when the last one is taken away: a flow that comes back without it was saved by a version that drops them.
     ...(value.around === true || [...steps, ...agents].some(hasSides) ? { around: true } : {}),
+    // The least serious level that sends a task back, and how many times it goes back by itself. A flow from before has none of the two.
+    ...(value.blocks === undefined ? {} : { blocks: oneOf(value.blocks, ["P1", "P2", "P3"], "blocks") }),
+    ...(value.rounds === undefined ? {} : { rounds: cleanRounds(value.rounds) }),
   };
 }
 
@@ -232,10 +237,13 @@ export function cleanProject(value) {
   return tidyPlaces({ name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), ...(value.out ? { out: { areas: cleanAreas(value.out.areas), tests: cleanTests(value.out.tests ?? []) } } : {}), types, flow, base, changes, ...(others ? { others } : {}), ...(value.around === true || own ? { around: true } : {}) });
 }
 
-/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
+/** A version from before `around` saves a flow or a project without what comes before and after its agents and steps, and one from
+    before `blocks` and `rounds` without these. The shared copy
     puts them back from the one it had, `mine`, in what is still there. */
 export function keepAround(kind, mine, arrived) {
   if (!mine || !arrived) return arrived;
+  if (kind === "flow") { const chosen = keepChosen(mine.flow, arrived.flow); if (chosen !== arrived.flow) arrived = { ...arrived, flow: chosen }; }
+  if (kind === "project") arrived = keepChosenIn(mine, arrived);
   const back = (list, from) => list.map((one) => { const old = from.find((other) => other.id === one.id); return old ? { ...one, ...bothSides(old) } : one; });
   const flow = (now, old) => (old.around && !now.around ? { ...now, around: true, steps: back(now.steps, old.steps), ...(typeof now.bench[0] === "object" ? { bench: back(now.bench, old.bench) } : {}) } : now);
   if (kind === "flow") return mine.flow.around && !arrived.flow.around ? { ...arrived, flow: flow(arrived.flow, mine.flow), agents: back(arrived.agents, mine.agents) } : arrived;

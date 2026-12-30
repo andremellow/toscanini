@@ -366,3 +366,20 @@ test("a run has a limit, says when it goes on, and is noticed when it dies", asy
   one({ results: [{ code: 0 }] });
   assert.equal(await waitFor(file, 1, Date.now() + 200), "done");
 });
+
+test("levels 7: a check that fails counts as a round of the whole task, and only a decision starts the count again", () => {
+  const here = started({ ...small(), blocks: "P1", rounds: 2 }), ends = (id, level = "NONE", verdict = "APPROVE") => { here.says(id, `P1: totals\nWORST: ${level}\nVERDICT: ${verdict}`); return here.next(); };
+  here.begin(); here.answers("yes", "--go-on"); here.put("app.js", "good\n"); here.work("dev"); ends("rev", "P1", "REJECT"); assert.equal(here.now(), "build");
+  here.put("app.js", "BAD\n"); here.work("dev"); assert.equal(here.now(), "build"); assert.match(here.task().findings.at(-1).text, /totals are wrong/);
+  // The command is another one now, so Toscanini asks if it may run. That answers no problem.
+  here.put("app.js", "good\n"); here.put("package.json", pack({ test: "node suite.cjs && true" })); here.work("dev"); assert.ok(here.task().question.allow); here.answers("yes", "--go-on");
+  ends("rev"); assert.match(ends("tester", "P1", "REJECT"), /It already went back by itself 2 times, the limit of this flow\./);
+  here.answers("again", "--back", "build"); here.put("app.js", "BAD\n");
+  for (const _ of [1, 2]) { here.work("dev"); assert.equal(here.now(), "build"); }
+  assert.match(here.work("dev"), /It already went back by itself 2 times, the limit of this flow\.[\s\S]*totals are wrong/);
+});
+
+test("levels 22: a check that failed says nothing of levels to who fixes it", () => {
+  const here = started({ ...small(), blocks: "P2", rounds: 3 }); here.begin(); here.answers("yes", "--go-on"); here.put("app.js", "BAD\n"); here.work("dev"); assert.equal(here.now(), "build");
+  const brief = read(here.root, `.toscanini/runtime/tasks/${here.task().id}/briefs/dev.md`); assert.match(brief, /Must be fixed or answered now[\s\S]*totals are wrong/); assert.doesNotMatch(brief, /Which problems to fix/);
+});

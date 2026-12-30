@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyOthers, tidyPlaces, waitingIn, whole } from "./changes.mjs";
+import { applyChanges, apart, dress, dressProject, follows, keepChosen, keepChosenIn, mapAgents, personOf, placesOf, tidyOthers, tidyPlaces, waitingIn, whole } from "./changes.mjs";
 import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, markOfFlow, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
@@ -67,6 +67,8 @@ const EARLIER = [
   "5Vg_KRkM-U2p11FC8cuDF1gD52HUukmxxtB7iW8bWaI", // 0.10.7 to 0.10.9
   "jUKOw9MOICSAjtLkuGBO6BDuMTNogUscatQHfImyfn4", // Small Team, before it ran the tests
   "SjUorCWfZoe02t3f9ZcE90KwSZFtmo0lPGNOJfqKBG0", // after 0.10.9, before it ran the tests
+  "-jO3uR7H0Tk_nhxPhfsSq2migYpvrsysed6Cd-J5HKE", // 0.11.0
+  "eAiJyKvLGasb6cPpM8xA2EKFr2N_QhJfkoMEIGszMqc", // Small Team of 0.11.0
 ];
 const readyMade = (name) => JSON.parse(readFileSync(new URL(`../../studio/data/${name}.json`, import.meta.url), "utf8"));
 /** The flows every Studio starts with, by id. The first one is for who is starting. */
@@ -320,7 +322,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       const last = note.runs[at], old = Object.hasOwn(note.came, last ?? "") && records.get("flow", last)?.body.project === project ? readFlow(last, members) : null;
       // The mark of what is saved comes first, for somebody of the team can have changed since, and then the one of what the repository said.
       const [saved, said = saved] = old ? note.came[last].split(" ") : [];
-      const free = old && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => follows(body, last)) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== at && existsSync(folderOf(other)));
+      // What the person chose about sending a task back stays, so a text without it does not take that place.
+      const free = old && keepChosen(old, given) === given && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => follows(body, last)) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== at && existsSync(folderOf(other)));
       const came = mapAgents(given, (agent) => inTeam(agent, members));
       // The mark `around` says that what the old one ran before and after a step was taken away, as in saveFlow.
       ({ id } = writeFlow(free ? last : freeId("flow", given.name), free && old.around ? { ...came, around: true } : came, free ? old.rev + 1 : 1, project));
@@ -395,9 +398,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (project) readProject(project);
       return writeFlow(freeId("flow", value?.name), value, 1, project);
     }),
+    // A page from before knows nothing of what sends a task back, so that stays.
     // With `sides`, who saves knows what comes before and after a step, so what is not there was taken away. The mark `around` says it from then on.
     saveFlow: (id, given, rev, sides = false) => together(() => {
-      const current = readFlow(id), value = sides && current.around ? { ...given, around: true } : given;
+      const current = readFlow(id), kept = keepChosen(current, given), value = sides && current.around ? { ...kept, around: true } : kept;
       // The answer of the same save may have been lost on the way.
       if (current.rev !== rev && same(bareFlow(current), cleanFlow(value))) return current;
       checkRev(current.rev, rev);
@@ -501,8 +505,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES, others: undefined });
     }),
     saveProject: (id, sent, rev, sides = false) => together(() => {
-      // A page from before says nothing of the other flows, so they stay, for the types that are left.
-      const current = readProject(id), given = { ...sent, out: takenOut(current, sent), others: sent.others ?? current.others }, marked = current.around || current.base.around;
+      // A page from before says nothing of the other flows, nor of what sends a task back, so they stay, for the types that are left.
+      const current = readProject(id), given = keepChosenIn(current, { ...sent, out: takenOut(current, sent), others: sent.others ?? current.others }), marked = current.around || current.base.around;
       const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);

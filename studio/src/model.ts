@@ -1,4 +1,4 @@
-import { applyChanges, apart, dress, dressProject, eachOnce, follows, isChanged, mapAgents, personOf, placesOf, REST, skillKey, skillsFor, skillsOf, suggestions, tidyPlaces, waitingIn, whole, withPlace, withSkills, withSuggestion, type Following, type Place as FlowPlace, type Suggestion } from "../../scripts/studio/changes.mjs";
+import { applyChanges, apart, dress, dressProject, eachOnce, follows, isChanged, keepChosen, keepChosenIn, mapAgents, personOf, placesOf, REST, skillKey, skillsFor, skillsOf, suggestions, tidyPlaces, waitingIn, whole, withPlace, withSkills, withSuggestion, type Following, type Place as FlowPlace, type Suggestion } from "../../scripts/studio/changes.mjs";
 
 export { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents, personOf, REST, skillKey, skillsFor, skillsOf, suggestions, whole, withPlace, withSkills, withSuggestion, type Following, type Suggestion };
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
@@ -52,7 +52,8 @@ export type StepKind = "spec" | "plan" | "build" | "review" | "qa" | "custom";
 export type Mode = "together" | "pick-one";
 /** With `approval`, the task stops after this step until the person says OK. */
 export type Step = { id: string; name: string; kind: StepKind; mode: Mode; agents: Agent[]; approval?: boolean; before?: Around; after?: Around };
-export type Flow = { schemaVersion: 1; name: string; about: string; origin: string; icon: string; color: string; types: WorkType[]; steps: Step[]; bench: Agent[]; /** Some version of it had something before or after. */ around?: boolean };
+export type Flow = { schemaVersion: 1; name: string; about: string; origin: string; icon: string; color: string; types: WorkType[]; steps: Step[]; bench: Agent[]; /** Some version of it had something before or after. */ around?: boolean; /** The least serious level that sends a task back. Without it, any rejection does. */ blocks?: Level; /** How many times a task goes back by itself before it asks, from 0 to 10. Without it, the third rejection in the same step asks. */ rounds?: number };
+export type Level = "P1" | "P2" | "P3";
 /** `project` is set when the flow was made only for that project. */
 export type SavedFlow = Flow & { id: string; rev: number; project: string };
 export type Area = { dir: string; technology: string };
@@ -305,6 +306,17 @@ export function techNotes(flow: Flow, technologies: string[] | null, catalog: Pi
   return [...loose, ...(alone.length ? [{ agent: "", text: `Nobody in this flow is for ${alone.map(techName).join(" or ")}, which this project has` }] : [])];
 }
 
+/** What sends a task back in a flow and when it stops to ask, in the words of the button and in full. */
+export function backWords({ blocks, rounds }: Pick<Flow, "blocks" | "rounds">, who = "you") {
+  const what = blocks === "P1" ? "P1" : blocks === "P2" ? "P1 and P2" : "", times = `${rounds} ${rounds === 1 ? "time" : "times"}`;
+  return {
+    button: `Sends back ${blocks === "P1" ? "only P1" : what || "everything"}, ${rounds === undefined ? "asks after 3 in a step" : rounds ? `up to ${times}` : "asks me each time"}`,
+    full: `A task goes back for ${what ? `${what} problems, and what is less serious goes to the report` : "any problem"}. ${rounds === undefined ? `After 3 rejections in the same step it asks ${who}` : rounds ? `After it went back ${times} it asks ${who}` : `It asks ${who} before each time`}.`,
+  };
+}
+/** What undo brings back. What sends a task back stays as chosen when it had no choice then, because a flow cannot lose it. */
+export const undone = <T extends Flow | View>(now: T, last: T): T => ("base" in now && "base" in last ? keepChosenIn(now, last) : keepChosen(now as Flow, last as Flow)) as T;
+
 const onReject = (flow: Flow, agent: Agent) => { const to = rejectStep(flow, agent); return to ? `goes back to ${to.name}` : agent.onReject === "warn" ? "only warns" : "asks me"; };
 /** What the person gives to their own coding agent so it judges the flow. Toscanini asks no AI, and what comes back changes nothing by itself.
     The texts of the agents stay out, because the agent reads them in the project. */
@@ -329,7 +341,7 @@ export function validationRequest(flow: Flow, home: (Pick<Project, "name" | "pat
 The flow, as it is in Toscanini Studio now:
 ${flow.steps.map((step, at) => `${at + 1}. ${line(step.name)}${step.agents.length > 1 ? (step.mode === "pick-one" ? " (only the agent that fits best runs, one for each folder)" : " (all that fit run)") : ""}${step.approval ? ", then it waits for my OK" : ""}${around(step) ? `. Toscanini adds ${around(step)}` : ""}\n${step.agents.map(agentLine(step)).join("\n") || "   - nobody"}`).join("\n")}
 
-${areas.length ? `Technologies, by folder: ${areas.map((area) => `${insideOf(home?.path ?? "", area.dir)} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins, except in a step where only the one that fits best runs.
+${areas.length ? `Technologies, by folder: ${areas.map((area) => `${insideOf(home?.path ?? "", area.dir)} ${techName(area.technology)}`).join(", ")}.\n\n` : ""}How it works: "if screens, the database or payments change" is answered in each task by the first agent that plans, and a reviewer with no condition checks each "no" in the code. A technology counts when files in its folders change. An agent with no condition always joins, except in a step where only the one that fits best runs. ${backWords(flow, "me").full}${flow.blocks ? " P1 breaks what was asked, loses data or opens a security hole, P2 is a real error in a real case, and P3 is style, wording or something rare." : ""}
 
 ${home ? `First, see if the project has this flow already. A change in Studio reaches its files only with the next task or \`toscanini update\`. In the project's folder, run \`toscanini update --dry-run\`, which writes nothing there, and compare the steps and agents above with \`${file}\`${entry}.
 - If the command lists files to create, update or remove, says that the repository has a different flow, or fails, or if the steps or agents are not the same, the files are not the flow above. Start your answer with that and with what the command said, and tell me to bring the project up to date and ask you again. Until then, judge only what is written here. Name the agents whose instructions or skills are old or missing in the project, and do not judge those texts.
@@ -485,7 +497,7 @@ export function diff(base: Flow, now: Flow): Changes {
 }
 export const countChanges = (changes: Changes) => Object.keys(changes.agents).length + changes.added.length + (changes.layout ? 1 : 0);
 
-export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, around }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, ...(around ? { around } : {}) });
+export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, around, blocks, rounds }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, ...(around ? { around } : {}), ...(blocks === undefined ? {} : { blocks }), ...(rounds === undefined ? {} : { rounds }) });
 export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.project);
 /** Every flow of a project, the main one first. */
 export function views(project: Project): View[] {
@@ -599,7 +611,7 @@ export function runs(project: Pick<Project, "id" | "flow" | "base" | "changes">,
 }
 /** Technologies some agent of the flow has a skill for, or waits for. */
 export const techsOf = (flow: Flow) => [...new Set(agentsOf(flow).flatMap((agent) => [...skillsOf(agent).map((item) => item.for).filter(isTechnology), ...(agent.when.technologies ?? [])]))];
-const inOrder = (flow: Flow) => { const { types, steps, bench } = mapAgents(flow, even); return [types, steps, bench]; };
+const inOrder = (flow: Flow) => { const { types, steps, bench } = mapAgents(flow, even); return [types, steps, bench, flow.blocks, flow.rounds]; };
 export const isBehind = (project: Pick<Project, "base">, flow: Flow & { project?: string }) => !flow.project && !same(inOrder(project.base), inOrder(flow));
 
 /** What arrives when a project moves from the version it follows to the latest one, in words. */
@@ -612,6 +624,7 @@ export function news(from: Flow, to: Flow): string[] {
     ...gone.map((agent) => `${agent.name} is gone`),
     ...(change.layout && !change.added.length && !gone.length ? ["the steps changed"] : []),
     ...(same(from.types, to.types) ? [] : ["the types of work changed"]),
+    ...(from.blocks === to.blocks && from.rounds === to.rounds ? [] : ["what sends a task back changed"]),
   ];
 }
 /** The shared agent became someone of the team, but this project had changed who it is. */
