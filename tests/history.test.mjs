@@ -361,6 +361,28 @@ test("a whole cookie or authorization is hidden, also when its own name is the n
   for (const text of ["cookie:", "authorization:", "authorization: [secret]"]) for (const blank of [" ", "\n", "\t"]) { const began = performance.now(); withoutSecrets(text + blank.repeat(200_000)); const took = performance.now() - began; assert.ok(took < 1000, `${text} and blanks: ${took} ms`); }
 });
 
+test("no secret hides the name of the next one, and what is already hidden stays as it is", () => {
+  const twice = (text) => { for (const free of [withoutSecrets, plain]) { const once = free(text); assert.equal(free(once), once, JSON.stringify(text)); } return withoutSecrets(text); };
+  for (const [text, wanted] of [
+    ['auth_token_cookie: abcd1234, DB_PASSWORD="PRIVATE1",API_KEY="PRIVATE2"', 'auth_token_cookie: [secret], DB_PASSWORD="[secret]",API_KEY="[secret]"'],
+    ["auth_token_cookie: abcd1234, password: 'PRIVATE1',api_key: 'PRIVATE2'", "auth_token_cookie: [secret], password: '[secret]',api_key: '[secret]'"],
+    ['Authorization: Bearer abcd1234ef password: "PRIVATE1",token="PRIVATE2"', 'Authorization: [secret] password: "[secret]",token="[secret]"'],
+    ['Authorization: Bearer abcd1234ef "password":"PRIVATE1","token":"PRIVATE2"', 'Authorization: [secret] "password":"[secret]","token":"[secret]"'],
+    ['token-authorization: PRIVATE1 password="PRIVATE2",token="PRIVATE3"', 'token-authorization: [secret] password="[secret]",token="[secret]"'],
+    ["Authorization:\nPRIVATE1.. token: PRIVATE2..,token: PRIVATE3..", "Authorization:\n[secret] token: [secret],token: [secret]"],
+    ['DB_PASSWORD:\n\n\n\nmy_key: "token=PRIVATE11, PRIVATE22"', 'DB_PASSWORD:\n\n\n\n[secret] "[secret]"'],
+    ["**token-authorization**: ApiKey PRIVATEab1", "**token-authorization**: [secret]"], ["**token-authorization:** ApiKey PRIVATEab1", "**token-authorization:** [secret]"], ["token-authorization: ApiKey PRIV1", "token-authorization: [secret]"],
+    ["**auth_token_cookie:** a=PRIVATE1; b=PRIVATE2", "**auth_token_cookie:** [secret]"],
+    ["Cookie: `PRIVATE1`\nAuthorization: PRIV1\nIt ran `x --token PRIV1`", "Cookie: `[secret]`\nAuthorization: [secret]\nIt ran `x --token [secret]`"], ['{"Cookie":"PRIVATE1","token":"PRIVATE2"}', '{"Cookie":"[secret]","token":"[secret]"}'],
+    ["He wrote `auth_token_cookie: a=PRIVATE1; b=PRIVATE2` and step 3 failed", "He wrote `auth_token_cookie: [secret]` and step 3 failed"],
+    ["token-authorization: PRIVATE1\nLogin works", "token-authorization: [secret]\nLogin works"],
+  ]) assert.equal(twice(text), wanted, JSON.stringify(text));
+  // A lesson goes through the filter in the command and again in Studio: it has to say the same.
+  for (const same of ["The header Authorization: [secret] must never go in a log", "Authorization = [secret] stays out of the log", "The cookie: [secret] stays for a day", "| cookie: [secret] | next cell | P2 |", "Password: [secret] is not shown", "auth_token_cookie: [secret] goes with each call"]) assert.equal(twice(same), same);
+  for (const text of ["The header Authorization: Bearer abcd1234ef must never go in a log", "Token: Bearer abcd1234ef goes there", "secrets:\n  token = `abcd1234`\nThen it works", "password: hunter ghp_abcdefghijklmnop1234", "https://ana:hunter22@example.com/x", 'cookie: a=1"x=1"b=2"']) twice(text);
+  for (const text of ["token:", "token=token", "password:x,", "authorization:", "authorization:Bearer ", "cookie:", "cookie:a=", "password: show ghp_abcdefghijkl "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
+});
+
 test("a secret far after its name in an ordinary answer does not leave this computer", async () => {
   const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), [build, review] = FLOW.steps, text = "Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE"; useFlow(mac, cleanFlow({ ...FLOW, steps: [{ ...build, approval: true }, review] }));
   let task = start(mac.root, { title: "Approved", type: "feature" }); mac.say(task, "dev", "approve"); task = move(mac.root, task); hear(mac.root, task, [text]); task = answer(mac.root, task, "Yes.", { go: "on" });
@@ -1471,7 +1493,7 @@ const PASTED = [
   ["The login, \"DB_PASSWORD\":\n\n\n\nhunter2PRIVATE", "The login, \"DB_PASSWORD\": [secret]"],
   ["Yes. The secrets:\n\n\n\nDB_PASSWORD: hunter2PRIVATE", "Yes. The secrets: [secret] [secret]"],
   ["DB_PASSWORD=\n\n\n\nAPI_KEY = hunter2PRIVATE", "DB_PASSWORD= [code left out]"],
-  ["Secrets:\n  DB_PASSWORD:\n  API_KEY: hunter2PRIVATE", "Secrets: [secret] API_KEY: [secret]"],
+  ["Secrets:\n  DB_PASSWORD:\n  API_KEY: hunter2PRIVATE", "Secrets: [secret] [secret] [secret]"],
   ["Ask maria.PRIVATE@acme.com", "Ask [email]"],
   ["/Users/PRIVATE/shop/app.php is not there", "app.php is not there"],
   ["First\n\n\nthen", "First then"],

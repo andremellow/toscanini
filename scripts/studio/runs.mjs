@@ -26,39 +26,54 @@ const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
 /** What is known to be a secret by its form, or by the name before it: `DB_PASSWORD=`, `"client_secret": "`, `**API key**: `, `--token `, `Bearer `. */
 const NAMED = /(?<![\w-])(?:[\w-]{0,60}?(?:passw(?:or)?d|passphrase|passcode|senha|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)[\w-]{0,30}|[\w-]{1,60}[-_](?:pass|pwd|key)|pwd|pass(?==))/;
 const PLAIN_WORD = /^(none|null|true|false|yes|no|missing|required|optional|empty|unknown|invalid|expired|wrong|ok)$/i;
-/** Such a name with what stands between it and its secret. */
-const BEFORE = `${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S{0,2000}(?:\\d|\\[secret))|\\s*\\|\\s*(?=\\S{0,2000}(?:\\d|\\[secret)))`;
-/** A value that is itself the name of a secret, with its own value after it: `Secrets:\n  DB_PASSWORD: ...`. */
-const NEXT = `(?!\\S{0,60}?(?:${BEFORE}|(?:authorization|cookie)["'\`*]{0,3}\\s*[:=]|(?:bearer|basic|password|passwd|passphrase|passcode|senha)\\s)|--?[\\w-]{0,40}(?:password|secret|token|key|user|u)\\s)`;
-/** A secret after its name. `not` says what is no value. */
-const afterName = (not = "") => [new RegExp(`(${BEFORE})${not}("[^"\\n]{3,300}"|'[^'\\n]{3,300}'|\`[^\`\\n]{3,300}\`|(?!\\[secret)[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi"), (all, name, value, more) => {
-  // "Password: show an error" goes on as a sentence.
+/** A name of a secret and its value. The first group is what stays. "Password: show an error" goes on as a sentence, so it has no secret. */
+const AFTER_NAME = new RegExp(`(${NAMED.source}["'\`*]{0,3}(?:\\s*[:=]["'*]{0,3}\\s*|\\s+is\\s+(?=\\S{0,2000}\\d)|\\s*\\|\\s*(?=\\S{0,2000}\\d))["']?)((?<=")[^"\\n]{3,300}(?=")|(?<=')[^'\\n]{3,300}(?=')|\`[^\`\\n]{3,300}\`|(?!${TAKEN_OUT.source})[^\\s"'\`,;&]{3,})(?=([ \\t]+[a-z])?)`, "gi");
+const isSentence = ([, name, value, more]) => {
   const word = value.replace(/[.!?]+$/, "");
-  return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word)) ? all : `${name}${/^["']/.test(value) ? `${value[0]}[secret]${value[0]}` : "[secret]"}`;
-}];
+  return PLAIN_WORD.test(word) || (more && !name.includes("_") && /:["'*]{0,3}\s+$/.test(name) && /^[A-Z]?[a-z]+$/.test(word)) || (/tokens\W*$/i.test(name) && /^[\d.,]+k?$/.test(word));
+};
+/** Each one says where a secret is, and its first group is what stays before it. The order does not matter: all of them look at the same text. */
 const SECRETS = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|$)/g, "[secret]"],
-  [/(?<![\w-])(?:sk|pk|rk|gh[pousr]|github_pat|glpat|npm|xox[abprs]|hf|whsec|GOCSPX)[-_][-\w]{10,}|\bA[KS]IA[0-9A-Z]{12,}|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]+(\.[\w-]+)?/g, "[secret]"],
-  // First what comes after the last of some names in a row. Then, after all the others, also a name in the place of a value: it can be the secret.
-  afterName(NEXT),
-  [/(\b(?:(?:proxy-)?authorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`*]{0,3}){1,3})(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*(?:\d|\[secret))[^\s"'`,]{6,}|[^\s"'`,]{16,})/gi, "$1[secret]"],
-  [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{1,100}=[^\n"'`]*/gi, "$1[secret]"],
-  [/(\b(?:bearer|basic)\s+)(?=[^\s"'`,]*\d|[^\s"'`,]{16})[^\s"'`,]{8,}/gi, "$1[secret]"],
-  [/((?<!\S)--?[\w-]{0,40}(?:password|secret|token|key)\s+)(?=\S*\d)[^\s"'`]{6,}/gi, "$1[secret]"],
-  [/((?<!\S)(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g, "$1[secret]"],
-  [/(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g, "$1[secret]"],
-  [/(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi, "$1[secret]"],
-  // The first rule can take one word of a cookie or an authorization before the two rules for them see it. What it left goes here.
-  [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{0,100}?\[secret\][^\n"'`]*/gi, "$1[secret]"],
-  [/(\bauthorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*)\[secret\][ \t]+[^\s"'`,]{4,}/gi, "$1[secret]"],
-  afterName(),
-  // Data of people, as far as it has a form. A name has none.
+  AFTER_NAME,
+  /-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|$)/g,
+  /(?<![\w-])(?:sk|pk|rk|gh[pousr]|github_pat|glpat|npm|xox[abprs]|hf|whsec|GOCSPX)[-_][-\w]{10,}|\bA[KS]IA[0-9A-Z]{12,}|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]+)?/g,
+  /(\bauthorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*["'`]?)(?:(?:bearer|basic|token|digest|negotiate|api-?key)\s+[^\s"'`,]{4,}|(?:[\w-]{1,30}\s+)?(?=[^\s"'`,]*\d)[^\s"'`,]{4,}|[^\s"'`,]{16,})/gi,
+  /((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*["'`]?)(?:[^\s=]{1,100}=[^\n"'`]*|(?=[^\s"'`,]{0,2000}\d)[^\s"'`,]{4,})/gi,
+  /(\b(?:bearer|basic)\s+)(?=[^\s"'`,]*\d|[^\s"'`,]{16})[^\s"'`,]{8,}/gi,
+  /((?<![\w-])--?[\w-]{0,40}(?:password|secret|token|key)\s+)(?=\S*\d)[^\s"'`]{4,}/gi,
+  /((?<![\w-])(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g,
+  /(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g,
+  /(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi,
+  // Long, with capitals, small letters and numbers mixed: no word and no Git id is like that.
+  /(?<![\w/.+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{28,}(?![\w/.])/g,
+];
+/** Where the secrets of a text are, as `[from, to]`. A value can be the name of the next secret, so it goes on from the start of the value. In a
+    long one from near its end: what is before is hidden already, and no name is that long. */
+const secretsIn = (text) => SECRETS.flatMap((rule) => {
+  const found = [];
+  for (let at = 0, match; (rule.lastIndex = at, match = rule.exec(text)); ) {
+    const to = match.index + match[0].length, from = match.index + (match[1]?.length ?? 0);
+    if (rule !== AFTER_NAME || !isSentence(match)) found.push([from, to]);
+    at = Math.max(match[1] ? from : to, to - 200);
+  }
+  return found;
+});
+/** Data of people, as far as it has a form. A name has none. */
+const PEOPLE = [
   [/(?<![\w.+-])[\w.+-]{1,64}@[a-z0-9-]{1,60}(?:\.[a-z0-9-]{1,60}){0,5}\.[a-z]{2,20}(?![\w-])/gi, "[email]"],
   [/(?<![\w.-])(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}-\d{2}-\d{4}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\+\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]?\d{3,5}[ .-]?\d{4})(?![\w-])/g, "[number]"],
-  // Long, with capitals, small letters and numbers mixed: no word and no Git id is like that.
-  [/(?<![\w/.+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])[\w+=-]{28,}(?![\w/.])/g, "[secret]"],
 ];
-export const withoutSecrets = (text) => SECRETS.reduce((left, [secret, instead]) => left.replace(secret, instead), text);
+/** A text without its secrets and the data of people. Secrets that overlap or touch become one. It looks again until nothing changes, so that a
+    text that comes here twice stays the same. */
+export function withoutSecrets(text) {
+  let left = "", end = 0;
+  for (const [from, to] of secretsIn(text).sort(([a], [b]) => a - b)) {
+    if (from > end || !left) left += `${text.slice(end, from)}[secret]`;
+    end = Math.max(end, to);
+  }
+  left = PEOPLE.reduce((rest, [data, instead]) => rest.replace(data, instead), left + text.slice(end));
+  return left === text ? text : withoutSecrets(left);
+}
 /** An address without who enters, and without what looks like a secret in it. The rest stays: it can be all that tells one comment from another. */
 export function plainLink(link) {
   if (!link) return "";
