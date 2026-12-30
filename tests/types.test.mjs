@@ -404,8 +404,9 @@ test("types 41: a lesson from a task goes to the agent of the flow of its type, 
   assert.match(briefOf(here.root, prod.record(), "dev"), /Look for the cause first\./);
   assert.doesNotMatch(briefOf(here.root, feature.record(), "dev"), /Look for the cause first\./);
   // A problem that got through says it with the name of the subagent too.
-  here.ok(here.root, "history", "missed", record().id, "--title", "It broke again", "--why", "Nobody looked", "--agent", "toscanini-bug-fix--rev=did not run it", "--proposed", "bug-fix--rev=Run it.");
+  here.ok(here.root, "history", "missed", record().id, "--title", "It broke again", "--why", "Nobody looked", "--agent", "toscanini-bug-fix--rev=did not run it", "--proposed", "bug-fix--rev=Run it.", "--proposed", "Always use npm test --dev=true");
   assert.deepEqual(here.studio((store) => store.suggestions().filter(({ text }) => text === "Run it.").map(({ type, agent }) => [type, agent])), [["bug-fix", "rev"]]);
+  assert.equal(here.studio((store) => store.suggestions().length), 2, "a text with -- and = in it is only a note");
 });
 
 test("types 44: a machine in the cloud with a key and no Studio runs the flow of the type from the repository", () => {

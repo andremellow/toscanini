@@ -452,7 +452,7 @@ export async function historyCommand(args) {
       if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history${away ? "" : ` --project "${project.name}"`}`);
       const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
       // The record does not say how the agents of a flow for some types are called, so what is before their id is taken away.
-      const named = (item) => { const at = item.indexOf("="); const id = idFrom(item.slice(0, at)); return { at, id: agents.has(id) ? id : id.replace(/^.*?--/, "") }; };
+      const named = (item) => { const at = item.indexOf("="), id = idFrom(item.slice(0, at)); return { at, id: agents.has(id) ? id : id.replace(/^[a-z0-9][a-z0-9-]*?--/, "") }; };
       const missed = values.agent.map((item) => {
         const { at, id } = named(item);
         if (at < 1 || !agents.has(id)) throw new Error(`--agent needs "<id>=<why>", and the agents of this task are: ${[...agents.keys()].join(", ")}`);
