@@ -12,13 +12,19 @@ import { stateOf, studioConfig, studioProject } from "./studio.mjs";
 /** The home of this Studio. A server can have another one than the command line. */
 const homeOf = (store) => dirname(store.database);
 
-/** Where the repository of a folder came from, and the folder inside it. The ways to write one address are the same address. */
+/** Where the repository of a folder came from, and the folder inside it. The ways to write one address are the same address. When that is not
+    certain they are two: a project too many shows and can be taken out, and one mixed with another gets the flow of a stranger. */
 export function originOf(folder) {
   const url = git(folder, ["config", "--get", "remote.origin.url"])?.trim(), place = git(folder, ["rev-parse", "--show-prefix"])?.trim();
   if (!url || place === undefined) return "";
-  const web = /^[a-z+]+:\/\/(?:[^@/]*@)?([^:/]+)(?::\d+)?\/(.+)$/i.exec(url) ?? /^(?:[^@/]+@)?([^:/]{2,}):(?!\/\/)\/?(.+)$/.exec(url);
-  const from = web ? `${web[1]}/${web[2]}`.toLowerCase() : url.includes("://") ? url : resolve(git(folder, ["rev-parse", "--show-toplevel"])?.trim() ?? folder, url);
-  return `${from.replace(/\/+$/, "").replace(/\.git$/, "")} ${place}`;
+  const clean = (path) => path.replace(/\/+$/, "").replace(/\.git$/, "");
+  const web = /^([a-z+]+):\/\/(?:([^@/]*)@)?([^:/]+)(?::(\d+))?\/(.+)$/i.exec(url), short = web ? null : /^(?:([^@/]+)@)?([^:/]{2,}):(?!\/\/)\/?(.+)$/.exec(url);
+  if (!web && !short) return `${clean(url.includes("://") ? url : resolve(git(folder, ["rev-parse", "--show-toplevel"])?.trim() ?? folder, url))} ${place}`;
+  const [scheme, user = "", name, port, path] = web ? [web[1].toLowerCase(), ...web.slice(2)] : ["ssh", short[1], short[2], undefined, short[3]];
+  const host = name.toLowerCase(), github = host === "github.com", usual = { ssh: "22", "git+ssh": "22", "ssh+git": "22", https: "443", http: "80", git: "9418" }[scheme];
+  // Over ssh, a path can start at the home of the user, so another user can be another repository. Only GitHub is known to ignore case.
+  const who = github || ["https", "http", "git"].includes(scheme) || ["", "git"].includes(user) ? "" : `${user}@`;
+  return `${who}${host}${port && port !== usual ? `:${port}` : ""}/${clean(github ? path.toLowerCase() : path)} ${place}`;
 }
 
 /** Where both sides say the same, also when only Studio knows who of the team is in it, the next change in Studio is what is new. */
