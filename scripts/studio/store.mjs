@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyChanges, apart, dress, dressProject, mapAgents, personOf, whole } from "./changes.mjs";
+import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyPlaces, whole } from "./changes.mjs";
 import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
@@ -242,9 +242,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     if (!saved) throw new NotFound("Unknown project");
     const project = cleanProject(saved.body);
     // A flow made only for this project is the project's flow: there is no other version to follow or to differ from.
-    const flow = records.get("flow", project.flow);
-    if (flow?.body.project === id) Object.assign(project, { base: bareFlow(readFlow(project.flow, members)), changes: NO_CHANGES });
-    return dressProject({ id, rev: revOf(saved.rev, saved.body), path: records.get("folder", id)?.body.path ?? "", ...project }, members);
+    for (const place of [project, ...(project.others ?? [])]) if (records.get("flow", place.flow)?.body.project === id) Object.assign(place, { base: bareFlow(readFlow(place.flow, members)), changes: NO_CHANGES });
+    return dressProject({ id, rev: revOf(saved.rev, saved.body), path: records.get("folder", id)?.body.path ?? "", ...tidyPlaces(project) }, members);
   }
   function writeProject(id, value) {
     records.put("project", id, cleanProject(value));
@@ -278,7 +277,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   function share(id) {
     const flow = readFlow(id), owner = flow.project && records.get("project", flow.project) ? readProject(flow.project) : null;
     if (!flow.project) return flow;
-    if (owner?.flow === id) writeProject(owner.id, owner);
+    if (owner && follows(owner, id)) writeProject(owner.id, owner);
     return writeFlow(id, bareFlow(flow), flow.rev + 1);
   }
   /** The id of the flow in Studio that says what the one of `folder` says. Without one it comes in, only for this project, in place of the last
@@ -291,7 +290,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       const last = note.runs[folder], old = Object.hasOwn(note.came, last ?? "") && records.get("flow", last)?.body.project === project ? readFlow(last, members) : null;
       // The mark of what is saved comes first, for somebody of the team can have changed since, and then the one of what the repository said.
       const [saved, said = saved] = old ? note.came[last].split(" ") : [];
-      const free = old && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => body.flow === last) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== folder && existsSync(other));
+      const free = old && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => follows(body, last)) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== folder && existsSync(other));
       const came = mapAgents(given, (agent) => inTeam(agent, members));
       // The mark `around` says that what the old one ran before and after a step was taken away, as in saveFlow.
       ({ id } = writeFlow(free ? last : freeId("flow", given.name), free && old.around ? { ...came, around: true } : came, free ? old.rev + 1 : 1, project));
@@ -340,9 +339,12 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     usualFlow,
     /** The flow a project really runs, to hand to its agents: the one it follows, with what the project changes, and all that
         each teammate brings. `lessons` is what they learned that counts here; with no `project`, it counts everywhere. */
-    projectFlow(id) {
-      const project = readProject(id), members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
-      return mapAgents(applyChanges(project.base, project.changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) }));
+    projectFlow(id) { return this.projectFlows(id)[0].flow; },
+    /** The same for each of its flows, `{ types, flow }`: the main one first, and then the others with the types of work they serve. `project` is
+        one that is not saved yet. */
+    projectFlows(id, project = readProject(id)) {
+      const members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
+      return placesOf(project).map(({ types, base, changes }) => ({ types, flow: mapAgents(applyChanges(base, changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) })) }));
     },
     projectAt(path) { const id = at(path); return id ? readProject(id) : null; },
     /** Puts the project of a folder in Studio, or returns it when it is already there. */
@@ -367,7 +369,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     }),
     removeFlow(id) {
       together(() => {
-        const flow = readFlow(id), users = this.projects().items.filter((project) => project.flow === id);
+        const flow = readFlow(id), users = this.projects().items.filter((project) => follows(project, id));
         if (users.length) throw new Error(`${users.map((project) => project.name).join(", ")} still follows this flow`);
         if (!flow.project && sharedFlows().length === 1) throw new Error("Keep at least one flow");
         dropFlow(id);
@@ -443,15 +445,17 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (at(value.path)) throw new Error("This folder is already in Studio");
       const flow = readFlow(value.flow ?? usualFlow());
       canFollow(flow, "");
-      return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
+      return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES, others: undefined });
     }),
     saveProject: (id, sent, rev, sides = false) => together(() => {
-      const current = readProject(id), given = { ...sent, out: takenOut(current, sent) }, marked = current.around || current.base.around;
+      // A page from before says nothing of the other flows, so they stay, for the types that are left.
+      const current = readProject(id), given = { ...sent, out: takenOut(current, sent), others: sent.others ?? current.others }, marked = current.around || current.base.around;
       const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);
-      canFollow(readFlow(value.flow), id);
-      return writeProject(id, { ...value, path: current.path });
+      const next = cleanProject(value);
+      for (const { flow } of placesOf(next)) canFollow(readFlow(flow), id);
+      return writeProject(id, { ...next, path: current.path });
     }),
     removeProject(id) {
       together(() => {
@@ -483,11 +487,14 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       together(() => {
         const members = [readMember(id)], leave = (agent) => (agent.member === id ? apart(agent, members) : agent), used = (agents) => agents.some((agent) => agent.member === id);
         for (const flow of this.flows().items) if (used(agentsOf(flow))) writeFlow(flow.id, mapAgents(flow, leave), flow.rev + 1, flow.project);
-        for (const project of this.projects().items) {
-          const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
-          if (!used([...agentsOf(base), ...now])) continue;
+        const without = ({ base, changes, ...place }) => {
+          const now = agentsOf(applyChanges(base, changes));
           const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, before, after, ...own } = leave(all); return { ...change, ...own }; };
-          writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
+          return used([...agentsOf(base), ...now]) ? { ...place, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } } : { ...place, base, changes };
+        };
+        for (const project of this.projects().items) {
+          const next = { ...without(project), ...(project.others ? { others: project.others.map(without) } : {}) };
+          if (!same(cleanProject(next), cleanProject(project))) writeProject(project.id, next);
         }
         for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);
         records.remove("member", id);

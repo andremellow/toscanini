@@ -28,6 +28,38 @@ export function applyChanges(base, changes) {
   return { ...base, steps: steps.filter(wanted), bench };
 }
 
+// A project has one main flow, in `flow`, `base` and `changes`, and each entry of `others` is another flow with the same three and the
+// `types` of work it serves. Every type that is in none of them uses the main one, so a type always has one flow. The types are the ones
+// of the main flow.
+
+/** The flows of a project, the main one first, each with the types of work that use it now. */
+export function placesOf({ flow, base, changes, types, others = [] }) {
+  const other = new Set(others.flatMap((place) => place.types));
+  return [{ types: (base.types ?? []).map(({ id }) => id).filter((id) => (!types || types.includes(id)) && !other.has(id)), flow, base, changes }, ...others];
+}
+/** Whether the project uses this flow, for all its types or for some. */
+export const follows = ({ flow, others = [] }, id) => flow === id || others.some((place) => place.flow === id);
+/** The one that a task of this type runs. */
+export const placeFor = (project, type) => placesOf(project).find((place, at) => at && place.types.includes(type)) ?? placesOf(project)[0];
+/** The project with what changed in the place that follows this flow. Only `base` and `changes` are taken: the types of a place are no choice of the project. */
+export function withPlace(project, flow, { base, changes }) {
+  if (project.flow === flow) return { ...project, base, changes };
+  return { ...project, others: (project.others ?? []).map((place) => (place.flow === flow ? { ...place, base, changes } : place)) };
+}
+/** Others in their only form: each type once, where it comes first, none that is off or that the main flow does not have, and each flow once,
+    as `keyOf` tells them apart, with what the first one says. One with the flow of the main place, `main`, or without types, goes away. */
+export function tidyOthers(others, { order, types, main }, keyOf) {
+  const on = order.filter((id) => !types || types.includes(id)), taken = new Set(), kept = new Map();
+  for (const other of others) {
+    const own = [...new Set(other.types)].filter((id) => on.includes(id) && !taken.has(id)), key = keyOf(other);
+    for (const id of own) taken.add(id);
+    if (own.length && key !== main) kept.set(key, { ...(kept.get(key) ?? other), types: [...(kept.get(key)?.types ?? []), ...own] });
+  }
+  return [...kept.values()].map((other) => ({ ...other, types: on.filter((id) => other.types.includes(id)) })).sort((a, b) => on.indexOf(a.types[0]) - on.indexOf(b.types[0]));
+}
+/** To use after each choice of the person. A project that never had another flow stays as it is, and so does a text so old that its flow has no types. */
+export const tidyPlaces = (project) => (project.others && project.base.types ? { ...project, others: tidyOthers(project.others, { order: project.base.types.map(({ id }) => id), types: project.types, main: project.flow }, ({ flow }) => flow) } : project);
+
 export const mapAgents = (flow, change) => ({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(change) })), bench: flow.bench.map(change) });
 
 // An agent follows as many skills as the person wants. `for` says when each one counts: "" is always, a technology is only
@@ -98,8 +130,8 @@ export function dress(flow, members) {
   return mapAgents(flow, (agent) => latest(agent, members));
 }
 export function dressProject(project, members) {
-  const { base, changes } = project;
-  return { ...project, base: dress(base, members), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([id, change]) => [id, latest(change, members)])), added: changes.added.map((agent) => latest(agent, members)) } };
+  const dressed = ({ base, changes, ...rest }) => ({ ...rest, base: dress(base, members), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([id, change]) => [id, latest(change, members)])), added: changes.added.map((agent) => latest(agent, members)) } });
+  return { ...dressed(project), ...(project.others ? { others: project.others.map(dressed) } : {}) };
 }
 /** All an agent follows: what the person brings, then what only counts here. */
 export function whole(agent, members) {

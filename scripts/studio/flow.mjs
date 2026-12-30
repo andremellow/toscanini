@@ -1,6 +1,7 @@
 // The shape of a flow on disk, and the checks every flow passes before it is written.
 
 import { createHash } from "node:crypto";
+import { tidyPlaces } from "./changes.mjs";
 
 const KINDS = ["spec", "plan", "build", "review", "qa", "custom"];
 const LEVELS = ["block", "warn", "off"];
@@ -208,19 +209,24 @@ function cleanLayout(value) {
     bench: ids(value.bench, "bench"), seen: list(value.seen, "agents seen", 5000).map((one) => id(one, "agents seen")),
   };
 }
-/** A project as it is kept: its name, technologies and types of work, the flow it follows as it was then, and what it changes there. */
+/** A flow that a project follows: its id, the text it had then, and what the project changes there. */
+function cleanFollowed(value) {
+  const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
+  if (agents.length > LIMIT.agents) throw new Error(`A project can change at most ${LIMIT.agents} agents`);
+  const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
+  return { flow: id(value.flow, "flow"), base, changes: { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) } };
+}
+/** A project as it is kept: its name, technologies and types of work, the flow it follows as it was then, and what it changes there. The same
+    for each other flow it has, with its types of work. Once `others` is there it is always sent, also empty, as with `out`. */
 export function cleanProject(value) {
   if (typeof value.name !== "string" || !value.name.trim() || value.name.length > 200) throw new Error("The project needs a name");
   const cleanAreas = (given) => list(given ?? [], "folders").map((area) => { if (!isId(area.technology)) throw new Error("Unknown technology"); return { dir: text(String(area.dir), "folder", 1000), technology: area.technology }; });
   const areas = cleanAreas(value.areas);
   const types = value.types ?? null;
   if (types !== null && !(Array.isArray(types) && types.length <= LIMIT.agents && types.every(isId))) throw new Error("Unknown type of work");
-  const changes = value.changes ?? {}, base = cleanFlow(value.base), agents = Object.entries(changes.agents ?? {});
-  if (agents.length > LIMIT.agents) throw new Error(`A project can change at most ${LIMIT.agents} agents`);
-  const current = (agent) => ({ ...agent, ...(agent.onReject ? { onReject: rejectFrom(agent.onReject, base.steps) } : {}) });
-  const cleaned = { agents: Object.fromEntries(agents.map(([name, agent]) => [id(name, "agent id"), cleanPart(current(agent))])), added: list(changes.added ?? [], "added agents").map((agent) => cleanAgent(current(agent))), ...(changes.layout ? { layout: cleanLayout(changes.layout) } : {}) };
-  const own = [...Object.values(cleaned.agents), ...cleaned.added, ...(cleaned.layout?.steps ?? [])].some(hasSides);
-  return { name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), ...(value.out ? { out: { areas: cleanAreas(value.out.areas), tests: cleanTests(value.out.tests ?? []) } } : {}), types, flow: id(value.flow, "flow"), base, changes: cleaned, ...(value.around === true || own ? { around: true } : {}) };
+  const { flow, base, changes } = cleanFollowed(value), own = [...Object.values(changes.agents), ...changes.added, ...(changes.layout?.steps ?? [])].some(hasSides);
+  const others = value.others && list(value.others, "flows for types of work", 40).map((other) => ({ types: list(other?.types, "types of work").map((type) => id(type, "type of work")), ...cleanFollowed(other) }));
+  return tidyPlaces({ name: value.name.trim(), areas, ...(value.tests ? { tests: cleanTests(value.tests) } : {}), ...(value.out ? { out: { areas: cleanAreas(value.out.areas), tests: cleanTests(value.out.tests ?? []) } } : {}), types, flow, base, changes, ...(others ? { others } : {}), ...(value.around === true || own ? { around: true } : {}) });
 }
 
 /** A version from before `around` saves a flow or a project without what comes before and after its agents and steps. The shared copy
@@ -233,6 +239,8 @@ export function keepAround(kind, mine, arrived) {
   // Who knows about tests always sends them, also when none is left.
   if (kind === "project" && mine.tests && !arrived.tests) arrived = { ...arrived, tests: mine.tests };
   if (kind === "project" && mine.out && !arrived.out) arrived = { ...arrived, out: mine.out };
+  // By the rules of today: that version can have turned a type off, or gone to another main flow.
+  if (kind === "project" && mine.others && !arrived.others) arrived = tidyPlaces({ ...arrived, others: mine.others });
   // In another flow, a step or an agent with the same id is not the same one.
   if (kind !== "project" || arrived.flow !== mine.flow) return arrived;
   // `base` is another version of the flow when the project took a new one, and then it is not the one from here.
