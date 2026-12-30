@@ -10,7 +10,7 @@ import { inTurn } from "../flow/render.mjs";
 import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
 import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { ASKED, DOING, goodLinks, linkName, plain, refOf, runFrom } from "./runs.mjs";
+import { ASKED, DOING, goodLinks, linkName, plain, plainLine, refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -57,10 +57,10 @@ function checked(task) {
 }
 
 /** Each time the task was in a step, in order: who ran, what they said, how long it took and where the task went from there. For the page of
-    this computer the sentences are whole. With `leaves`, for what is kept and sent, each text that somebody wrote went through `plain` before it
+    this computer the sentences are whole. With `leaves`, for what is kept and sent, each text that somebody wrote went through `plainLine` before it
     was in any sentence. The words that Toscanini puts around it never do, because a page finds an agent by them. */
 function visitsOf(task, now = Date.now(), leaves = false) {
-  const free = leaves ? plain : asIs, whyOf = ({ why, kept }) => String(leaves ? kept ?? plain(why) : why), reasonIn = (list, id) => { const one = list?.find(({ agent }) => agent === id); return one?.why ? whyOf(one) : ""; };
+  const free = leaves ? plainLine : asIs, whyOf = ({ why, kept }) => String(leaves ? kept ?? plain(why) : why), reasonIn = (list, id) => { const one = list?.find(({ agent }) => agent === id); return one?.why ? whyOf(one) : ""; };
   let start = time(task.started);
   const told = new Set();
   const visit = (step, results, joined, out, end, state, more = {}) => {
@@ -139,7 +139,7 @@ const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
   started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), ...workedIn(visits),
 });
-const detailOf = (project, task, now, leaves) => { const visits = visitsOf(task, now, leaves); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you", leaves ? plain : asIs), ...(leaves ? task.keptNotes ?? (task.notes ?? []).map((note) => plain(note)) : task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+const detailOf = (project, task, now, leaves) => { const visits = visitsOf(task, now, leaves); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you", leaves ? plainLine : asIs), ...(leaves ? task.keptNotes ?? (task.notes ?? []).map((note) => plain(note)) : task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
 
 /** What is kept in Studio and sent, from a record of this computer. */
 const keptOf = (project, task, now) => runFrom(detailOf(project, task, now, true));

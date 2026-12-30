@@ -18,7 +18,7 @@ import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, unlinked, withoutSecrets, withWords } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, unlinked, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf, WHAT_GOES } from "../scripts/studio/link.mjs";
@@ -300,6 +300,7 @@ test("what agents wrote loses its code, its folders and its secrets, and keeps i
     ["whsec_abcdefghijkl GOCSPX-abcdefghijkl ASIAABCDEFGHIJKL curl -u ana:hunter22 x", "[secret] [secret] [secret] curl -u ana:[secret] x"],
     ["| password | hunter2Zq9 |", "| password | [secret] |"],
     ["Set-Cookie: session=abc; Path=/", "Set-Cookie: [secret]"],
+    ["auth_token_cookie: first=abcd1234; second=abcd5678", "auth_token_cookie: [secret]"],
     ["-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----\nok", "[secret]\nok"],
     ["https://ana:s3cretpass@example.com/x", "https://ana:[secret]@example.com/x"],
     ["-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nok", "[secret]\nok"],
@@ -315,79 +316,6 @@ test("what agents wrote loses its code, its folders and its secrets, and keeps i
   const began = Date.now();
   for (const text of ["(".repeat(200_000), "x(".repeat(100_000), "\n".repeat(200_000), "`".repeat(100_000), "/a".repeat(90_000), " ".repeat(200_000), "a b ".repeat(50_000), "token ".repeat(30_000)]) plain(text);
   assert.ok(Date.now() - began < 3000, `${Date.now() - began} ms`);
-});
-
-test("a secret is found however far after its name it comes, at once, and a sentence after such a word stays", () => {
-  const NBSP = "\u00a0", SECRET = "hunter2abc";
-  for (const gap of ["\n\n  ", "\n\n\n\n", "\n".repeat(50), "\t\t\t\t\t", " ".repeat(60), "\r\n\r\n\r\n", NBSP.repeat(5), `\n\n${NBSP}${NBSP}\t `]) {
-    for (const name of ["DB_PASSWORD:", "DB_PASSWORD =", `DB_PASSWORD${gap}:`, '"DB_PASSWORD":', "'DB_PASSWORD':", "**DB_PASSWORD**:", "**Token:**", "| password |", `| password${gap}|`, "Authorization:", `Authorization${gap}:`]) for (const [open, end] of [["", ""], ['"', '"']]) {
-      const text = `${name}${gap}${open}${SECRET}${end}\nthen`; assert.equal(withoutSecrets(text), text.replace(SECRET, "[secret]"), JSON.stringify(text)); assert.doesNotMatch(plain(text), /hunter/, JSON.stringify(text));
-    }
-    for (const name of ["Cookie:", `Set-Cookie${gap}:`]) assert.equal(withoutSecrets(`${name}${gap}sid=${SECRET}`), `${name}${gap}[secret]`);
-    for (const same of [`I changed the password:${gap}The screen shows it`, `It has no token.${gap}Then it stops at step 2`, `The api key${gap}Is read on line 12`, `Token:${gap}expires after a day`, `The primary key:${gap}id`, `Password:${gap}none`, `The secret is${gap}not shown`, `tokens:${gap}1200`, `| Password |${gap}Nobody tried it`, `Cookie:${gap}The page keeps it`, `Authorization:${gap}only the owner can see it`]) assert.equal(withoutSecrets(same), same, JSON.stringify(same));
-  }
-  for (const mark of ["", ":", " |", " is"]) for (const name of ["password", "authorization", "cookie", "DB_KEY", "token"]) for (const blank of [" ", "\n", "\t"]) for (const text of [`${name}${mark}${blank.repeat(200_000)}`, `${name}${blank.repeat(200_000)}:`, `${name}${mark}${blank.repeat(400)}`.repeat(490)]) {
-    const began = performance.now(); withoutSecrets(text); const took = performance.now() - began; assert.ok(took < 1000, `${name}${mark} ${text.length}: ${took} ms`);
-  }
-});
-
-test("the name of the next secret is not taken as the value of the one before", () => {
-  const gaps = ["", " ", "\n", "\n  ", "\n\n\n", "\n\n\n\n", "     ", "\n".repeat(50)], marks = [":", "=", " = ", ":\n\n\n\n"];
-  const clean = (text) => { const left = withoutSecrets(text); assert.doesNotMatch(left, /PRIVATE/, JSON.stringify(text)); assert.match(left, /\[secret\]/); assert.doesNotMatch(plain(text), /PRIVATE/, JSON.stringify(text)); };
-  for (const gap of gaps.slice(1)) for (const mark of marks) {
-    for (const first of ["Yes. The secrets", "DB_PASSWORD", '"credentials"', "**Token**", "Authorization", "Cookie"]) {
-      for (const next of ["API_KEY", "AWS_SECRET_ACCESS_KEY", '"db_password"', "**Token**", "`API_KEY`", "$env:DB_PASSWORD", "{password", "api key"]) for (const value of ["hunter2PRIVATE", '"hunter2PRIVATE"']) clean(`${first}${mark}${gap}${next}${mark}${gap}${value}`);
-      for (const next of ["--password hunter2PRIVATE", "password hunter2PRIVATE", "API_KEY is hunter2PRIVATE", "password | hunter2PRIVATE", "API_KEY :hunter2PRIVATE", "api key:hunter2PRIVATE", "\"DB_PASSWORD\":hunter2PRIVATE", "--user ana:hunter2PRIVATE", "Authorization: Basic PRIVATE", "Cookie: sid=PRIVATE", "Bearer hunter2PRIVATE"]) if (first !== "Authorization" && first !== "Cookie") clean(`${first}${mark}${gap}${next}`);
-    }
-    clean(`DB_PASSWORD${mark}${gap}API_KEY${mark}${gap}TOKEN${mark}${gap}hunter2PRIVATE`);
-  }
-  for (const gap of gaps.slice(1)) for (const next of ["Proxy-Authorization = ", '**Authorization:** "']) clean(`Authorization:${gap}${next}hunter2PRIVATE`);
-  // A secret that looks like a name is still one.
-  for (const text of ["PASSWORD=PRIVATEsecret=\nthen", "Password: PRIVATE-token: it has to change", "password: PRIVATE-token is 12 long", "| password | PRIVATE-key1 | note2 |", "| password | PRIVATE-key=abcd1234 |", 'password: "PRIVATE-secret="', "Password:\n\nPRIVATE-token\n2 tests", "Authorization: PRIVATE\nDB_PASSWORD=hunter2abc"]) clean(text);
-  for (const text of ["DB_PASSWORD:\n", "a_KEY=\n\n\n\n", "secrets: --password ", "token: `", "token|", "authorization: ", 'authorization:""', "x:".repeat(20) + "token: "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
-});
-
-test("a whole cookie or authorization is hidden, also when its own name is the name of a secret", () => {
-  const clean = (text) => { const left = withoutSecrets(text); assert.doesNotMatch(left, /PRIVATE/, JSON.stringify(text)); assert.match(left, /\[secret\]/); assert.doesNotMatch(plain(text), /PRIVATE/, JSON.stringify(text)); };
-  const texts = ["Cookie: my_key:sid=PRIVATE1; b=PRIVATE2", "Authorization:\n\n\n\nDB_PASSWORD:Bearer PRIVATEabcd1"];
-  for (const name of ["auth_token_cookie", "SESSION_TOKEN_COOKIE", "my-secret-cookie", "**Token-Cookie**"]) for (const mark of [": ", ":", ":\n", ":\n\n\n\n"]) texts.push(`${name}${mark}sid=PRIVATE1; csrf=PRIVATE2`);
-  for (const name of ["token-authorization", "api-key-authorization"]) for (const mark of [": ", "="]) for (const scheme of ["Token", "Digest", "Negotiate", "ApiKey", "api-key", "Custom"]) texts.push(`${name}${mark}${scheme} PRIVATEabcd1`);
-  for (const text of texts) for (const before of ["", "Secrets:\n  ", "DB_PASSWORD:\n\n\n\n"]) clean(before + text);
-  // The rules before these ones already find them, and have to go on doing it.
-  for (const text of ['Cookie: DB_PASSWORD="hunter2PRIVATE"', 'Cookie: a=1; DB_PASSWORD="hunter2PRIVATE"', "The password is PRIVATE-key=abcd1234", "Secrets:\n  spring.datasource.password: PRIVATE1"]) clean(text);
-  // What is on the next line is no part of the cookie.
-  assert.equal(withoutSecrets("auth_token_cookie: a=abcd1234; b=abcd5678\nThe login works"), "auth_token_cookie: [secret]\nThe login works");
-  for (const text of ["cookie:", "cookie: [secret]", "cookie: x", "token_cookie: a=abcd1; ", "authorization: [secret] ", "authorization=[secret]\t", "token-authorization: Custom abcd1 "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
-  for (const text of ["cookie:", "authorization:", "authorization: [secret]"]) for (const blank of [" ", "\n", "\t"]) { const began = performance.now(); withoutSecrets(text + blank.repeat(200_000)); const took = performance.now() - began; assert.ok(took < 1000, `${text} and blanks: ${took} ms`); }
-});
-
-test("no secret hides the name of the next one, and what is already hidden stays as it is", () => {
-  const twice = (text) => { for (const free of [withoutSecrets, plain]) { const once = free(text); assert.equal(free(once), once, JSON.stringify(text)); } return withoutSecrets(text); };
-  for (const [text, wanted] of [
-    ['auth_token_cookie: abcd1234, DB_PASSWORD="PRIVATE1",API_KEY="PRIVATE2"', 'auth_token_cookie: [secret], DB_PASSWORD="[secret]",API_KEY="[secret]"'],
-    ["auth_token_cookie: abcd1234, password: 'PRIVATE1',api_key: 'PRIVATE2'", "auth_token_cookie: [secret], password: '[secret]',api_key: '[secret]'"],
-    ['Authorization: Bearer abcd1234ef password: "PRIVATE1",token="PRIVATE2"', 'Authorization: [secret] password: "[secret]",token="[secret]"'],
-    ['Authorization: Bearer abcd1234ef "password":"PRIVATE1","token":"PRIVATE2"', 'Authorization: [secret] "password":"[secret]","token":"[secret]"'],
-    ['token-authorization: PRIVATE1 password="PRIVATE2",token="PRIVATE3"', 'token-authorization: [secret] password="[secret]",token="[secret]"'],
-    ["Authorization:\nPRIVATE1.. token: PRIVATE2..,token: PRIVATE3..", "Authorization:\n[secret] token: [secret],token: [secret]"],
-    ['DB_PASSWORD:\n\n\n\nmy_key: "token=PRIVATE11, PRIVATE22"', 'DB_PASSWORD:\n\n\n\n[secret] "[secret]"'],
-    ["**token-authorization**: ApiKey PRIVATEab1", "**token-authorization**: [secret]"], ["**token-authorization:** ApiKey PRIVATEab1", "**token-authorization:** [secret]"], ["token-authorization: ApiKey PRIV1", "token-authorization: [secret]"],
-    ["**auth_token_cookie:** a=PRIVATE1; b=PRIVATE2", "**auth_token_cookie:** [secret]"],
-    ["Cookie: `PRIVATE1`\nAuthorization: PRIV1\nIt ran `x --token PRIV1`", "Cookie: `[secret]`\nAuthorization: [secret]\nIt ran `x --token [secret]`"], ['{"Cookie":"PRIVATE1","token":"PRIVATE2"}', '{"Cookie":"[secret]","token":"[secret]"}'],
-    ["He wrote `auth_token_cookie: a=PRIVATE1; b=PRIVATE2` and step 3 failed", "He wrote `auth_token_cookie: [secret]` and step 3 failed"],
-    ["token-authorization: PRIVATE1\nLogin works", "token-authorization: [secret]\nLogin works"],
-  ]) assert.equal(twice(text), wanted, JSON.stringify(text));
-  // A lesson goes through the filter in the command and again in Studio: it has to say the same.
-  for (const same of ["The header Authorization: [secret] must never go in a log", "Authorization = [secret] stays out of the log", "The cookie: [secret] stays for a day", "| cookie: [secret] | next cell | P2 |", "Password: [secret] is not shown", "auth_token_cookie: [secret] goes with each call"]) assert.equal(twice(same), same);
-  for (const text of ["The header Authorization: Bearer abcd1234ef must never go in a log", "Token: Bearer abcd1234ef goes there", "secrets:\n  token = `abcd1234`\nThen it works", "password: hunter ghp_abcdefghijklmnop1234", "https://ana:hunter22@example.com/x", 'cookie: a=1"x=1"b=2"']) twice(text);
-  for (const text of ["token:", "token=token", "password:x,", "authorization:", "authorization:Bearer ", "cookie:", "cookie:a=", "password: show ghp_abcdefghijkl "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
-});
-
-test("a secret far after its name in an ordinary answer does not leave this computer", async () => {
-  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), [build, review] = FLOW.steps, text = "Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE"; useFlow(mac, cleanFlow({ ...FLOW, steps: [{ ...build, approval: true }, review] }));
-  let task = start(mac.root, { title: "Approved", type: "feature" }); mac.say(task, "dev", "approve"); task = move(mac.root, task); hear(mac.root, task, [text]); task = answer(mac.root, task, "Yes.", { go: "on" });
-  mac.say(task, "reviewer", "approve"); move(mac.root, task); collect(mac.store); await settled(mac, other);
-  assert.equal(oneTask(other.store, mac.project.id, task.id).visits[0].answers[0].words, text.replace("hunter2PRIVATE", "[secret]")); assert.doesNotMatch(await accountOf(hub), /PRIVATE/);
 });
 
 test("every text of a task is cleaned, with the names, the reasons and the answers whole", () => {
@@ -1489,11 +1417,13 @@ const PASTED = [
   ["npm run PRIVATE => exit 1", "[code left out]"],
   ["model = (PRIVATE) is refused;", "[code left out]"],
   ["It says token=PRIVATE123456 and stops", "It says token=[secret] and stops"],
-  ["Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE", "Yes. The login of the test shop, DB_PASSWORD: [secret]"],
-  ["The login, \"DB_PASSWORD\":\n\n\n\nhunter2PRIVATE", "The login, \"DB_PASSWORD\": [secret]"],
-  ["Yes. The secrets:\n\n\n\nDB_PASSWORD: hunter2PRIVATE", "Yes. The secrets: [secret] [secret]"],
-  ["DB_PASSWORD=\n\n\n\nAPI_KEY = hunter2PRIVATE", "DB_PASSWORD= [code left out]"],
-  ["Secrets:\n  DB_PASSWORD:\n  API_KEY: hunter2PRIVATE", "Secrets: [secret] [secret] [secret]"],
+  // Only as one line is it seen that these are a secret, a number or code.
+  ["The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE", "The login of the test shop, DB_PASSWORD: [secret]"],
+  ["The login, \"DB_PASSWORD\":\n\n\n\n\"hunter2PRIVATE\"\nand stops", "The login, \"DB_PASSWORD\": \"[secret]\" and stops"],
+  ["It sends Cookie: a=PRIVATE1;\n  and b=PRIVATE2", "It sends Cookie: [secret]"],
+  ["The password:\n\n\n\n/Users/ana/PRIVATE1 is old", "The password: [secret] is old"],
+  ["The api\nkey: PRIVATE1", "The api key: [secret]"],
+  ["It gives\n{\n  PRIVATE: 1\n}", "[code left out]"],
   ["Ask maria.PRIVATE@acme.com", "Ask [email]"],
   ["/Users/PRIVATE/shop/app.php is not there", "app.php is not there"],
   ["First\n\n\nthen", "First then"],

@@ -9,7 +9,7 @@ import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
-import { goodLinks, linkAddress, linkName, MOST_LINKS, plain, sameAddress } from "../studio/runs.mjs";
+import { goodLinks, linkAddress, linkName, MOST_LINKS, plain, plainLine, sameAddress } from "../studio/runs.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, asIs, callOf, canBlock, clause, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
@@ -294,7 +294,7 @@ const joinsNow = (task, step, facts) => joining(step, facts).filter((agent) => a
 const whyNot = (task, step, agent, facts, free) => (gone(task, agent) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts, free));
 /** Why an agent is in or out of a step. `kept` is the same sentence for History and the account, each free text in it filtered apart. It is
     there only where filtering the whole sentence, as for a task of an earlier version, would not give the same. */
-const because = (agent, tell) => { const why = tell(asIs), kept = tell(plain); return { agent, why, ...(kept === plain(why) ? {} : { kept }) }; };
+const because = (agent, tell) => { const why = tell(asIs), kept = tell(plainLine); return { agent, why, ...(kept === plain(why) ? {} : { kept }) }; };
 /** Nobody joined, so the step is passed by. Where the person left somebody out it is not: its checks and its OK still count. */
 const passedBy = (task, step, joined) => !joined.length && step.agents.length > 0 && !step.agents.some((agent) => gone(task, agent));
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
@@ -696,7 +696,7 @@ function finish(root, task) {
   if (task.moving) notes.push(() => "Files changed each time the last checks ran, so nobody knows if those checks pass with the files as they are now. The commands may write in the project themselves.");
   if (!task.git) notes.push(() => "This project is not in Git, so Toscanini could not see which files changed.");
   task.notes = notes.map((tell) => tell(asIs));
-  const kept = notes.map((tell) => tell(plain));
+  const kept = notes.map((tell) => tell(plainLine));
   if (kept.some((note, at) => note !== plain(task.notes[at]))) task.keptNotes = kept;
   write(fileOf(root, task.id, "report.md"), report(task));
   log(root, task, "toscanini", "completed", `Finished: ${task.title}`);

@@ -56,7 +56,7 @@ export function joining(step, given) {
 }
 
 /** What somebody wrote goes in a sentence in one line, and not too long. It is saved with its line breaks, because what leaves this computer
-    goes through `free`, the filter that takes code and secrets out (`plain` in ../studio/runs.mjs), which reads line by line. So each text goes
+    goes through `free`, the filter that takes code and secrets out (`plainLine` in ../studio/runs.mjs), which reads line by line. So each text goes
     through it by itself, before it is in any sentence, and the words around it never do. */
 export const asIs = (text) => String(text ?? "");
 export const clean = (text, free = asIs) => free(text).replace(/\s+/g, " ").trim().slice(0, 300).trim();
