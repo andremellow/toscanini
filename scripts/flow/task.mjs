@@ -15,7 +15,7 @@ import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, sai
 import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
-import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, decided, forgetChecks, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
+import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, decided, forgetChecks, gone, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
 
 const ROUNDS = 3;
 /** Who found what a check found. No agent can have this id. */
@@ -290,9 +290,9 @@ export const mixedWhy = (task, { agent: id, at }) => { const left = leftOut(task
 export const leftOut = (task, id) => task.left?.find(({ agent }) => agent === id);
 /** Who joins a step. Of who was left out, only one that writes code still counts: the main agent does its work. Nobody takes the place of the others. */
 const joinsNow = (task, step, facts) => joining(step, facts).filter((agent) => agent.edits || !leftOut(task, agent.id));
-const whyNot = (task, step, agent, facts) => (leftOut(task, agent.id) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts));
+const whyNot = (task, step, agent, facts) => (gone(task, agent) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts));
 /** Nobody joined, so the step is passed by. Where the person left somebody out it is not: its checks and its OK still count. */
-const passedBy = (task, step, joined) => !joined.length && step.agents.length > 0 && !step.agents.some((agent) => leftOut(task, agent.id));
+const passedBy = (task, step, joined) => !joined.length && step.agents.length > 0 && !step.agents.some((agent) => gone(task, agent));
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
 /** What is not there yet is a file only when its name ends like one: "v2.0", "Shop.Api" and "[...slug]" are folders. */

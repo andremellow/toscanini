@@ -18,7 +18,7 @@ export const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().sl
 const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits)); return at < 0 ? 0 : at; };
 /** The person left these out of the whole task (task.mjs), so they wait for no answer, and nobody asks about them or offers them. One that writes
     code still counts: the main agent does its work. */
-const gone = (task, { id }) => Boolean(task.left?.some(({ agent, edits }) => agent === id && !edits));
+export const gone = (task, { id }) => Boolean(task.left?.some(({ agent, edits }) => agent === id && !edits));
 /** Whether the person really said that the task goes on without this agent is only known when a hook heard them. */
 export const heardYes = (task, id) => Boolean(task.answers.findLast(({ without, go }) => without === id && go === "on")?.heard);
 export const decided = (task, ids, who = "the main agent says") => ([ids].flat().every((id) => heardYes(task, id)) ? "as the person decided" : `as ${who} that the person decided`);

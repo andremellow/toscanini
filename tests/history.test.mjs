@@ -1354,7 +1354,9 @@ test("where the agent itself ran after a yes for the main agent, the history say
   assert.equal(ended(false).visits[0].agents[0].why, "the main agent says that the person let it do this work too, for php: a.php");
   // What it did before the yes is its own.
   const before = ended(true, (task, at) => { task.left[0].at = at(10); }); assert.deepEqual([before.visits[0].agents[0].why, before.mixed], ["for php: a.php", false]);
-  rmSync(join(mac.file(before.id), ".."), { recursive: true });
+  // One that always joins has no other reason.
+  const always = ended(true, (task) => { task.history[0].in[0].why = "always"; }); assert.equal(always.visits[0].agents[0].why, "the person let the main agent do its work too");
+  for (const { id } of [before, always]) rmSync(join(mac.file(id), ".."), { recursive: true });
   collect(mac.store); await settled(mac, other, web);
   for (const { store } of [mac, other, web]) assert.deepEqual(allTasks(store).tasks.map(({ mixed }) => mixed), [true, true], "where the texts are");
   assert.ok(mac.store.runs().every((run) => !("mixed" in run) && faultIn("run", JSON.stringify(run)) === "" && !/person/.test(JSON.stringify(bare("run", run)))));

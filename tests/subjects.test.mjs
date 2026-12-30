@@ -679,6 +679,12 @@ test("who works in a step that ended is not named among who can be called", () =
   built(here, "SCREENS: NO - only a text."); assert.match(here.no("task", "call", "bogus", "x", "--session", "s1"), /Who can be called: look, php, swift, app, web$/m);
 });
 
+test("who works in a step that ended is not offered to who is asked later", () => {
+  const here = begun(flowOf(step("spec", [agent("clerk"), agent("php", { when: PHP })]), step("plan", [agent("architect")]), step("build", [agent("dev", { edits: true })]), step("review", [agent("swift", { ...back, when: SWIFT })])));
+  for (let n = 0; n < 3 && here.now() !== "plan"; n += 1) { if (here.task().needs === "files") here.files("relay/app/A.php"); here.work(...here.task().joined ?? []); }
+  assert.match(here.brief("architect"), /## Who else must look\n\nswift: joins when/);
+});
+
 test("an agent that writes code is still waited for after the person gave its work to the main agent", () => {
   const here = begun(flowOf(step("spec", [agent("clerk")]), step("build", [agent("dev", { edits: true }), agent("pages", { edits: true, when: SCREENS })])));
   here.says("clerk", `SCREENS: YES - a page.${OK}`); here.next(); if (here.task().needs === "files") here.files("relay/app/A.php");
