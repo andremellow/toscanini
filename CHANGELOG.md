@@ -17,6 +17,7 @@
 - History shows what runs now first, under "Running now": whether it is working or waits for you, also with a question in the middle of a step, the step and who is in it, where it runs, and when it was last heard of. History opens on it, at the step where it is. After 24 hours without news, a task that never ended goes to the others, under "Earlier", in grey.
 - On a small window, a click on a task in the list of History goes to it. Before, only a phone did.
 - With Node 24, the history of a task in the cloud arrives also through a proxy. Before, it sometimes did not, and the note said that the address could not be reached.
+- A command no longer stops with "database is locked" when it starts at the same moment as another one, or while Studio opens or closes.
 
 ## 0.11.0
 
