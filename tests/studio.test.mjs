@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { request } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -415,7 +416,7 @@ test("a big repository on GitHub comes a few files at a time, and stops when it 
 
 test("the community list and the ready-made flows only have complete skills, at a fixed version", () => {
   const data = (name) => JSON.parse(readFileSync(new URL(`../studio/data/${name}`, import.meta.url), "utf8"));
-  const { skills } = data("catalog.json"), flows = [data("small-team-flow.json"), data("default-flow.json"), ...data("community-flows.json").map(({ flow }) => flow)].map(cleanFlow), recommended = data("recommended.json"), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
+  const { checked, skills } = data("catalog.json"), flows = [data("small-team-flow.json"), data("default-flow.json"), ...data("community-flows.json").map(({ flow }) => flow)].map(cleanFlow), recommended = data("recommended.json"), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
   const known = (name) => [...model.match(new RegExp(`const ${name}: Record<string, string> = \\{([\\s\\S]*?)\\n\\};`))[1].matchAll(/([a-z]+|"[a-z-]+"): "/g)].map(([, id]) => id.replaceAll('"', ""));
   const technologies = known("TECHNOLOGIES"), topics = known("TOPICS");
   assert.equal(new Set(skills.map(({ id }) => id)).size, skills.length);
@@ -423,7 +424,8 @@ test("the community list and the ready-made flows only have complete skills, at 
     assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
     assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
     assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
-    assert.match(skill.updated, /^20\d\d-\d\d-\d\d$/, skill.id);
+    for (const day of [skill.updated, skill.checked ?? checked]) assert.match(day, /^20\d\d-\d\d-\d\d$/, skill.id);
+    assert.ok(skill.updated <= (skill.checked ?? checked), `${skill.id} changed after it was checked`);
     assert.ok(skill.files > skill.scripts && skill.inRepo >= 1, skill.id);
     assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
   }
@@ -489,6 +491,31 @@ test("a Studio without flows starts with the two ready-made ones, and whoever ha
   const after = openStore(old);
   assert.deepEqual(after.flows(), kept);
   after.close();
+});
+
+/** Another process that has the database for itself, and lets go 400 ms after it is told to start. */
+async function holding(home, work) {
+  const code = `const db = new (require("libsql"))(process.argv[1]); ${work}; console.log("ready"); setTimeout(() => process.exit(), 400);`;
+  const child = spawn(process.execPath, ["-e", code, join(home, "toscanini.db")], { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "inherit"] });
+  const [said] = await Promise.race([once(child.stdout, "data"), once(child, "exit").then(() => ["it ended before it had the database"])]);
+  assert.equal(String(said).trim(), "ready");
+}
+
+test("Studio opens while another process closes the database", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-"));
+  // SQLite holds the file like this while the last one that uses it closes.
+  await holding(home, 'db.pragma("journal_mode = WAL"); db.exec("CREATE TABLE z (a)"); db.pragma("locking_mode = EXCLUSIVE"); db.exec("INSERT INTO z VALUES (1)")');
+  const store = openStore(home);
+  assert.equal(store.usualFlow(), "small-team");
+  store.close();
+});
+
+test("Studio opens while another process makes the same new database", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-"));
+  await holding(home, 'db.exec("BEGIN IMMEDIATE; CREATE TABLE z (a)")');
+  const store = openStore(home);
+  assert.equal(store.usualFlow(), "small-team");
+  store.close();
 });
 
 test("more skills that make no sense are refused, in a flow, in a teammate and in what a project changes", async () => {

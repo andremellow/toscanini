@@ -89,7 +89,7 @@ export function One({ item, state, onDecide, link }: Deciding & { item: Suggesti
         {waiting && mode === "everywhere" && <p>It will count in every project where this teammate works. Take out names and details that belong only to {home}.{who === "joins" && ` ${name} joins your team only in ${home} now. A project where it is still an ordinary agent does not get this lesson.`}</p>}
         {item.why && <p className="quiet">What happened: {item.why}</p>}
         {item.now && !item.now.works && <p className="quiet">{item.now.project ? `No step of ${state.projects.find(({ id }) => id === item.now!.project)?.name ?? "that project"} has this teammate now, so nobody reads it there` : "No step of your projects has this teammate now, so nobody reads it"}. The lesson is still in <a href="#/team">Team</a>.</p>}
-        {waiting && item.problem && <p className="quiet">These words are also part of the texts of the problem that got through. They go to your account only when you turned on titles and texts.</p>}
+        {waiting && item.problem && <p className="quiet">These words are also part of the texts of the problem that got through. They go to your account only when you turned on titles, links and texts.</p>}
         {waiting && who === "joins" && mode !== "everywhere" && <p className="quiet">{name} is not in your team yet, and joins it if you accept. It works as before, and remembers this.</p>}
         {waiting && who === "gone" && <p className="quiet">{item.name} is not in the flow of {home} anymore, so it cannot learn this.</p>}
         <Problem>{problem}</Problem>

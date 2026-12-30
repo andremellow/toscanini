@@ -10,8 +10,13 @@ import Database from "libsql";
 export function openRecords(path) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
-  db.pragma("journal_mode = WAL");
-  db.pragma("busy_timeout = 5000"); // the command line and Studio may write at the same time
+  // First, so that everything after it waits: the command line and Studio may write, open or close the file at the same time.
+  db.pragma("busy_timeout = 5000");
+  // Only here SQLite may refuse without waiting, when two processes make the same new file, so we wait and try again.
+  for (const end = Date.now() + 5000; ;) {
+    try { db.pragma("journal_mode = WAL"); break; } catch (error) { if (!error.code?.startsWith("SQLITE_BUSY") || Date.now() > end) throw error; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS records (
     kind TEXT NOT NULL, id TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL,
     updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, PRIMARY KEY (kind, id));

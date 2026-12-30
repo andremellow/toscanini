@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { applyChanges, follows } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
-import { bare, cleanMiss, cleanRun, markFor, nameIn, RECORDS, shared, unheard, withWords } from "./runs.mjs";
+import { bare, cleanMiss, cleanRun, goodLinks, markFor, nameIn, RECORDS, shared, unheard, unlinked, withWords } from "./runs.mjs";
 
 /** What was changed here was also changed somewhere else, and only the person can choose. */
 export class Conflict extends Error {}
@@ -65,6 +65,12 @@ const KINDS = {
     name: () => "A lesson", needs: ({ member, lesson }) => [["member", member], ["project", lesson.project]],
   },
 };
+/** A task went up with this text. The marks of it, and of how earlier versions write it, tell later that it came from here (`changedHere`). */
+function noteSent(records, id, body) {
+  const key = `run:${id}`, bareOf = unlinked(body), without = unheard(body);
+  if (without !== body) records.setNote(`seen:${key}`, markOf(without));
+  if (bareOf !== body) records.setNote(`linked:${key}`, JSON.stringify([body, bareOf, unheard(bareOf)].map(markOf))); else if (records.note(`linked:${key}`)) records.setNote(`linked:${key}`, "");
+}
 /** What ran is a record, not something a person edits: it brings nothing back, and nobody is asked which one stays. Its texts go only from
     the computer that has them, with the yes of the person there. What another computer sent with a yes passes as it is. */
 const record = (kind, check) => ({
@@ -85,6 +91,12 @@ const record = (kind, check) => ({
     const { texts, from, taken, ...value } = body, before = records.words(kind, body.project, name);
     // This computer sent it and does not have it anymore, as after a backup.
     if (back && (!before || RECORDS[kind].ahead(body, before.body))) records.setWords(kind, body.project, name, true, value);
+    // A link does not make a task go further. This computer sent one that it does not know of anymore, so it takes it back. One that it knows
+    // it sent was taken out here since then.
+    else if (back && value.links) {
+      const text = JSON.stringify(body);
+      if (JSON.parse(records.note(`linked:${kind}:${id}`) || "[]")[0] !== markOf(text)) { records.setWords(kind, body.project, name, before.own, { ...before.body, links: goodLinks([...before.body.links ?? [], ...value.links]) }); noteSent(records, id, text); }
+    }
     const words = records.words(kind, body.project, name);
     if (!words || !(back || body.bare)) return void records.put(kind, id, body, body.project);
     // The lessons stay in the record as they came, and the ones told here with the words, which now go with this record.
@@ -165,6 +177,9 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
       if (!passing && isRecord(kind) && before && before.mark === markOf(JSON.stringify(record.body)) && !records.words(kind, record.body.project, nameIn(kind, record.body))?.own) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
       // The account had who was seen in this one already, and an earlier version on this computer took it out. It would do so each time.
       if (!passing && before && before.mark === records.note(`seen:${key}`) && before.mark === markOf(unheard(change.body))) { records.setMark(kind, record.id, before.seq, markOf(change.body)); continue; }
+      // The same for links. The note has the mark of this text, and of how earlier versions write it.
+      const [linked, ...without] = !passing && before && kind === "run" ? JSON.parse(records.note(`linked:${key}`) || "[]") : [];
+      if (linked === markOf(change.body) && without.includes(before.mark)) { records.setMark(kind, record.id, before.seq, linked); continue; }
       // The account may have flows, and then these are not needed.
       if (isUntouched(change) && (passing || !met)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }
@@ -227,6 +242,8 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     if (!passing && isRecord(kind) && body !== null) hear(kind, id, JSON.parse(body));
     if (!passing && kind === "project" && body === null) look(looked, id);
     known(kind, id, seq, body);
+    const went = !!sent[`${kind}:${id}`]?.includes(markOf(body));
+    if (went && !passing && kind === "run" && body) noteSent(records, id, body);
     if (mine === body) return false;
     const edited = markOf(mine) !== (before?.mark ?? ""), first = kind === "flow" && !before;
     // What ran leaves with its project, or when there is too much of it. While the project is here, it was deleted only elsewhere, and
@@ -234,7 +251,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     if (body === null && isRecord(kind) && !passing && records.get("project", records.last(kind, id)?.parent) && records.list(kind).length <= RECORDS[kind].most) return false;
     if (edited) {
       // This is what went up from here the last time, and the answer was lost. What was edited since then goes up next.
-      if (sent[`${kind}:${id}`]?.includes(markOf(body))) return false;
+      if (went) return false;
       if (first && mine !== null && untouched.includes(markOf(mine))) { /* nobody edited it here */ }
       else if (isRecord(kind) && body !== null) {
         const here = mine && JSON.parse(mine), other = JSON.parse(body);
@@ -339,9 +356,9 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
         const sent = new Map(changes.map((change) => [`${change.kind}:${change.id}`, change.body]));
         // What was edited while the answer was on its way is different from what was sent, so it goes up in the next round.
         for (const { kind, id, seq } of done) {
-          const body = sent.get(`${kind}:${id}`), without = !passing && kind === "run" && body ? unheard(body) : body;
+          const body = sent.get(`${kind}:${id}`);
           known(kind, id, seq, body);
-          if (without !== body) records.setNote(`seen:${kind}:${id}`, markOf(without));
+          if (!passing && kind === "run" && body) noteSent(records, id, body);
         }
         const news = things.filter(({ kind }) => isKind(kind)).sort((a, b) => a.seq - b.seq).filter((thing) => settle(thing, before));
         if (news.length) { arrivals += 1; touch(); }

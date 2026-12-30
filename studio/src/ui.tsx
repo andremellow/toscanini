@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
 
-const ICONS = { check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", minus: "M1 5H9", close: "M1 1L9 9M9 1L1 9", down: "M1 3.5L5 7L9 3.5", swap: "M1 3H8L6 1M9 7H2L4 9", flow: "M0.5 5H3M3 3.5H5V6.5H3ZM5 5C6 5 6 2 7 2M5 5C6 5 6 8 7 8M7 0.8H9.5V3.2H7ZM7 6.8H9.5V9.2H7Z", undo: "M3.5 1L1 3.5L3.5 6M1.5 3.5H6A2.500 2.500 0 0 1 6 8.500H4" };
+const ICONS = { out: "M3 1.5H8.5V7M8.5 1.5L1.5 8.5", check: "M1 5.5L4 8.5L9 2",  plus: "M5 1V9M1 5H9", minus: "M1 5H9", close: "M1 1L9 9M9 1L1 9", down: "M1 3.5L5 7L9 3.5", swap: "M1 3H8L6 1M9 7H2L4 9", flow: "M0.5 5H3M3 3.5H5V6.5H3ZM5 5C6 5 6 2 7 2M5 5C6 5 6 8 7 8M7 0.8H9.5V3.2H7ZM7 6.8H9.5V9.2H7Z", undo: "M3.5 1L1 3.5L3.5 6M1.5 3.5H6A2.500 2.500 0 0 1 6 8.500H4" };
 export function Icon({ name, size = 10 }: { name: keyof typeof ICONS; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" || name === "minus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 }

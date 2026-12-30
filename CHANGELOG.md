@@ -15,6 +15,13 @@
 - When several agents recorded exactly the same words, History shows them once, under all their names.
 - Tasks that run in the cloud go to your history by themselves. On the web, in Account, choose a project, press "Make a key" and paste the line in the cloud environment. The key only adds to the history of that project, without titles or texts, and you cancel it like a computer. `docs/web.md` has the details.
 - The community list has one more skill, OpenSpec check: it checks that the finished code matches its OpenSpec change. It needs `openspec` 2.5.0 or later and a project set up with it, and it only advises, so say in the agent's instructions when to reject. OpenSpec proposal, already there, points to the same version of OpenSpec, with the same text as before.
+- The community list has 11 more skills, so that each step has more to choose from. Spec and Review: Spec Kit, our own, which uses the GitHub Spec Kit that your project already has. Tests first: one by Addy Osmani. Build: Kotlin, PHP, Django, Ruby and Elixir. Journeys: Cypress, real APIs, Android Journeys, and mobile apps with Appium, Detox or Maestro. Each skill shows the day it was checked, and searching for "TDD" finds the three for tests first.
+- `toscanini init` and Studio now suggest a skill for Kotlin, PHP, Django, Ruby and Elixir too.
+- A task links to its pull request and to its conversation. Your coding agent adds them with `toscanini task link <address>`, also after the task is over, and History opens them. The rules of your project ask for it: `toscanini update`, or the next task, brings them. Links stay on this computer, and go to your account only when titles and texts do. A computer that already sends those sends links too.
+- History shows what runs now first, under "Running now": whether it is working or waits for you, also with a question in the middle of a step, the step and who is in it, where it runs, and when it was last heard of. History opens on it, at the step where it is. After 24 hours without news, a task that never ended goes to the others, under "Earlier", in grey.
+- On a small window, a click on a task in the list of History goes to it. Before, only a phone did.
+- With Node 24, the history of a task in the cloud arrives also through a proxy. Before, it sometimes did not, and the note said that the address could not be reached.
+- A command no longer stops with "database is locked" when it starts at the same moment as another one, or while Studio opens or closes.
 
 ## 0.11.0
 

@@ -261,6 +261,8 @@ toscanini task status | list
 toscanini task take <id>                        go on with a task of this conversation that is open under another session
 toscanini task cancel "<reason>"                stop a task, when the person asks
 toscanini task skip "<reason>"                  work without the flow, when the person asks
+toscanini task link <address> [--conversation] [--remove] [--task <id>]
+                                                link a task, also one that is over, to its pull request, or to its conversation
 toscanini task learn [--task <id>]              what was rejected, or failed a check, in a task that is over
 toscanini task learn <agent> "<lesson>" --why "<what happened>"    suggest a lesson, which the person accepts or not in Studio
 toscanini task learn --nothing "<why>"          say that nothing in it can happen again
@@ -301,8 +303,12 @@ async function goOn(root, task) {
   return tasks.inTurn(root, () => { const now = tasks.readTask(root, task.id); return tasks.say(root, now) + hint(now); });
 }
 
-/** The task to learn from. It may be an old one, and in another working copy of the project, as in History. */
-function learnFrom(root, session, id, work) {
+/** Whether Studio on this computer does not have the project. Where Studio cannot be opened, nobody knows. */
+const unknownHere = (root) => withStudio((store) => !copiesOf(root).some((copy) => store.projectAt(copy))).catch(() => false);
+
+/** Works on the record of one task: the last one of the conversation, or the one named. It may be an old one, and in
+    another working copy of the project, as in History. */
+function withRecord(root, session, id, work) {
   id ??= tasks.readSession(root, session).task;
   if (!id) throw new Error("Say which task, with --task <id>. 'toscanini history' lists them.");
   const none = new Error(`There is no record of a task ${id} here. It is on the computer where the task ran, or it was already deleted: a record stays for about 30 days.`);
@@ -319,7 +325,7 @@ function learnFrom(root, session, id, work) {
 }
 
 export async function taskCommand(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, unseen: { type: "boolean", default: false }, task: { type: "string" }, conversation: { type: "boolean", default: false }, remove: { type: "boolean", default: false }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
   if (values.help || !action) return console.log(TASK_HELP);
   const root = projectRoot(values.target);
@@ -331,7 +337,7 @@ export async function taskCommand(args) {
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) }));
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    return console.log(tasks.firstLines(task) + warning + note + await goOn(root, task));
+    return console.log(`${tasks.firstLines(task)}${warning}${note}${await goOn(root, task)}\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${task.id} <address>. If you do not know one, go on. Never invent it.`);
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
@@ -349,12 +355,19 @@ export async function taskCommand(args) {
   if (action === "learn") {
     const [agent, ...words] = rest, { why } = values;
     if (values.nothing !== undefined && (agent || why !== undefined)) throw new Error("Suggest a lesson or say --nothing, not both");
-    console.log(learnFrom(root, session, values.task, (folder, task) => {
+    console.log(withRecord(root, session, values.task, (folder, task) => {
       if (values.nothing !== undefined) return nothing(folder, task, values.nothing);
       return agent || why !== undefined ? suggest(folder, task, agent ?? "", words.join(" "), why) : showRejected(task, folder === root ? "" : folder);
     }));
-    // Where Studio cannot be opened, nobody knows.
-    if (await withStudio((store) => !copiesOf(root).some((copy) => store.projectAt(copy))).catch(() => false)) console.log("\nNote: Toscanini Studio on this computer does not have this project yet, so the person cannot decide there. What you suggest waits in the record of the task until they add the project, with 'toscanini init'.");
+    if (await unknownHere(root)) console.log("\nNote: Toscanini Studio on this computer does not have this project yet, so the person cannot decide there. What you suggest waits in the record of the task until they add the project, with 'toscanini init'.");
+    return keepRuns();
+  }
+  if (action === "link") {
+    if (rest.length !== 1) throw new Error('Say one address: toscanini task link <address>, with "" around it when it has a & or a ?');
+    const { said, isNew } = withRecord(root, session, values.task, (folder, task) => tasks.link(folder, task, rest[0], { what: values.conversation ? "conversation" : "pr", remove: values.remove }));
+    const note = !isNew ? "" : keyFor(root)?.name ? "\nNote: a history key sends no links. This one stays in the record of the task here, and arrives when the task is added on a computer."
+      : await unknownHere(root) ? "\n\nNote: Toscanini Studio on this computer does not have this project yet, so the person cannot open the link there. It waits in the record of the task until they add the project, with 'toscanini init'." : "";
+    console.log(said + note);
     return keepRuns();
   }
   if (action === "list") {
@@ -391,7 +404,7 @@ export async function taskCommand(args) {
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
   });
   console.log(going ? text + (await goOn(root, going)) + more : text);
-  if (["next", "answer", "cancel"].includes(action)) { await keepRuns(); await tellAccount(root); }
+  if (["next", "ask", "answer", "cancel"].includes(action)) { await keepRuns(); await tellAccount(root); }
 }
 
 const HISTORY_HELP = `toscanini history [--project NAME]                what ran in this project, the newest first
@@ -406,12 +419,12 @@ toscanini history missed <task> --title "<the problem>" --why "<why it got throu
     --proposed "<id>=<lesson>"                        the same, for one agent: the person can accept it in Studio, in History
                         Its words are part of the texts of the problem, which can go to the account, so no names of people and no data in it
 
-toscanini history texts on|off [--project NAME]  whether titles and what you and the agents wrote go to your account too,
-                                                 of all projects, or only of one
+toscanini history texts on|off [--project NAME]  whether titles, links and what you and the agents wrote go to your account
+                                                 too, of all projects, or only of one
 
-Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles and texts stay on this computer until a person turns them on.
+Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles, links and texts stay on this computer until a person turns them on.
 
-A machine in the cloud needs no login: with TOSCANINI_HISTORY_KEY, a key that a person makes on the web, in Account, its tasks go to that history by themselves, without titles or texts.`;
+A machine in the cloud needs no login: with TOSCANINI_HISTORY_KEY, a key that a person makes on the web, in Account, its tasks go to that history by themselves, without titles, links or texts.`;
 /** The project with this name or id, or without one the project of this folder. It never guesses. */
 function projectCalled(store, name) {
   const root = projectRoot("."), projects = store.projects().items, wanted = name?.toLowerCase();

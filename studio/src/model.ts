@@ -4,7 +4,7 @@ export { applyChanges, apart, dress, dressProject, eachOnce, follows, mapAgents,
 export type SkillRef = { id: string; title: string; source: "toscanini" | "computer" | "project" | "catalog" | "github"; repo?: string; path?: string; sha?: string };
 export type Skill = SkillRef & { about: string; project?: string; projectName?: string };
 /** One of the community. No technology means it helps with any of them. */
-export type CatalogSkill = Skill & { by: string; label?: string; technologies: string[]; topics: string[]; stars: number | null; license: string; scripts: number; /** The day its folder last changed on GitHub, how many files it has, and how many skills its repository has. */ updated: string; files: number; inRepo: number; note?: string };
+export type CatalogSkill = Skill & { by: string; label?: string; technologies: string[]; topics: string[]; stars: number | null; license: string; scripts: number; /** The day its folder last changed on GitHub, how many files it has, and how many skills its repository has. */ updated: string; /** Only when it was not the same day as the rest of the list. */ checked?: string; files: number; inRepo: number; note?: string };
 export const TOPICS: Record<string, string> = {
   planning: "Planning", architecture: "Architecture", design: "Design", build: "Writing code", review: "Code review", testing: "Testing", debugging: "Debugging",
   security: "Security", performance: "Performance", database: "Database", docs: "Documentation", deploy: "Deploy",
@@ -194,6 +194,10 @@ export function skillLink({ id, source, repo, path, sha }: SkillRef) {
   if (source === "toscanini") return `https://github.com/andremellow/toscanini/tree/main/skills/${at(id.replace(/^toscanini:/, ""))}`;
   return repo ? `https://github.com/${at(repo)}${path || sha ? `/tree/${at(sha ?? "HEAD")}${path ? `/${at(path)}` : ""}` : ""}` : "";
 }
+export const isOurs = (skill: SkillRef, known?: CatalogSkill) => skill.source === "toscanini" || known?.repo === "andremellow/toscanini";
+/** Who looks after a skill, for whoever is about to use it. `known` is what the community list has about it. */
+export const careOf = (skill: SkillRef, known?: CatalogSkill) => (skill.source === "toscanini" ? "It comes with Toscanini." : isOurs(skill, known) ? "Toscanini maintains it."
+  : known ? "Toscanini does not maintain it and did not try it. Read it before you use it." : "It is not in the community list. Read it before you use it.");
 export type Use = { name: string; where: string; href: string };
 /** Every skill someone follows, each version apart, with who follows it. A teammate counts once, no matter how many flows it is in. */
 export function skillsInUse(members: Member[], flows: SavedFlow[], projects: Project[]) {
