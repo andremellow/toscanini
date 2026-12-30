@@ -53,7 +53,7 @@ function before(commit) {
   writeFileSync(join(folder, "VERSION"), "0.10.0\n");
   return join(folder, "scripts/toscanini.mjs");
 }
-const BEFORE = "dee24db", old = before(BEFORE), skip = old ? false : `the commit ${BEFORE} is not here`;
+const BEFORE = "0668226", old = before(BEFORE), skip = old ? false : `the commit ${BEFORE} is not here`;
 /** Runs the version before, with the data of this computer. */
 const byOld = (here, cwd, ...args) => { const out = spawnSync(process.execPath, ["--import", resolve("tests/offline.mjs"), old, ...args], { cwd, encoding: "utf8", env: here.env }); assert.equal(out.status, 0, out.stderr + out.stdout); return out.stdout; };
 const skill = { source: "catalog", id: "catalog:addyosmani/agent-skills/skills/spec-driven-development", title: "Spec-driven development", repo: "addyosmani/agent-skills", path: "skills/spec-driven-development", sha: "702dac3bb2282d8c88c003acb15070e21331cd08" };
