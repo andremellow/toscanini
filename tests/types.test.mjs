@@ -143,8 +143,7 @@ test("types: a flow that says the same as the main one, or as another one, is no
     store.saveProject(project.id, { ...project, others: [place(a, "Bug hunt", "production-bug"), place(b, "Bug hunt", "bug-fix"), place(same, "Mine", "small-fix")] }, project.rev);
   });
   here.ok(here.root, "update");
-  const names = others(here.root);
-  assert.ok(names.every(([, ...types]) => types.length), JSON.stringify(names));
+  assert.deepEqual(others(here.root), [["Bug hunt", "bug-fix", "production-bug"]]);
   assert.equal(here.ok(here.root, "update"), "This project is up to date.\n");
 });
 
