@@ -13,6 +13,7 @@
 //   texts   the mark of the account the person said yes for. `from` is the computer it came from, and its answer counts for no other
 //   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending.
 //           It is on every record that was there, also without texts, and on the one that takes the place of another
+//   links   the pull requests and the conversation of a task, `{ what, address }`. They go with the texts, and an earlier version leaves them out
 
 import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
@@ -54,12 +55,43 @@ export function plainLink(link) {
     const url = new URL(link);
     if (url.protocol === "https:") {
       url.username = url.password = "";
+      // The secret can be the name itself, as in `?ghp_...`.
+      for (const name of [...url.searchParams.keys()]) if (withoutSecrets(name) !== name) url.searchParams.delete(name);
       for (const [name, value] of [...url.searchParams]) if (withoutSecrets(`${name}=${value}`) !== `${name}=${value}`) url.searchParams.set(name, "secret");
       if (withoutSecrets(url.hash.slice(1)) !== url.hash.slice(1)) url.hash = "";
       return url.href;
     }
   } catch { /* not an address */ }
-  throw new Error("--link needs an address that starts with https://");
+  throw new Error(NO_ADDRESS);
+}
+const NO_ADDRESS = "A link needs an address that starts with https://", ADDRESS = /^https:\/\/[^\s"'<>]{3,480}$/, LINKS = ["pr", "conversation"];
+export const MOST_LINKS = 10;
+/** The address of a link as it is kept, or an error that says why it cannot be. */
+export function linkAddress(text) {
+  const address = plainLink(text.trim()).replaceAll("'", "%27");
+  if (!ADDRESS.test(address)) throw new Error(address.length > 480 ? "The address of a link can have up to 480 characters" : NO_ADDRESS);
+  return address;
+}
+/** Two addresses of the same place: a / at the end of the path says nothing. */
+export function sameAddress(one, other) {
+  const [a, b] = [one, other].map((address) => { const url = new URL(address); url.pathname = url.pathname.replace(/\/+$/, ""); return url.href; });
+  return a === b;
+}
+/** The links of a record that can come from anywhere: only the good ones, each once. A bad one does not hold the task. */
+export function goodLinks(links) {
+  const found = [];
+  for (const one of Array.isArray(links) ? links : []) {
+    if (found.length === MOST_LINKS) break;
+    if (!LINKS.includes(one?.what) || typeof one.address !== "string" || one.address.length > 2000) continue;
+    try { const address = linkAddress(one.address); if (!found.some((other) => sameAddress(other.address, address))) found.push({ what: one.what, address }); } catch { /* the next one */ }
+  }
+  return found;
+}
+/** What the person reads on a link. Every code host has the number of a pull request at the end of its address. */
+export function linkName({ what, address }) {
+  if (what === "conversation") return "Conversation";
+  const last = new URL(address).pathname.split("/").filter(Boolean).at(-1) ?? "";
+  return /^\d{1,12}$/.test(last) ? `Pull request ${last}` : "Pull request";
 }
 const KEYWORD = /^(const|let|var|return|export|import|function|class|if|else|for|while|switch|case|public|private|protected|static|def|func|fn|new|await|async|throw|use|echo|print|select|insert|update|delete)$/i;
 /** Names of files, functions and commands. Anything with more in it is a piece of code. */
@@ -127,16 +159,17 @@ const said = ({ texts, from, bare, taken }) => ({ ...(texts !== undefined ? { te
 export function cleanRun(value) {
   if (value.flow.steps.reduce((sum, { agents }) => sum + agents.length, value.flow.steps.length) > AGENTS) refuse("the size of the flow");
   const flow = cleanFlow(value.flow), steps = new Set(flow.steps.map(({ id }) => id)), agents = new Set(flow.steps.flatMap((step) => step.agents.map(({ id }) => id)));
+  const links = many(value.links ?? [], "the links", MOST_LINKS).map(({ what, address }) => ({ what: oneOf(what, LINKS, "a link"), address: ADDRESS.test(words(address, "a link", 500)) ? address : refuse("a link") })).filter(({ address }) => URL.canParse(address));
   return {
     task: name(value.task, "the task"), project: name(value.project, "the project"),
     title: words(value.title, "the title", 301), type: words(value.type, "the type of work", 200), status: oneOf(value.status, STATUS, "the status"),
     started: date(value.started, "the start"), finished: value.finished === null ? null : date(value.finished, "the end"), flow,
     visits: many(value.visits, "the steps", VISITS).map((visit) => cleanVisit(visit, steps, agents)),
-    notes: many(value.notes, "the notes", 100).map((note) => words(note, "a note", 2001)), reason: words(value.reason, "the reason", 2001), ...said(value),
+    notes: many(value.notes, "the notes", 100).map((note) => words(note, "a note", 2001)), reason: words(value.reason, "the reason", 2001), ...(links.length ? { links } : {}), ...said(value),
   };
 }
 export function cleanMiss(value) {
-  if (value.link && !/^https:\/\/[^\s"'<>]{3,480}$/.test(value.link)) refuse("the link");
+  if (value.link && !ADDRESS.test(value.link)) refuse("the link");
   return {
     run: name(value.run, "the task"), project: name(value.project, "the project"), task: words(value.task, "the title of the task", 301),
     title: words(value.title, "the title", 301).trim() || refuse("the title"), level: oneOf(value.level, ["P1", "P2", "P3"], "the level"), by: words(value.by, "who found it", 100), link: value.link ?? "", at: date(value.at, "the date"), why: words(value.why, "why it got through", 2001),
@@ -198,10 +231,12 @@ export function unheard(text) {
   for (const visit of body.visits) for (const answer of visit.answers) delete answer.heard;
   return JSON.stringify(body);
 }
+/** The text of a task as a version writes it that does not know `links`. */
+export function unlinked(text) { const { links, ...body } = JSON.parse(text); return JSON.stringify(body); }
 /** The filter again over every text, for a record that an earlier version wrote with a shorter list of what to take out. */
 export const filtered = (kind, body) => (kind === "miss"
   ? { ...body, task: plain(body.task, 300), title: plain(body.title, 300) || "Problem", by: plain(body.by, 100), link: plainLink(body.link), why: plain(body.why, 2000), agents: body.agents.map((agent) => ({ ...agent, why: plain(agent.why, 1000) })), learned: body.learned.map((lesson) => ({ ...lesson, text: plain(lesson.text, 1000) })) }
-  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
+  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), ...(body.links ? { links: goodLinks(body.links) } : {}), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
 /** What the account may have: with texts only when the person said yes for this very account. */
 export const shared = (kind, body, account) => (body.texts === markFor(account) ? body : bare(kind, body));
 /** For the server, which has them as text. An earlier version sends them whole without asking. */
@@ -229,10 +264,11 @@ export function withWords(kind, body, words) {
   if (!words) return body;
   if (RECORDS[kind].ahead(words, body)) return words;
   if (!body.bare && RECORDS[kind].ahead(body, words)) return kind === "miss" ? { ...body, learned: knownLessons(body.learned, words.learned, body.learned) } : body;
-  const { bare: _, taken, texts, from, ...numbers } = body, textOf = (list, id) => list.find((one) => one.id === id);
+  const { bare: _, taken, texts, from, links: theirs, ...numbers } = body, textOf = (list, id) => list.find((one) => one.id === id);
   if (kind === "miss") return { ...numbers, run: words.run, task: words.task, title: words.title, by: words.by, link: words.link, why: words.why, agents: body.agents.map((agent) => ({ ...agent, why: textOf(words.agents, agent.id)?.why ?? "" })), learned: knownLessons(words.learned, body.learned) };
+  const links = words.links ?? theirs;
   return {
-    ...numbers, task: words.task, title: words.title, notes: words.notes, reason: words.reason,
+    ...numbers, task: words.task, title: words.title, notes: words.notes, reason: words.reason, ...(links ? { links } : {}),
     visits: body.visits.map((visit, at) => {
       const mine = words.visits[at];
       if (mine?.step !== visit.step) return visit;
@@ -245,7 +281,7 @@ export function withWords(kind, body, words) {
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
     const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
-    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000) });
+    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000), links: detail.links });
     if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
   }
 }
