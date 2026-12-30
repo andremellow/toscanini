@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { arrive, lookout, repositories, useRepository } from "./flow/arrive.mjs";
 import { mapAgents } from "./studio/changes.mjs";
 import { cleanFlow, isId } from "./studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask } from "./studio/history.mjs";
@@ -22,7 +23,7 @@ const DEFAULT_PORT = 4400;
 // Where the page waits for news, once the person has an account.
 const LISTENING = "https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com";
 const hasFolder = ({ path }) => path !== ""; // a project from another computer has none here
-const STORED = ["flows", "projects", "members", "lessons", "kept", "texts", "suggestions"];
+const STORED = ["flows", "projects", "members", "lessons", "kept", "texts", "suggestions", "shared", "repository"];
 
 const NOT_SAVED = "This is too large to save";
 /** What went wrong inside is for the log of the server, not for whoever asked. */
@@ -65,7 +66,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       },
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
       "GET /api/listen": async () => ({ pass: await sync.pass() }),
-      "GET /api/activity": () => Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, activity(project.path)])),
+      "GET /api/activity": () => { const other = repositories(store); return Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, { ...activity(project.path), ...(other[project.id] ? { repository: other[project.id] } : {}) }])); },
       "GET /api/history": async () => { await filled(); return allTasks(store); },
       "GET /api/eval": async ({ query }) => { await filled(); if (!web) collect(store); return agentsOver(store, query.get("project") ?? ""); },
       "GET /api/history/:id": async ({ id, query }) => {
@@ -84,9 +85,13 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "POST /api/flows": ({ input }) => store.createFlow(input.flow, input.project),
       "PUT /api/flows/:id": ({ id, input }) => store.saveFlow(id, input.flow, input.rev, input.sides),
       "DELETE /api/flows/:id": ({ id }) => { store.removeFlow(id); return {}; },
+      "PUT /api/shared/:id": ({ id }) => store.shareFlow(id),
+      "PUT /api/repository/:id": ({ id, input }) => useRepository(store, id, { rev: Number(input.rev), mark: input.mark, replaces: input.replaces }),
       "POST /api/projects": ({ input }) => {
         const path = resolveFolder(input.project?.path);
         if (store.unplaced().some(({ name }) => name === input.project.name)) throw new Error(`"${input.project.name}" is already here, from another computer. Run toscanini init in ${path} to connect them`);
+        // A folder with its own flow goes on with it.
+        if (!input.project.flow && existsSync(join(path, ".toscanini", "flow.json"))) return arrive(store, path, { asked: true, path, name: input.project.name }).project;
         return store.createProject({ ...input.project, path });
       },
       "PUT /api/projects/:id": ({ id, input }) => store.saveProject(id, input.project, input.rev, input.sides),
@@ -102,9 +107,19 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       "PUT /api/suggestions/:id": ({ id, input }) => store.decide(id, input),
     };
 
-    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects", "PUT /api/suggestions/:id"]) delete routes[route];
+    if (web) for (const route of ["GET /api/activity", "GET /api/found", "GET /api/inspect", "POST /api/projects", "PUT /api/repository/:id", "PUT /api/suggestions/:id"]) delete routes[route];
     // Tasks that run while Studio is open are kept, and go to the account with the rest.
-    const keep = () => { try { if (collect(store)) { sync.touch(); sync.now().catch(() => {}); } } catch { /* the next time */ } };
+    const send = () => { sync.touch(); return sync.now().catch(() => {}); };
+    const flows = lookout(store);
+    let looking = false;
+    const keep = async () => {
+      try { if (collect(store)) send(); } catch { /* the next time */ }
+      // A flow that a repository got since the last look shows too. What the account has is heard first, because it may be there already.
+      if (looking) return;
+      looking = true;
+      try { const fresh = flows.fresh(); if (fresh.length && await sync.now().then(() => true, () => false) && flows.look(fresh)) send(); } catch { /* the next time */ }
+      looking = false;
+    };
     const timer = web ? null : setInterval(keep, every).unref();
     return { folder, store, sync, routes, stop: () => clearInterval(timer) };
   }

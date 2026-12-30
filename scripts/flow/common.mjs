@@ -92,6 +92,12 @@ export function mainCheckout(root) {
   return common?.endsWith("/.git") ? dirname(common) : root;
 }
 
+/** The folder of a project in the main checkout: the project can be a folder inside its repository. */
+export function mainFolder(root) {
+  const main = mainCheckout(root);
+  return main === root ? root : resolve(main, git(root, ["rev-parse", "--show-prefix"])?.trim() ?? "");
+}
+
 /** The closest folder above that has a flow, up to the top of the repository. A worktree and a submodule have a .git file there. */
 export function projectRoot(folder) {
   const full = given(folder);

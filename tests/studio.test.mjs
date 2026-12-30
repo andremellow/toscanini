@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { request } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +31,8 @@ async function studio(options = {}) {
   const { port } = server.address();
   const call = (method, path, body, headers = {}) => new Promise((done, fail) => {
     const text = body ? JSON.stringify(body) : "";
-    const sent = request({ port, host: "127.0.0.1", method, path, headers: { host: `localhost:${port}`, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}), ...headers } }, (response) => {
+    // A connection of its own: one kept open is closed by the server after five seconds, which a busy computer can take between two calls.
+    const sent = request({ agent: false, port, host: "127.0.0.1", method, path, headers: { host: `localhost:${port}`, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}), ...headers } }, (response) => {
       let answer = "";
       response.on("data", (chunk) => (answer += chunk)).on("end", () => done({ status: response.statusCode, body: answer.startsWith("{") ? JSON.parse(answer) : answer }));
     });
@@ -489,6 +491,31 @@ test("a Studio without flows starts with the two ready-made ones, and whoever ha
   const after = openStore(old);
   assert.deepEqual(after.flows(), kept);
   after.close();
+});
+
+/** Another process that has the database for itself, and lets go 400 ms after it is told to start. */
+async function holding(home, work) {
+  const code = `const db = new (require("libsql"))(process.argv[1]); ${work}; console.log("ready"); setTimeout(() => process.exit(), 400);`;
+  const child = spawn(process.execPath, ["-e", code, join(home, "toscanini.db")], { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "inherit"] });
+  const [said] = await Promise.race([once(child.stdout, "data"), once(child, "exit").then(() => ["it ended before it had the database"])]);
+  assert.equal(String(said).trim(), "ready");
+}
+
+test("Studio opens while another process closes the database", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-"));
+  // SQLite holds the file like this while the last one that uses it closes.
+  await holding(home, 'db.pragma("journal_mode = WAL"); db.exec("CREATE TABLE z (a)"); db.pragma("locking_mode = EXCLUSIVE"); db.exec("INSERT INTO z VALUES (1)")');
+  const store = openStore(home);
+  assert.equal(store.usualFlow(), "small-team");
+  store.close();
+});
+
+test("Studio opens while another process makes the same new database", async () => {
+  const home = mkdtempSync(join(tmpdir(), "studio-"));
+  await holding(home, 'db.exec("BEGIN IMMEDIATE; CREATE TABLE z (a)")');
+  const store = openStore(home);
+  assert.equal(store.usualFlow(), "small-team");
+  store.close();
 });
 
 test("more skills that make no sense are refused, in a flow, in a teammate and in what a project changes", async () => {

@@ -120,7 +120,7 @@ export function faultIn(kind, text) {
     flows every Studio starts with, by id, and `untouched` their marks, in this version and before: while nobody edited one, it
     gives way to what the account has. `passing` is for the server on the web, which starts empty every time, so these flows are
     not something the person has until they make something. */
-export function createSync({ records, freeId, adopt = () => {}, connect, untouched, starters, passing = false, place = "this computer" }) {
+export function createSync({ records, freeId, adopt = () => {}, connect, untouched, starters, runs = () => false, passing = false, place = "this computer" }) {
   // Whether the texts of what ran here in a project may go. The yes counts for one account and one login, and is looked up each time
   // something is read or written together. The numbers go without it.
   const nobody = () => false, yesOf = (link) => `${link.account} ${link.login ?? ""}`;
@@ -149,8 +149,8 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
     if (team || records.note(`team:${kind}:${id}`)) records.setNote(`team:${kind}:${id}`, team);
   }
   // Only the ones that came ready, by their ids: the person can make one just like them in "New flow". And a project that uses one
-  // makes it something the person has.
-  const isUntouched = ({ kind, id, body }) => kind === "flow" && Object.hasOwn(starters, id) && untouched.includes(markOf(body)) && !records.mark(kind, id) && !records.list("project").some((project) => project.body.flow === id);
+  // makes it something the person has, or a repository that runs it (`runs`).
+  const isUntouched = ({ kind, id, body }) => kind === "flow" && Object.hasOwn(starters, id) && untouched.includes(markOf(body)) && !records.mark(kind, id) && !records.list("project").some((project) => project.body.flow === id) && !runs(id);
   /** These leave when the account has flows. Nobody deleted them, so nothing about it goes up. */
   function giveWay() {
     for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) })) { KINDS.flow.remove(records, id); records.remove("flow", id); records.setNote(`gave-way:${id}`, "1"); }

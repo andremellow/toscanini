@@ -10,8 +10,13 @@ import Database from "libsql";
 export function openRecords(path) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
-  db.pragma("journal_mode = WAL");
-  db.pragma("busy_timeout = 5000"); // the command line and Studio may write at the same time
+  // First, so that everything after it waits: the command line and Studio may write, open or close the file at the same time.
+  db.pragma("busy_timeout = 5000");
+  // Only here SQLite may refuse without waiting, when two processes make the same new file, so we wait and try again.
+  for (const end = Date.now() + 5000; ;) {
+    try { db.pragma("journal_mode = WAL"); break; } catch (error) { if (!error.code?.startsWith("SQLITE_BUSY") || Date.now() > end) throw error; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS records (
     kind TEXT NOT NULL, id TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '', rev INTEGER NOT NULL,
     updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, PRIMARY KEY (kind, id));
@@ -31,6 +36,7 @@ export function openRecords(path) {
   const first = marksIn("marks"), later = marksIn("run_marks"), marksOf = (kind) => (kind === "run" || kind === "miss" ? later : first);
   const note = db.prepare("SELECT value FROM notes WHERE name = ?"), saveNote = db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES (?, ?)");
   const deletedAt = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1 AND updated_at = ?");
+  const removed = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1");
   // The texts of what ran are only here: nothing that arrives writes in this table, and an earlier version does not know it.
   const words = { one: db.prepare("SELECT own, body FROM words WHERE kind = ? AND project = ? AND name = ?"), all: db.prepare("SELECT * FROM words WHERE kind = ?"), save: db.prepare("INSERT OR REPLACE INTO words (kind, project, name, own, body) VALUES (?, ?, ?, ?, ?)"), drop: db.prepare("DELETE FROM words WHERE kind = ? AND project = ? AND name = ?") };
   const wordsIn = (row) => ({ project: row.project, name: row.name, own: !!row.own, body: JSON.parse(row.body) });
@@ -46,6 +52,8 @@ export function openRecords(path) {
     last: (kind, id) => { const row = one.get(kind, id); return row ? read(row) : null; },
     /** What was deleted together with something, at the same time. */
     deletedAt: (kind, time) => deletedAt.all(kind, time).map(read),
+    /** Everything of a kind that was deleted, as it was then. */
+    gone: (kind) => removed.all(kind).map(read),
     list: (kind, parent) => (parent === undefined ? all.all(kind) : under.all(kind, parent)).map(read),
     /** Writes only what is different. Returns the version the record has now. */
     put(kind, id, body, parent = "") {

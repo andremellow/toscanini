@@ -14,7 +14,10 @@ export type State = {
 };
 export type FoundFolder = { name: string; path: string };
 export type Inspection = { path: string; name: string; areas: Area[]; toscanini: boolean };
-export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null }>;
+/** The repository runs another flow than the one Studio has for the project. `flow` is the same one here, when there is, and `replaces` what a
+    yes to it takes from the project as it is now, `rev`. */
+export type Repository = { name: string; mark: string; flow: string; flowRev: number; rev: number; replaces: string[] };
+export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null; repository?: Repository }>;
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now.
     One that is `waiting` without a `question` is in the middle of a step, where the main agent asked the person something.
@@ -84,6 +87,8 @@ export const api = {
   settleKept: (id: string, use: boolean) => call(use ? "PUT" : "DELETE", `/api/kept/${id}`, {}),
   createProject: (project: { name: string; path: string; areas: Area[] }) => call<Project>("POST", "/api/projects", { project }),
   saveProject: (project: Project) => call<Project>("PUT", `/api/projects/${project.id}`, { rev: project.rev, project, sides: true }),
+  useRepository: (id: string, { rev, mark, replaces }: Repository) => call<Project>("PUT", `/api/repository/${id}`, { rev, mark, replaces }),
+  shareFlow: (id: string) => call<SavedFlow>("PUT", `/api/shared/${id}`, {}),
   removeProject: (id: string) => call("DELETE", `/api/projects/${id}`, {}),
   createMember: (member: Omit<Member, "id" | "rev">) => call<Member>("POST", "/api/members", { member }),
   saveMember: ({ id, rev, ...member }: Member) => call<Member>("PUT", `/api/members/${id}`, { rev, member }),

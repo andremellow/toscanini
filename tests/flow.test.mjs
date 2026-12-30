@@ -634,6 +634,31 @@ test("init stops when the flow changes in Studio before the yes", { skip: noTerm
   here.studio((store) => assert.equal(store.projectAt(here.root), null));
 });
 
+test("init stops when Studio changes the flow that came with the repository before the yes, and the change still arrives", { skip: noTerminal }, () => {
+  const flow = small(), here = place(), text = () => read(here.root, ".toscanini/flow.json"), first = flow.steps[0].agents[0].id;
+  const ana = here.studio((store) => store.createMember({ name: first, color: "#000000", face: "plain", about: "", skill: null, skills: {}, instructions: "Be Ana.", rules: [] }).id);
+  here.put(".toscanini/flow.json", `${JSON.stringify(projectConfig({ flow }), null, 2)}\n`); here.git("add", "."); here.git("commit", "-qm", "theirs");
+  here.ok("init", "--yes");
+  const change = (work) => () => here.studio((store) => { const now = store.flows().items.find(({ name }) => name === flow.name); work(now.steps[0].agents[0]); store.saveFlow(now.id, now, now.rev); });
+  const member = (instructions) => () => here.studio((store) => { const now = store.team().items.find(({ id }) => id === ana); store.saveMember(ana, { ...now, instructions }, now.rev); });
+  const stops = (work, words) => {
+    const before = text();
+    assert.match(here.terminal(["init"], "y", work), /changed before your answer, so nothing was written/, words);
+    assert.equal(text(), before, words);
+    here.ok("task", "start", "X", "--type", "feature", "--session", words); here.ok("task", "cancel", "enough", "--session", words);
+    assert.ok(text().includes(words), `${words} reaches the next task`);
+  };
+  stops(change((one) => { one.instructions = "Edited meanwhile."; }), "Edited meanwhile.");
+  change((one) => { one.member = ana; })(); here.ok("update");
+  stops(member("Ana, edited meanwhile."), "Ana, edited meanwhile.");
+  // The same while the repository has another flow, which stays.
+  const other = JSON.parse(text()); other.flow.about = "From the repository."; here.put(".toscanini/flow.json", `${JSON.stringify(other, null, 2)}\n`);
+  assert.match(here.terminal(["init"], "y", change((one) => { one.instructions = "Another edit."; })), /changed before your answer, so nothing was written/);
+  assert.match(here.no("update"), /cannot tell which one is newer/);
+  // With nothing changed, a yes is a yes.
+  assert.match(here.terminal(["init"], "y"), /Ready\./);
+});
+
 test("init refuses a flow made for another project before writing anything", () => {
   const here = place(), other = join(here.top, "other");
   mkdirSync(other);
@@ -689,7 +714,13 @@ test("init --replace writes what it showed, also when files or a skill change be
 
 test("a flow changed in Studio reaches the next task, and one changed in the repository stays", () => {
   const here = started();
-  const change = (text) => here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, changes: { ...project.changes, agents: { dev: { instructions: text } } } }, project.rev); });
+  // As the page does: a shared flow is changed only for the project, and one that is only for the project is changed itself.
+  const change = (text) => here.studio((store) => {
+    const project = store.projectAt(here.root), flow = store.flows().items.find(({ id }) => id === project.flow);
+    if (!flow.project) return store.saveProject(project.id, { ...project, changes: { ...project.changes, agents: { dev: { instructions: text } } } }, project.rev);
+    flow.steps[1].agents[0].instructions = text;
+    return store.saveFlow(flow.id, flow, flow.rev);
+  });
   change("New words.");
   const said = here.ok("task", "start", "First", "--type", "feature", "--session", "s1");
   assert.match(said, /updated from Toscanini Studio/);

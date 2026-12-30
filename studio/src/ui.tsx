@@ -48,6 +48,8 @@ export function Choices<T extends string>({ label, value, options, onChange }: {
   return <div className="choices" role="group" aria-label={label}>{options.map(([id, text]) => <button key={id} type="button" className="pill" aria-pressed={value === id} onClick={() => onChange(id)}>{text}</button>)}</div>;
 }
 export const Problem = ({ children }: { children: ReactNode }) => (children ? <p className="problem" role="alert">{children}</p> : null);
+/** For what waits until the last edits are saved, when they could not be. */
+export const NOT_SENT = "Your last changes could not be saved, so nothing else was done";
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Whether the work is in the files yet. It shows at the top and next to what is being edited. */

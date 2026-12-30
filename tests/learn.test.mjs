@@ -568,7 +568,7 @@ test("the next task tells the lesson to that agent, once, and everywhere means e
   assert.doesNotMatch(brief(mac.root, "Not here")[0], /Only there/);
 });
 
-test("the repository's flow gives way to the one of Studio when a lesson makes an agent join the team", () => {
+test("a flow of the repository that the person kept stays when a lesson makes an agent join the team", () => {
   const mac = computer();
   assert.equal(mac.command(["init", "--yes", "--for", "claude", "--flow", "Flow"]).status, 0);
   const file = join(mac.root, ".toscanini/flow.json"), flow = JSON.parse(readFileSync(file, "utf8")); flow.flow.about = "From the repository";
@@ -576,8 +576,9 @@ test("the repository's flow gives way to the one of Studio when a lesson makes a
   assert.equal(mac.command(["update", "--from", "project"]).status, 0);
   use(mac, mac.propose("dev", "Ask first"));
   assert.match(mac.command(["task", "start", "Next", "--type", "feature"]).stdout, /The flow was updated from Toscanini Studio/);
-  assert.notEqual(JSON.parse(readFileSync(file, "utf8")).flow.about, "From the repository");
-  assert.match(readFileSync(new URL("../docs/flows.md", import.meta.url), "utf8"), /kept the repository's version[^\n]*Studio's comes in/);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).flow.about, "From the repository");
+  assert.equal(mac.store.flows().items.find(({ id }) => id === mac.store.projectAt(mac.root).flow).steps.flatMap(({ agents }) => agents).find(({ id }) => id === "dev").member, mac.store.team().items[0].id);
+  assert.match(readFileSync(new URL("../docs/flows.md", import.meta.url), "utf8"), /kept the repository's version[^\n]*Studio follows that one, so it stays/);
 });
 
 test("the skill says how to learn from a task, and that the person accepts", () => {
