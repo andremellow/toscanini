@@ -31,6 +31,7 @@ export function openRecords(path) {
   const first = marksIn("marks"), later = marksIn("run_marks"), marksOf = (kind) => (kind === "run" || kind === "miss" ? later : first);
   const note = db.prepare("SELECT value FROM notes WHERE name = ?"), saveNote = db.prepare("INSERT OR REPLACE INTO notes (name, value) VALUES (?, ?)");
   const deletedAt = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1 AND updated_at = ?");
+  const removed = db.prepare("SELECT * FROM records WHERE kind = ? AND deleted = 1");
   // The texts of what ran are only here: nothing that arrives writes in this table, and an earlier version does not know it.
   const words = { one: db.prepare("SELECT own, body FROM words WHERE kind = ? AND project = ? AND name = ?"), all: db.prepare("SELECT * FROM words WHERE kind = ?"), save: db.prepare("INSERT OR REPLACE INTO words (kind, project, name, own, body) VALUES (?, ?, ?, ?, ?)"), drop: db.prepare("DELETE FROM words WHERE kind = ? AND project = ? AND name = ?") };
   const wordsIn = (row) => ({ project: row.project, name: row.name, own: !!row.own, body: JSON.parse(row.body) });
@@ -46,6 +47,8 @@ export function openRecords(path) {
     last: (kind, id) => { const row = one.get(kind, id); return row ? read(row) : null; },
     /** What was deleted together with something, at the same time. */
     deletedAt: (kind, time) => deletedAt.all(kind, time).map(read),
+    /** Everything of a kind that was deleted, as it was then. */
+    gone: (kind) => removed.all(kind).map(read),
     list: (kind, parent) => (parent === undefined ? all.all(kind) : under.all(kind, parent)).map(read),
     /** Writes only what is different. Returns the version the record has now. */
     put(kind, id, body, parent = "") {

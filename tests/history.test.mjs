@@ -1666,6 +1666,17 @@ test("where Studio does not know the project, the history and what got through c
   assert.ok(existsSync(join(root, ".toscanini/runtime/history.json")) && !existsSync(join(root, ".toscanini/runtime/.lock")));
 });
 
+test("a task adds its project to Studio, but not on a machine with a key, whose Studio goes away, until a person asks", async () => {
+  const site = await online(), key = await site.key("Shop"), has = ({ home, root }) => { const store = openStore(home); try { return Boolean(store.projectAt(root)); } finally { store.close(); } };
+  for (const [value, added] of [["", true], [key, false], ["shop:half", false]]) {
+    const here = machine(site.url, value); await here.task("start", "One", "--type", "feature"); await here.task("next");
+    assert.equal(has(here), added, value ? "a key" : "no key");
+    if (added) continue;
+    const { status, text } = await here.run("init", "--yes"); assert.equal(status, 0, text);
+    assert.equal(has(here), true); assert.match((await here.run("history")).text, /open {2}One/);
+  }
+});
+
 test("the command ends when the time is over, also when the name of the server or of the proxy is not answered", async () => {
   // A lookup that stays, as when a name server takes the question and never answers. Nothing in the process can stop it. The process that
   // looks up gets no options, so there the program itself is one that stays.

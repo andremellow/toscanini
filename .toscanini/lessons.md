@@ -81,3 +81,9 @@ From pull request 42, P2. The request to validate a flow could judge old files o
 Before you run a situation, write what should come out: which words, who is named, in what order, with which numbers. Take it from the request and the documentation, not from the code. Then compare the whole output with it. Without this, a wrong name or a wrong order is seen on the screen and still passes.
 
 From the task that makes the agents of the flow really run, before its pull request, P2 and P3. Two problems were run and called right: the work left to the main agent came last, though the flow had it first, and a rejection was said to come from an agent that never ran.
+
+## What is thrown away to compare can be what makes two things different
+
+When code removes or changes part of a name, an address or a path before it compares, list each part that is lost. For each one, look for a case where only that part differs and the two things are not the same. A test with examples where those parts never matter proves nothing about the rest. Test both sides: different ways to write one thing, and two things that differ in only one part. When it is not certain, choose the mistake that the person can see and undo.
+
+From pull request 50, P2. Two repositories on one server, with different ports, were taken for one, and the second one's flow went to the project of the first. The test had only GitHub addresses for what must be the same, and eight rounds of review did not ask about other servers.

@@ -6,10 +6,10 @@ import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { digest as hash, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
-import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
+import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
@@ -18,7 +18,8 @@ import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink, refOf } from "../studio/runs.mjs";
 import { question, testLines } from "./tests.mjs";
-import { adopt, bring, freshen, keepTests, takeAnswers, withAnswers, lessonsFor, planned, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
+import { arrive, goneFrom, takeArrived } from "./arrive.mjs";
+import { bring, freshen, heard, keepTests, saw, takeAnswers, withAnswers, lessonsFor, planned, stateOf, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
 import { hint, nothing, show as showRejected, suggest } from "./learn.mjs";
 import * as tasks from "./task.mjs";
 import { waitFor } from "./checks.mjs";
@@ -99,9 +100,15 @@ async function suggested({ flow, config }, talk) {
 const sameChanges = (a, b) => isDeepStrictEqual([a?.changes, a?.conflicts, a?.tools], [b?.changes, b?.conflicts, b?.tools]);
 const changed = (what) => `The flow or its files changed before your answer, so nothing was ${what}. Run this again.`;
 
+/** Where init works: the project a folder is in, when it has its own flow inside the repository, or the top of the repository. */
+function ownFolder(target) {
+  const top = repositoryOf(target), own = projectRoot(target);
+  return own?.startsWith(`${top}/`) ? own : top;
+}
+
 export async function initCommand(args) {
   const { values } = parseArgs({ args, options: { target: { type: "string", default: "." }, flow: { type: "string" }, project: { type: "string" }, for: { type: "string" }, yes: { type: "boolean", short: "y", default: false }, "dry-run": { type: "boolean", default: false }, replace: { type: "boolean", default: false }, force: { type: "boolean", default: false } }, strict: true });
-  const root = repositoryOf(values.target), talk = process.stdin.isTTY && process.stdout.isTTY && !values.yes;
+  const root = ownFolder(values.target), talk = process.stdin.isTTY && process.stdout.isTTY && !values.yes;
   if (root === realpathSync(homedir())) throw new Error("This is your home folder. Run it inside a project.");
   if (classic(root) && !values.replace) throw new Error("This project has the earlier Toscanini, with fixed agents. Both together would give your agents two different sets of orders.\nTo change it to a flow, run: toscanini init --replace --dry-run, and then without --dry-run.\nFiles that were changed by hand there are kept.");
   await withStudio(async (store) => {
@@ -113,7 +120,7 @@ export async function initCommand(args) {
     known ??= joined;
     // The project before any question. An answer is about this one, and does not replace what changes in Studio meanwhile.
     const before = known, moved = ({ project }) => project?.id !== before?.id || project?.rev !== before?.rev;
-    const keep = here && !values.flow && (!known || ["project", "both"].includes(compare(root, studioConfig(store, known))));
+    const state = here && known && !values.flow ? stateOf(store, root, known) : "none", keep = here && !values.flow && (!known || ["project", "both"].includes(state));
     let pick = null;
     if (keep) {
       console.log(`This project already has the flow "${readFlow(root).flow.name}", from its repository. It stays as it is.${known ? " Studio has a different one: to use that, run 'toscanini update --from studio'." : ""}`);
@@ -128,10 +135,11 @@ export async function initCommand(args) {
     }
     let changes = { agents: {}, added: [] };
     // The flow as it will be written. Studio itself changes only after the files are in the project.
-    const more = (project) => (here && project ? withAnswers(root, project) : null);
+    const more = (project) => (here && project ? withAnswers(store, root, project) : null);
     const look = () => {
       const project = studioProject(store, root) ?? (joined && store.projects().items.find(({ id }) => id === joined.id));
-      if (!pick) return { project, config: keep ? readFlow(root) : project && studioConfig(store, project) };
+      // What Studio has counts too when the repository's is written: an edit there is not in the files, and would be taken as seen.
+      if (!pick) { const studio = project && studioConfig(store, project); return { project, studio: studio && flowDigest(studio), config: keep || state === "same" ? readFlow(root) : studio }; }
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
       const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
@@ -144,28 +152,34 @@ export async function initCommand(args) {
     const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
     if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
     for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
-    const { project, flow, config } = look();
+    const { project, studio, flow, config } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
     console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
+    // One changed by hand stays without --force. One that cannot be read is replaced, and nobody can say what it had.
+    const gone = (() => { try { return here && !keep && !next.conflicts.includes(FLOW) ? goneFrom(readFlow(root), config) : []; } catch { return []; } })();
+    if (gone.length) console.log(`This is only in the repository, and goes away:\n${gone.map((text) => `- ${text}\n`).join("")}`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
     if (pick && project && project.flow !== pick && (Object.keys(project.changes.agents).length || project.changes.added.length || project.changes.layout)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
-    if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
+    if (now.project?.id !== project?.id || now.project?.rev !== project?.rev || now.studio !== studio || !now.config || flowDigest(now.config) !== flowDigest(config)) throw new Error(changed("written"));
     if (!sameChanges(await planning(next.collected), next) || !sameChanges(classic(root) ? retireClassic(root) : null, old)) throw new Error(changed("written"));
     // An AGENTS.md with nothing left stays, empty, when the flow writes it again: CLAUDE.md can be a link to it.
     if (old) apply(root, { changes: old.changes.map((change) => (change.content === "" && next.uses.includes(change.path) ? { ...change, action: "update" } : change)) });
     // The earlier version had its part in files the flow also uses, so what is left is read again.
     if (!apply(root, old ? await planning(next.collected) : next)) throw new Error(changed("written"));
-    if (joined) store.placeProject(joined.id, root);
+    if (joined) store.placeProject(joined.id, mainFolder(root));
     const said = { areas: config.areas, ...(config.tests ? { tests: config.tests } : {}) };
-    const added = project || !pick ? project : store.useProject({ path: root, flow: pick, areas: config.areas });
-    const saved = !pick ? (project ? takeAnswers(store, root, project) : adopt(store, root, config))
+    const added = project || !pick ? project : store.useProject({ path: mainFolder(root), flow: pick, areas: config.areas });
+    const saved = !pick ? (project ? takeAnswers(store, root, project) : arrive(store, root, { asked: true }).project)
       : store.saveProject(added.id, { ...added, flow: pick, base: flow, changes, ...said }, added.rev, true);
-    apply(root, { changes: [], config }, studioConfig(store, saved));
+    // The other flow that the repository has shows in Studio too. One from Studio is there already.
+    if (!keep) saw(store, root, config);
+    else if (project && await heard(store)) arrive(store, root);
+    apply(root, { changes: [], config: next.config }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
     await syncNow(store);
@@ -196,12 +210,24 @@ function retireClassic(root) {
 
 export async function updateCommand(root, { dryRun, from, force }) {
   await withStudio(async (store) => {
-    const project = dryRun ? studioProject(store, root) : takeAnswers(store, root, studioProject(store, root)), studio = project && studioConfig(store, project), state = compare(root, studio);
+    const project = dryRun ? studioProject(store, root) : takeAnswers(store, root, studioProject(store, root)), state = stateOf(store, root, project);
+    let studio = project && studioConfig(store, project);
     if (from && !["studio", "project"].includes(from)) throw new Error("--from accepts studio or project");
     if (from === "studio" && !studio) throw new Error("This project is not in Studio on this computer. Run 'toscanini init'.");
     if (state === "both" && !from) throw new Error("The flow is different in Studio and in this repository, and Toscanini cannot tell which one is newer.\nKeep one: toscanini update --from studio, or toscanini update --from project");
     const useStudio = from ? from === "studio" : state === "studio";
-    const config = useStudio ? studio : readFlow(root), next = dryRun ? await planned(root, config, store, { force }) : await bring(root, config, store, studio, { force });
+    const config = useStudio ? studio : readFlow(root);
+    // Who keeps the repository's flow chose it for Studio too.
+    if (project && !dryRun && from === "project") {
+      await syncNow(store);
+      // It may have been changed, or taken out, on the web meanwhile.
+      const found = studioProject(store, root), differs = found && stateOf(store, root, found) !== "same";
+      const { project: chosen, kept, replaced } = found ? takeArrived(store, root) : {};
+      studio = chosen && studioConfig(store, chosen);
+      if (differs) console.log(`Studio uses the repository's flow for "${chosen.name}" too.${kept ? ` What it had there stays in Studio as "${kept}", only for this project.` : ""}${replaced.length ? `\nThis was only in Studio, and the repository's took its place. To have it back, change it there, in Projects:\n${replaced.map((text) => `- ${text}\n`).join("")}` : ""}`);
+      await syncNow(store);
+    }
+    const next = dryRun ? await planned(root, config, store, { force }) : await bring(root, config, store, studio, { force });
     if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
     show(next, { force });
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");

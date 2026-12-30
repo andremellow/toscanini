@@ -208,7 +208,8 @@ export function skillsInUse(members: Member[], flows: SavedFlow[], projects: Pro
   };
   for (const member of members) add(member, { name: member.name, where: "Team", href: `#/team/${member.id}` });
   const inside = (flow: Flow, where: string, href: string, counts: (agent: Agent) => boolean = () => true) => { for (const agent of agentsOf(flow)) if (!agent.member && counts(agent)) add(agent, { name: agent.name, where, href }); };
-  for (const flow of sharedFlows(flows)) inside(flow, flow.name, `#/flow/${flow.id}`);
+  // A flow of a project that runs another one is on its own too.
+  for (const flow of flows.filter((flow) => !flow.project || !usersOf(flow, projects).length)) inside(flow, flow.name, `#/flow/${flow.id}`);
   for (const project of projects) {
     const flow = flows.find((other) => other.id === project.flow), mine = [...Object.keys(project.changes.agents), ...project.changes.added.map(({ id }) => id)];
     const keys = (agent: Agent) => skillsOf(agent).map(({ skill }) => skillKey(skill));
@@ -480,6 +481,27 @@ export const countChanges = (changes: Changes) => Object.keys(changes.agents).le
 
 export const bare = ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, around }: Flow): Flow => ({ schemaVersion, name, about, origin, icon, color, types, steps, bench, ...(around ? { around } : {}) });
 export const sharedFlows = (flows: SavedFlow[]) => flows.filter((flow) => !flow.project);
+const usersOf = (flow: SavedFlow, projects: Project[]) => projects.filter((project) => project.flow === flow.id);
+/** Where a flow opens. One of a project that runs another flow opens as itself. */
+export const flowHref = (flow: SavedFlow, projects: Project[]) => (flow.project && usersOf(flow, projects).length ? `#/project/${flow.project}` : `#/flow/${flow.id}`);
+export function usedBy(flow: SavedFlow, projects: Project[]) {
+  const users = usersOf(flow, projects).map((project) => project.name);
+  return flow.project ? `Only for ${projects.find((project) => project.id === flow.project)?.name ?? "one project"}${users.length ? "" : ", not in use"}` : users.length ? `Used by ${listed(users)}` : "No project uses it yet";
+}
+/** Whether the page has the flow that a repository runs, as Studio has it now. An older one, or none, waits for the page to load again. */
+export const upToDate = ({ flow, flowRev }: { flow: string; flowRev: number }, flows: SavedFlow[]) => flows.some(({ id, rev }) => id === flow && rev >= flowRev);
+/** What leaves Studio with a project, in words. */
+export function takenAway(project: Project, flows: SavedFlow[]) {
+  const own = flows.filter((flow) => flow.project === project.id), changed = !own.some((flow) => flow.id === project.flow) && countChanges(project.changes) > 0;
+  if (!own.length) return "What you changed in the flow only for it goes with it.";
+  return `${own.length === 1 ? "The flow made only for it goes" : `The ${own.length} flows made only for it go`} with it${changed ? ", and what you changed only there" : ""}.`;
+}
+/** What an address shows: a flow, and the project it is seen in. */
+export function opened({ page, id }: { page: string; id: string }, flows: SavedFlow[], projects: Project[]) {
+  const asked = page === "flow" ? flows.find((flow) => flow.id === id) : undefined;
+  const project = projects.find((other) => (page === "project" ? other.id === id : asked?.project && other.id === asked.project && other.flow === id)) ?? null;
+  return { project, flow: flows.find((flow) => flow.id === (project?.flow ?? id)) ?? sharedFlows(flows)[0] };
+}
 /** The flow a project runs. One made only for it is used as it is; a shared one comes with what the project changes. */
 export function runs(project: Project, flows: SavedFlow[]): Flow {
   const own = flows.find((flow) => flow.id === project.flow && flow.project === project.id);
