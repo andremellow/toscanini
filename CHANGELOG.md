@@ -12,6 +12,7 @@
 - A task links to its pull request and to its conversation. Your coding agent adds them with `toscanini task link <address>`, also after the task is over, and History opens them. The rules of your project ask for it: `toscanini update`, or the next task, brings them. Links stay on this computer, and go to your account only when titles and texts do. A computer that already sends those sends links too.
 - History shows what runs now first, under "Running now": whether it is working or waits for you, also with a question in the middle of a step, the step and who is in it, where it runs, and when it was last heard of. History opens on it, at the step where it is. After 24 hours without news, a task that never ended goes to the others, under "Earlier", in grey.
 - On a small window, a click on a task in the list of History goes to it. Before, only a phone did.
+- With Node 24, the history of a task in the cloud arrives also through a proxy. Before, it sometimes did not, and the note said that the address could not be reached.
 
 ## 0.11.0
 

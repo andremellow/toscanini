@@ -1418,6 +1418,18 @@ test("through the proxy of the machine the history arrives, and the certificate 
   const { length } = lines; assert.match(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS, NO_PROXY: "studio.test" }), /could not be reached/); assert.equal(lines.length, length, "it went direct");
 });
 
+test("through a proxy the history arrives also when what the server said waits unread", { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" }, async () => {
+  // Node 24 looks for unread data on the socket of a request at the next tick. The command stops for a moment right before it, so the answer of the server is always there.
+  const folder = temporary("tls"), file = (name) => join(folder, name);
+  writeFileSync(file("slow.mjs"), 'import https from "node:https";\nimport { syncBuiltinESMExports } from "node:module";\nconst { request } = https;\nhttps.request = (...all) => { const sent = request(...all); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return sent; };\nsyncBuiltinESMExports();\n');
+  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=studio.test", "-addext", "subjectAltName=DNS:studio.test", "-keyout", file("key.pem"), "-out", file("cert.pem")]); assert.equal(made.status, 0, String(made.stderr));
+  const site = await online(["Shop"], { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) });
+  const proxy = createServer().on("connect", (request, socket) => { const line = connectTo(site.port, "127.0.0.1", () => { socket.write("HTTP/1.1 200 OK\r\n\r\n"); line.pipe(socket).pipe(line); }); for (const end of [line, socket]) end.on("error", () => { line.destroy(); socket.destroy(); }); });
+  await new Promise((done) => proxy.listen(0, "127.0.0.1", done)); closing.push(() => { proxy.closeAllConnections(); proxy.close(); });
+  const { task } = machine(site.url, await site.key("Shop"), { env: { HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, NODE_EXTRA_CA_CERTS: file("cert.pem"), NODE_OPTIONS: `--import ${pathToFileURL(file("slow.mjs"))}` } });
+  await task("start", "One", "--type", "feature"); assert.doesNotMatch(await task("next"), /Note:/); assert.equal((await site.things()).length, 1);
+});
+
 test("a task with checks, answers and reasons of today's engine arrives finished, without a text, and no computer writes over it", async () => {
   const site = await online(), { root, task, run, outputs } = machine(site.url, await site.key("Shop"));
   const flow = cleanFlow({ ...FLOW, steps: [
