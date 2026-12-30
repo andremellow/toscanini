@@ -17,6 +17,8 @@ import { collectSkills } from "../scripts/flow/skills.mjs";
 import { REST, skillKey, skillsFor, withSkills } from "../scripts/studio/changes.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
+// The tests may run on a machine that has a key of its own.
+delete process.env.TOSCANINI_HISTORY_KEY;
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 const read = (...path) => readFileSync(join(...path), "utf8");
 const noTerminal = process.platform === "win32" ? "needs a Unix terminal" : spawnSync("python3", ["-c", "import pty"]).status !== 0 ? "needs python3" : false;
@@ -314,7 +316,7 @@ test("a link in the project does not lead Toscanini out of it", () => {
 });
 
 test("the record of the tasks stays inside the project", () => {
-  for (const [path, to] of [["", "out"], ["/tasks", "out"], ["/sessions", "out"], ["/events.jsonl", "out/note.md"], ["/lessons.json", "out/note.md"]]) {
+  for (const [path, to] of [["", "out"], ["/tasks", "out"], ["/sessions", "out"], ["/events.jsonl", "out/note.md"], ["/lessons.json", "out/note.md"], ["/history.json", "out/note.md"]]) {
     const here = started();
     elsewhere(here);
     rmSync(join(here.root, `.toscanini/runtime${path}`), { recursive: true, force: true });
@@ -3782,7 +3784,7 @@ test("without hooks too the main agent writes only after the person said so, wit
   here.ok("task", "without", "dev", "cannot start"); here.ok("task", "answer", "yes, you do it", "--go-on");
   here.done("dev"); here.next(); here.done("rev", "r1"); here.done("hunter", "h1");
   assert.match(here.next().split("\n")[0], /4 of 4 agents have no proof that they ran/);
-  assert.match(reportOf(here), /did the work of dev, as the person decided[\s\S]*yes, you do it \(written by the main agent, not seen\)/);
+  assert.match(reportOf(here), /did the work of dev, and says that the person decided it\.[\s\S]*dev approved \(written by the main agent, which says that the person decided it\)[\s\S]*yes, you do it \(written by the main agent, not seen\)/);
 });
 
 test("without hooks, the agent itself can still run after the person let the main agent do its work", () => {
@@ -3866,7 +3868,7 @@ test("a second editor goes on while the person decides about the first, and so d
   here.next("task", "without", "dev", "cannot start");
   assert.equal(here.edit("app.js", "dev2"), ""); assert.match(here.edit("app.js", "dev"), WAITING); assert.match(here.edit("app.js"), WAITING);
   const said = here.person("Write it yourself", "--go-on");
-  assert.match(said, /Start this agent now as a subagent[\s\S]*- toscanini-dev2 [\s\S]*When they have finished, do the work of dev yourself[\s\S]*do not do theirs yourself\. When all of it is finished/);
+  assert.match(said, /\nDo the work of dev yourself[\s\S]*When that is finished, start this agent as a subagent[^\n]*\n- toscanini-dev2 [\s\S]*do not do theirs yourself\. When all of it is finished/);
   here.next("task", "without", "dev2", "cannot start");
   assert.equal(here.edit("app.js"), ""); assert.match(here.edit("app.js", "dev2"), WAITING);
   here.person("No", "--again"); here.next("task", "done", "dev", "approve", "Wrote it");
@@ -3924,7 +3926,80 @@ test("the end tells both who has no proof and who the person left out", () => {
 test("only agents that are still to start wait for each other", () => {
   const here = atWork(small([step("build", [agent("dev", { edits: true }), agent("dev2", { edits: true }), agent("doc")])]));
   assert.match(here.next(), /one after the other in this order/);
-  assert.match(leave(here, "dev", "Write it yourself", "--go-on"), /Start these agents now, at the same time[\s\S]*toscanini-dev2 [\s\S]*toscanini-doc /);
+  assert.match(leave(here, "dev", "Write it yourself", "--go-on"), /Do the work of dev yourself[\s\S]*When that is finished, start these agents, at the same time[\s\S]*toscanini-dev2 [\s\S]*toscanini-doc /);
+});
+
+test("the main agent does its part where the flow puts it: first, in the middle or last", () => {
+  const three = small([step("build", ["schema", "screens", "last"].map((id) => agent(id, { edits: true }))), checks("review", "rev")]);
+  const order = (said) => [...said.matchAll(/^- toscanini-(\w+) |work of (\w+) yourself/gm)].map((match) => match[1] ?? `me: ${match[2]}`);
+  for (const [who, wanted, words] of [["schema", ["me: schema", "screens", "last"], /\nDo the work of schema yourself[\s\S]*When that is finished, start these agents, one after the other in this order/], ["screens", ["schema", "me: screens", "last"], /\nStart this agent now[\s\S]*When that is finished, do the work of screens yourself[\s\S]*When that is finished, start this agent/], ["last", ["schema", "screens", "me: last"], /\nStart these agents now, one after the other in this order[\s\S]*When that is finished, do the work of last yourself/]]) {
+    const here = atWork(three), said = leave(here, who, "Write it yourself", "--go-on");
+    assert.deepEqual(order(said), wanted); assert.match(said, words); assert.match(said, /\n  toscanini task done \w+ approve\|reject "<what you did/);
+    for (const id of ["schema", "screens", "last"].filter((id) => id !== who)) here.says(id, "VERDICT: APPROVE");
+    assert.deepEqual(order(here.next()), [`me: ${who}`], "what is done is not asked again");
+    // The task comes back, and the order is the same.
+    here.next("task", "done", who, "approve", "Wrote it"); here.next(); assert.deepEqual(order(here.turn({ rev: "Leaks." })), wanted);
+  }
+  // Without hooks and in Codex too.
+  const quiet = unseen(three); quiet.ok("task", "without", "screens", "cannot start"); assert.deepEqual(order(quiet.ok("task", "answer", "yes", "--go-on")), ["schema", "me: screens", "last"]);
+  const codex = unseen(three); codex.task((task) => { task.tool = "codex"; }); codex.ok("task", "without", "schema", "cannot start");
+  assert.match(codex.ok("task", "answer", "yes", "--go-on"), /Do the work of schema yourself[\s\S]*start these agents, one after the other[^\n]*fork_turns set to "none":\n- toscanini_screens /);
+});
+
+test("what the main agent said for work it did itself is never told as the word of the agent", () => {
+  const here = atWork(small([{ ...build(), agents: [agent("dev", { edits: true, name: "Builder" })] }, checks("review", "rev")])), ME = "The main agent, who did the work of Builder,"; leave(here, "dev", "Write it yourself", "--go-on");
+  here.next("task", "done", "dev", "reject", "It cannot be done like this");
+  const asked = here.next(); assert.ok(asked.includes(`${ME} says:\nIt cannot be done like this`)); assert.doesNotMatch(asked, /^Builder says/m);
+  here.person("Try again", "--again"); assert.match(here.brief("dev"), /### From the main agent, who did the work of Builder\n\nIt cannot be done like this/); assert.doesNotMatch(here.brief("dev"), /### From Builder/);
+  here.next("task", "done", "dev", "reject", "Not this either"); here.next(); here.person("Take it as it is", "--go-on");
+  assert.match(here.brief("rev"), /### From the main agent, who did the work of Builder, in build/);
+  assert.match(here.studio((store) => store.projects().items.length && JSON.stringify(read(here.root, ".toscanini/runtime/events.jsonl"))), /main-agent/);
+  const end = here.turn({ rev: "" }); assert.match(end, /The main agent, who did the work of Builder: Not this either/); assert.doesNotMatch(end, /- Builder: /);
+  const learn = here.ok("task", "learn", "--session", "s1"); assert.match(learn, /## The main agent, who did the work of Builder \(dev\), in build: /); assert.doesNotMatch(learn, /## Builder/);
+  // The agent itself is still told by its name.
+  const real = atWork(small([build(), checks("review", "rev")])); assert.match(real.turn({ dev: "Stuck." }), /\ndev says:\nStuck\./);
+});
+
+test("an agent the person decided about does not hold the conversation anymore", () => {
+  const stop = (here) => here.hook("Stop", {})?.decision, begins = (here, who) => here.hook("SubagentStart", { agent_type: `toscanini-${who}`, agent_id: `${who}-1` });
+  for (const [how, words] of [["--go-on", "Write it yourself"], ["--again", "No, start it"]]) {
+    const here = atWork(small()); here.turn({ clerk: "" }); begins(here, "dev"); assert.equal(stop(here), undefined, "it works");
+    leave(here, "dev", words, how); assert.equal(stop(here), "block", how);
+  }
+  const here = atWork(small()); here.turn({ clerk: "" }); here.turn({ dev: "" }); begins(here, "rev"); begins(here, "hunter"); leave(here, "rev", "Go on", "--go-on");
+  assert.equal(stop(here), undefined, "hunter still works"); here.says("hunter", "VERDICT: REJECT"); assert.equal(stop(here), "block");
+  // One that hung and was started again holds nothing after the second one ended.
+  const twice = atWork(small()); begins(twice, "clerk"); twice.hook("SubagentStop", { agent_type: "toscanini-clerk", agent_id: "other", last_assistant_message: "VERDICT: APPROVE" }); assert.equal(stop(twice), "block");
+});
+
+test("what the person said is kept when the agent they were asked about ends first", () => {
+  const here = atWork(small()); here.next("task", "without", "clerk", "cannot start"); here.hook("UserPromptSubmit", { prompt: "Yes, and use blue in the button" });
+  here.says("clerk", "VERDICT: APPROVE");
+  assert.deepEqual([here.task().status, here.task().left, here.task().answers.map(({ go, without }) => [go, without])], ["open", undefined, [["ran", "clerk"]]]);
+  assert.match(here.no("task", "answer", "yes", "--go-on", "--session", "s1"), /clerk ran after all, so nothing is left to decide\. What the person wrote is kept/);
+  assert.match(here.next(), /Step 2 of 3/); assert.match(here.brief("dev"), /clerk ran after all[^\n]*Yes, and use blue in the button/);
+  here.turn({ dev: "" }); const end = here.turn({ rev: "", hunter: "" }); assert.match(end, PASSED); assert.match(end, /clerk ran after all[^\n]*Yes, and use blue in the button/);
+  // Nothing was said yet, so there is nothing to keep.
+  const quiet = atWork(small()); quiet.next("task", "without", "clerk", "cannot start"); quiet.says("clerk", "VERDICT: APPROVE"); assert.deepEqual(quiet.task().answers, []);
+});
+
+test("a run named for work the person gave the main agent is told what to do", () => {
+  const here = atWork(small()); here.turn({ clerk: "" }); leave(here, "dev", "Write it yourself", "--go-on");
+  const said = here.no("task", "done", "dev", "approve", "ok", "--run", "x", "--session", "s1"); assert.match(said, /decided that you do the work of dev[\s\S]*without --run/); assert.doesNotMatch(said, /task without/);
+});
+
+test("the end says that the person let the main agent write, also when the agent itself ran", () => {
+  const here = atWork(small()); here.turn({ clerk: "" }); leave(here, "dev", "Write it yourself", "--go-on"); here.turn({ dev: "" });
+  const end = here.turn({ rev: "", hunter: "" });
+  assert.match(end, /^The task is finished\. The person let the main agent do the work of dev too, so part of it can be its own\./); assert.doesNotMatch(end, PASSED); assert.doesNotMatch(end, PROOF);
+});
+
+test("where no hook sees this conversation, a task under another session is told that there is no proof", () => {
+  const here = unseen(small(), "77777777-aaaa"), said = here.ok("task", "start", "Other", "--type", "feature", "--session", "script-1");
+  assert.match(said, /Warning: this task was started[\s\S]*Note: Toscanini's hooks do not see this conversation/);
+  // With two ids, the one that the hooks know counts.
+  const both = conversation(); both.env.CODEX_THREAD_ID = REAL; both.env.CLAUDE_CODE_SESSION_ID = "99999999-cccc"; both.ok("task", "start", "Work", "--type", "feature", "--session", "my-session");
+  assert.match(both.no("task", "done", "clerk", "approve", "ok", "--run", "a1", "--session", "my-session"), new RegExp(`This conversation is ${REAL}`));
 });
 
 test("another session is refused only where the hooks see this conversation", () => {
@@ -3943,7 +4018,7 @@ test("another session is refused only where the hooks see this conversation", ()
 test("the texts for the agents say that only the person leaves an agent out", () => {
   const here = started();
   assert.match(read(here.root, ".toscanini/flow.md"), /Only the person leaves an agent out, or lets the main agent do its work\./);
-  assert.match(read(here.root, "AGENTS.md"), /cannot run, or it ran and Toscanini did not see it, run `toscanini task without <agent> "<why>"`, and the person decides/);
+  assert.match(read(here.root, "AGENTS.md"), /cannot run, or it ran where Toscanini's hooks see this conversation and they did not see it, run `toscanini task without <agent> "<why>"`, and the person decides/);
 });
 
 /** Says yes to every command, and goes on until an agent or the person is needed. */

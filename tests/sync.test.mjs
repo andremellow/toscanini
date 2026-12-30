@@ -774,6 +774,15 @@ test("the computers of an account are only its own, also in Firestore", async ()
   const asked = [], fake = firestoreDrive({ project: "p", emulator: "x", fetcher: async (url, { body }) => { asked.push(JSON.parse(body)); return { ok: true, json: async () => [] }; } });
   await fake.where("computers", "account", "user_1");
   assert.deepEqual(asked[0].structuredQuery.where.fieldFilter, { field: { fieldPath: "account" }, op: "EQUAL", value: { stringValue: "user_1" } });
+  const paths = [], inside = firestoreDrive({ project: "p", emulator: "x", fetcher: async (url, { body }) => { paths.push([url.split("/documents")[1], JSON.parse(body).structuredQuery.from]); return { ok: true, json: async () => [] }; } });
+  await inside.where("computers", "account", "user_1"); await inside.where("accounts/user_1/things", "kind", "project"); await inside.after("accounts/user_1/things", 0);
+  assert.deepEqual(paths, [[":runQuery", [{ collectionId: "computers" }]], ...Array(2).fill(["/accounts/user_1:runQuery", [{ collectionId: "things" }]])]);
+});
+
+test("the projects of an account are only its own, without the ones that are gone", async () => {
+  const hub = createHub(newDrive()), put = (account, id, base, body) => hub.exchange(account, 0, [{ kind: "project", id, base, body }]);
+  await put("user_1", "b", 0, '{"name":"Shop"}'); await put("user_1", "a", 0, '{"name":"Blog"}'); await put("user_1", "c", 0, '{"name":"Old"}'); await put("user_1", "c", 3, null); await put("user_2", "d", 0, '{"name":"Theirs"}');
+  assert.deepEqual(await hub.projects("user_1"), [{ id: "a", name: "Blog" }, { id: "b", name: "Shop" }]);
 });
 
 test("two places never lose something written between the numbers", async () => {
@@ -858,6 +867,7 @@ test("the shared copy puts back what an earlier version leaves out, always from 
   const last = await shared(), old = before0110(JSON.parse(last.body)); old.flow.name = "Renamed";
   const answer = await hub.exchange("a", last.seq, [{ kind: "flow", id: mine, base: last.seq, body: JSON.stringify(old) }]);
   assert.ok(answer.things[0].seq > answer.done[0].seq, "whoever sent it gets it back whole");
+  assert.ok(answer.done[0].seq > last.seq, "each of the two has a number of its own"); assert.equal(answer.seq, answer.things[0].seq);
   await here.sync.now(); await there.sync.now();
   for (const { store } of [here, there]) {
     const flow = store.flows().items.find(({ id }) => id === mine);

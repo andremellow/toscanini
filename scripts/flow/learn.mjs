@@ -10,12 +10,13 @@ import { join } from "node:path";
 import { plain, TAKEN_OUT } from "../studio/runs.mjs";
 import { agentsIn } from "./join.mjs";
 import { RUNTIME } from "./project.mjs";
-import { findAgent, save } from "./task.mjs";
+import { findAgent, save, voice } from "./task.mjs";
 
 const MOST = 3, LONGEST = 600, CUT = 1500, ALL = 12_000;
 const OVER = ["finished", "cancelled"];
 const list = (value) => (Array.isArray(value) ? value : []);
 const isText = (value) => typeof value === "string" && value.trim() !== "";
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 const spoken = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
 /** A date of this time. Another one can be too large to count from. */
@@ -36,7 +37,7 @@ export function rejectionsOf(task) {
   const stepName = (id) => task.flow.steps.find((step) => step.id === id)?.name ?? id;
   const warns = (id) => findAgent(task, id)?.onReject === "warn";
   const found = (step, results, after) => list(results).filter((result) => result?.verdict === "reject" && findAgent(task, result.agent)).map((result) => ({
-    agent: result.agent, step: stepName(step), text: spoken(result.text), after: result.accepted ? "the person accepted it" : warns(result.agent) ? "it was only a warning" : after,
+    agent: result.agent, ...(result.main ? { main: true } : {}), step: stepName(step), text: spoken(result.text), after: result.accepted ? "the person accepted it" : warns(result.agent) ? "it was only a warning" : after,
   }));
   const past = list(task.history).filter(Boolean).flatMap((entry) => {
     const after = entry.back ? `the task went back to ${stepName(entry.back)}` : "the task went on";
@@ -82,8 +83,9 @@ const command = (task) => `toscanini task learn --task ${task.id}`;
 /** Said at the end of a task where something was stopped, until somebody looked at it. */
 export function hint(task) {
   if (learnState(task) !== "ask") return "";
-  const checks = failedChecks(task), all = rejectionsOf(task).length;
-  return `\n\n${!checks ? "Agents rejected something" : checks === all ? "A check failed" : "Agents rejected something and a check failed"} in this task. Before you show the result to the person, run: ${command(task)}`;
+  const found = rejectionsOf(task), checks = found.some(({ agent }) => !agent), agents = found.some(({ agent, main }) => agent && !main), main = found.some(({ main }) => main);
+  const what = [agents ? "agents rejected something" : main ? "the main agent rejected work it did itself" : "", checks ? "a check failed" : ""].filter(Boolean).join(" and ");
+  return `\n\n${capital(what)} in this task. Before you show the result to the person, run: ${command(task)}`;
 }
 
 function mustBeOver(task) {
@@ -102,8 +104,8 @@ export function show(task, elsewhere = "") {
   if (!all.length) return `No agent rejected anything and no check failed in "${called(task)}", so there is nothing to learn from it here.`;
   const parts = [];
   let size = 0;
-  for (const { agent, step, after, text } of all) {
-    const part = `## ${agent ? `${name(agent)} (${agent})` : "A check failed"}, in ${step}: ${after}\n\n${cut(text, !agent) || "It gave no reason."}`;
+  for (const { agent, main, step, after, text } of all) {
+    const part = `## ${agent ? `${voice(task, { agent, main }, "The")} (${agent})` : "A check failed"}, in ${step}: ${after}\n\n${cut(text, !agent) || "It gave no reason."}`;
     if ((size += part.length) > ALL) break;
     parts.push(part);
   }

@@ -24,7 +24,7 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
   const mayEnter = (email) => !allowed.size || allowed.has(email), within = createLimit(perMinute);
   // Each address has its own share, so a stranger who keeps trying does not keep others out.
   const tries = createLimit(120), triesADay = createLimit(3000, 24 * HOUR), signIns = createLimit(30), looks = createLimit(12, HOUR);
-  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)) && triesADay(addressOf(request)), arriving: createTurns(2, 40), turn: createTurns(2, 12), page });
+  const computers = createComputers({ hub, origin, mayEnter, within, strangers: (request) => tries(addressOf(request)) && triesADay(addressOf(request)), arriving: createTurns(2, 40), turn: createTurns(2, 12), keyWithin: createLimit(60), page });
   // Which sign-ins and visits ended. A sign-in counts once. A visit that ended is also kept in the shared copy, for the next server.
   const used = new Map(), visits = new Map();
   const remember = (map, name, value, until) => { if (map.size > 20_000) for (const [other, item] of map) if (item.until < now()) map.delete(other); map.set(name, { value, until }); };

@@ -4,9 +4,16 @@
 
 - Where Toscanini's hooks see the conversation, only an agent that they saw run counts. The main agent has no command to give its verdict: `toscanini task done --unseen` is gone.
 - Where no hook sees the agents, such as a conversation in the cloud or Codex before you trust the hooks, `toscanini task done` needs the id of the agent's own run, with `--run <id>`. One run cannot stand for two agents of a task. It is still only the word of the main agent, and Toscanini says so.
-- When an agent cannot run, the task asks you, with `toscanini task without <agent> "<why>"`. A yes leaves it out for the rest of the task, or lets the main agent write the code in its place. A no means that it has to run. The report and History keep your words.
+- When an agent cannot run, the task asks you, with `toscanini task without <agent> "<why>"`. A yes leaves it out for the rest of the task, or lets the main agent write the code in its place, where the flow has that part. A no means that it has to run. The report and History keep your words.
 - "Every step of the flow passed" appears only when every agent was seen and nobody was left out. Otherwise the end of the task and the report say first how many agents have no proof that they ran, why, and how to have it next time. `toscanini task start` says it too.
-- History shows the same in the list, in the task and in Eval, also for the tasks you already have. Such a task no longer says "straight through".
+- History shows the same in the list, in the task and in Eval, also for the tasks you already have. Such a task no longer says "straight through", and neither does one where you left an agent out. What the main agent said for work it did itself is told as its own words.
+- History: titles and texts can go to your account for only one project. Choose it in History and turn on its texts, or run `toscanini history texts on --project NAME` in a terminal. The other projects go on sending only numbers. Version 0.11.0 and earlier do not know `--project` here and take it as all projects, so upgrade before you use it.
+- History says "you" only for an answer that Toscanini saw you give. For the others it says that the main agent gave it, and an older record says neither. For a task that you brought in with `toscanini history add`, add the same folder again to correct it, on the computer where you added it before.
+- A task without its texts says where they are and how to read them here. Every task says which flow it ran, and whether Studio has a flow with that name.
+- A click on a ✗, or on any step of a task in History, brings what was said there into sight, also on a wide screen.
+- When several agents recorded exactly the same words, History shows them once, under all their names.
+- Tasks that run in the cloud go to your history by themselves. On the web, in Account, choose a project, press "Make a key" and paste the line in the cloud environment. The key only adds to the history of that project, without titles or texts, and you cancel it like a computer. `docs/web.md` has the details.
+- The community list has one more skill, OpenSpec check: it checks that the finished code matches its OpenSpec change. It needs `openspec` 2.5.0 or later and a project set up with it, and it only advises, so say in the agent's instructions when to reject. OpenSpec proposal, already there, points to the same version of OpenSpec, with the same text as before.
 
 ## 0.11.0
 

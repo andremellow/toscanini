@@ -7,7 +7,7 @@ import { agentsIn } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
-import { leftLines, readTask, usable } from "../flow/task.mjs";
+import { byMain, LEFT_OUT, leftLines, readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
 import { refOf, runFrom } from "./runs.mjs";
 
@@ -77,9 +77,9 @@ function visitsOf(task, now = Date.now()) {
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
     const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
     const reason = (id) => { const why = (joined ?? []).find(({ agent }) => agent === id)?.why; return why ? { why: String(why) } : {}; };
-    for (const agent of agents) Object.assign(agent, results.find((result) => result.agent === agent.id).main ? { why: "written by the main agent, as the person decided" } : reason(agent.id));
+    for (const agent of agents) Object.assign(agent, results.find((result) => result.agent === agent.id).main ? { why: byMain(task, agent.id) } : reason(agent.id));
     start = end;
-    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go }) => ({ words: String(words), go: String(go) })), ...more };
+    return { step, state, worked: Math.max(0, worked), waited: Math.max(0, waited), agents, out: (out ?? []).map(({ agent, why }) => ({ id: agent, why: String(why) })), answers: heard.filter(({ allow, without }) => !allow && !without).map(({ words, go, heard: seen }) => ({ words: String(words), go: String(go), ...(typeof seen === "boolean" ? { heard: seen } : {}) })), ...more };
   };
   const visits = task.history.map((entry) => visit(entry.step, entry.results, entry.in, entry.out, time(entry.at), entry.back ? "back" : "passed", entry.back ? { to: entry.back, ...(entry.checked ? { checked: true } : {}) } : {}));
   const step = task.flow.steps[task.at];
@@ -87,7 +87,7 @@ function visitsOf(task, now = Date.now()) {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
-    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: task.status === "open" && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(task.in?.find(({ agent }) => agent === id)?.why ? { why: String(task.in.find(({ agent }) => agent === id).why) } : {}) })));
+    last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => ({ id, verdict: ["open", "waiting"].includes(task.status) && id !== task.question?.leave && working.includes(id) ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(task.in?.find(({ agent }) => agent === id)?.why ? { why: String(task.in.find(({ agent }) => agent === id).why) } : {}) })));
     // An earlier version refuses a question it does not know, so one about an agent that cannot run is told by having none.
     if (task.status === "waiting" && !task.question?.leave) Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
     visits.push(last);
@@ -98,9 +98,12 @@ function visitsOf(task, now = Date.now()) {
 const marksOf = (visits) => visits.filter((visit) => visit.agents.length || visit.waited || visit.state === "cancelled").map((visit) => visit.state);
 /** How many agents gave a verdict that no hook saw. It is counted each time and never kept, so it is there for old records too, and nothing new goes to the account. */
 const unseenIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter(({ verdict, seen }) => !seen && (verdict === "approve" || verdict === "reject")).map(({ id }) => id))).size;
+/** Whether the person left an agent out. Without the texts nobody knows why one stayed out, but only this makes a task wait in a step where nobody worked and
+    nothing was approved. It is told each time and never kept, too. */
+const withoutIn = (visits) => visits.some(({ state, agents, answers, out, waited }) => out.some(({ why }) => why === LEFT_OUT) || Boolean(state === "passed" && !agents.length && out.length && !answers.length && waited > 0));
 const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: task.status,
-  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits), unseen: unseenIn(visits),
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits), unseen: unseenIn(visits), without: withoutIn(visits),
 });
 const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? "") }; };
 
@@ -140,7 +143,7 @@ export function pastTask({ id: project }, id, projects) {
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits), unseen: unseenIn(visits) });
+const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits), unseen: unseenIn(visits), without: withoutIn(visits) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -189,6 +192,13 @@ export function agentsOver(store, project = "") {
   return { tasks: runs.length, agents: [...agents.values()].sort((a, b) => b.missed - a.missed || b.rejected - a.rejected || b.ran - a.ran) };
 }
 
+/** The tasks that left a record in a folder, the newest first, with when each record last changed. An id starts with the date. */
+export function recordedIn(root) {
+  try {
+    const folder = inside(root, TASKS);
+    return readdirSync(folder).sort().reverse().flatMap((id) => { const file = lstatSync(join(folder, id, "task.json"), { throwIfNoEntry: false }); return file?.isFile() ? [{ id, folder: join(folder, id), mtimeMs: file.mtimeMs }] : []; });
+  } catch { return []; }
+}
 /** Records copied from another place, such as a run in the cloud: the folder of one task, or a folder with several. No link is followed. */
 export function recordsIn(folder, project) {
   const top = resolve(folder), plainFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory(), found = [], learned = [], problems = [];

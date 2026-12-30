@@ -8,6 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { digest as hash, inside, json, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
+import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
 import { apply, check, compare, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
@@ -61,6 +62,8 @@ const syncNow = (store, timeout = 4000) => { const sync = store.sync({ connect: 
 /** What ran goes to Studio, and to the account. Nothing here may stop the work: Codex keeps commands away from the home folder, and
     a server that does not answer has its time. What did not go now goes the next time, or while Studio is open. */
 const keepRuns = () => withStudio(async (store) => { if (collect(store)) await syncNow(store, 1500); }).catch(() => {});
+/** The same for a machine in the cloud, which has a key and no login. */
+const tellAccount = async (root) => { for (const line of await tell(root)) console.log(`\nNote: ${line}`); };
 /** The same project may already be in Studio, from another computer of this account. Then it only needs its folder here. */
 async function fromElsewhere(store, root, values, talk) {
   // What the other computer did a moment ago counts too. Without a connection, what is here has to do.
@@ -243,7 +246,7 @@ function strange(root, given) {
 }
 
 /** The same, when the hooks know the conversation: the other session would hide from them what they see. */
-const hiding = (root, given) => { const own = strange(root, given); return own && tasks.readSession(root, own).seen ? own : null; };
+const hiding = (root, given) => (strange(root, given) && ownIds().find((own) => tasks.readSession(root, own).seen)) || null;
 
 /** Claude Code loads the agents of a project when a conversation starts or is resumed. This one may be older than the flow. */
 function unstarted(root, session) {
@@ -297,11 +300,11 @@ export async function taskCommand(args) {
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
-    const note = await freshen(root), own = strange(root, values.session), early = unstarted(root, session);
+    const note = await freshen(root), own = hiding(root, values.session) ?? strange(root, values.session), early = unstarted(root, session);
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    const unproven = own || tasks.watched(root, task) ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
+    const unproven = tasks.watched(root, task) || hiding(root, values.session) ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
     return console.log(warning + unproven + note + await goOn(root, task));
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
@@ -360,7 +363,7 @@ export async function taskCommand(args) {
       const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
       if (go.length !== 1) throw new Error("Choose one: --again, --back <step>, --go-on or --without");
       // Toscanini hears the person only in their own conversation, and a yes to a command stays for later.
-      const own = strange(root, values.session);
+      const own = hiding(root, values.session) ?? strange(root, values.session);
       if (own && ((values["go-on"] && task.question?.allow) || (task.question?.leave && hiding(root, values.session)))) throw new Error(`This conversation is ${own}, and the task is under another session, where nobody can tell what the person said. Take it first: toscanini task take ${task.id} --session ${own}`);
       going = tasks.answer(root, task, rest.join(" "), { go: go[0] });
       return "";
@@ -368,7 +371,7 @@ export async function taskCommand(args) {
     throw new Error(`Unknown: ${action}\n\n${TASK_HELP}`);
   });
   console.log(going ? text + (await goOn(root, going)) + more : text);
-  if (["next", "answer", "without", "cancel"].includes(action)) await keepRuns();
+  if (["next", "answer", "without", "cancel"].includes(action)) { await keepRuns(); await tellAccount(root); }
 }
 
 const HISTORY_HELP = `toscanini history [--project NAME]                what ran in this project, the newest first
@@ -383,27 +386,39 @@ toscanini history missed <task> --title "<the problem>" --why "<why it got throu
     --proposed "<id>=<lesson>"                        the same, for one agent: the person can accept it in Studio, in History
                         Its words are part of the texts of the problem, which can go to the account, so no names of people and no data in it
 
-toscanini history texts on|off                   whether titles and what you and the agents wrote go to your account too
+toscanini history texts on|off [--project NAME]  whether titles and what you and the agents wrote go to your account too,
+                                                 of all projects, or only of one
 
-Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles and texts stay on this computer until a person turns them on.`;
+Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles and texts stay on this computer until a person turns them on.
+
+A machine in the cloud needs no login: with TOSCANINI_HISTORY_KEY, a key that a person makes on the web, in Account, its tasks go to that history by themselves, without titles or texts.`;
+/** The project with this name or id, or without one the project of this folder. It never guesses. */
+function projectCalled(store, name) {
+  const root = projectRoot("."), projects = store.projects().items, wanted = name?.toLowerCase();
+  const found = wanted === undefined ? [root && studioProject(store, root)].filter(Boolean) : projects.filter((item) => item.id === wanted || item.name.toLowerCase() === wanted);
+  if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${name}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted === undefined ? "This folder is not a project in Studio" : `Studio has no project called "${name}"`}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
+  return found[0];
+}
 export async function historyCommand(args) {
   const text = { type: "string" }, list = { type: "string", multiple: true, default: [] };
   const { values, positionals: [action = "list", ...rest] } = parseArgs({ args, allowPositionals: true, strict: true, options: { project: text, title: text, why: text, level: text, by: text, link: text, agent: list, learned: list, proposed: list, help: { type: "boolean", short: "h", default: false } } });
   if (values.help) return console.log(HISTORY_HELP);
   if (!["list", "add", "missed", "texts"].includes(action)) throw new Error(`Unknown: ${action}\n\n${HISTORY_HELP}`);
   if (action === "texts") {
-    if (!["on", "off"].includes(rest[0])) throw new Error("Say on or off");
-    return void await withStudio((store) => chooseTexts(store, rest[0] === "on"));
+    if (rest.length !== 1 || !["on", "off"].includes(rest[0])) throw new Error("Say on or off, and for only one project also --project NAME");
+    // Without --project it is for all, wherever this runs. A name that is empty or wrong is an error, and never all.
+    return void await withStudio((store) => chooseTexts(store, rest[0] === "on", undefined, values.project === undefined ? {} : { project: projectCalled(store, values.project) }));
   }
   await withStudio(async (store) => {
     collect(store);
     // What ran on another computer counts too, and so does a project from there. Without a connection, what is here has to do.
     await syncNow(store);
-    const root = projectRoot("."), projects = store.projects().items, wanted = values.project?.toLowerCase();
-    const found = wanted ? projects.filter((item) => item.id === wanted || item.name.toLowerCase() === wanted) : [root && studioProject(store, root)].filter(Boolean);
-    if (found.length !== 1) throw new Error(`${found.length ? `There is more than one project called "${values.project}". Use its id: ${found.map(({ id }) => id).join(", ")}` : `${wanted ? `Studio has no project called "${values.project}"` : "This folder is not a project in Studio"}. Say which with --project: ${projects.map(({ name }) => name).join(", ")}`}`);
-    const [project] = found;
-    const { tasks: all, misses } = allTasks(store), mine = all.filter((task) => task.project === project.id);
+    // A machine in the cloud has the key of the project, and a Studio that does not know it. There the records in this folder are the history.
+    const root = projectRoot("."), asked = values.project || undefined, unknown = root && !asked && !studioProject(store, root);
+    const key = root && !asked && ["list", "missed"].includes(action) ? keyFor(root) : null, away = unknown && key?.name ? toldHere(root, key.name) : null;
+    if (unknown && key?.wrong) throw new Error(`This folder is not a project in Studio, and with a key it would not need to be: ${key.wrong}`);
+    const project = away ? { id: key.name, name: key.name } : projectCalled(store, asked);
+    const { tasks: all, misses } = away ?? allTasks(store), mine = all.filter((task) => task.project === project.id);
     if (action === "list") return console.log(mine.map((task) => `${task.id}  ${task.status}  ${task.bare ? `${task.type || "Task"}, ran on another computer` : task.title}${misses.filter((miss) => miss.run === task.id && miss.project === project.id).map((miss) => `\n    got through: ${miss.level}${miss.bare ? "" : ` ${miss.title}`}`).join("")}`).join("\n") || "No tasks yet.");
     if (action === "add") {
       if (rest.length !== 1) throw new Error("Say one folder: the one of a task, or one with several");
@@ -413,8 +428,8 @@ export async function historyCommand(args) {
       if (!runs.length) throw new Error(`${rest[0]} has no records of tasks`);
       console.log(`${kept.length} of ${runs.length} tasks are new in ${project.name}.`);
     } else {
-      const task = rest.length === 1 && oneTask(store, project.id, rest[0]);
-      if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history --project "${project.name}"`);
+      const task = rest.length === 1 && (away ? mine.find(({ id }) => id === rest[0] || refOf(id) === rest[0]) : oneTask(store, project.id, rest[0]));
+      if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history${away ? "" : ` --project "${project.name}"`}`);
       const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
       const named = (item) => { const at = item.indexOf("="); return { at, id: item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "") }; };
       const missed = values.agent.map((item) => {
@@ -429,13 +444,21 @@ export async function historyCommand(args) {
       if (proposed.some(({ id, text }) => id && !text.trim())) throw new Error('--proposed needs the lesson after "<id>="');
       const lessons = (list, done) => list.map((item) => ({ text: plain(item, 1000), done }));
       const at = new Date().toISOString(), title = plain(values.title, 300), link = plainLink(values.link);
-      const kept = [], problem = store.keepMiss({ run: task.id, project: project.id, task: plain(task.title, 300), title, level: values.level ?? "P2", by: plain(values.by ?? "", 100), link, at, why: plain(values.why, 2000), agents: missed, learned: [...lessons(values.learned, true), ...lessons(proposed.map(({ text }) => text), false)] });
-      for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
-      store.retold({ project: project.id, problem, kept });
+      const miss = { run: task.id, project: project.id, task: plain(task.title, 300), title, level: values.level ?? "P2", by: plain(values.by ?? "", 100), link, at, why: plain(values.why, 2000), agents: missed, learned: [...lessons(values.learned, true), ...lessons(proposed.map(({ text }) => text), false)] };
+      if (away) {
+        if (proposed.some(({ id }) => id)) console.log("Note: Studio on this machine does not have this project, so nobody can accept a lesson there, and its words do not go to the account. Tell it to the person.");
+      } else {
+        const kept = [], problem = store.keepMiss(miss);
+        for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
+        store.retold({ project: project.id, problem, kept });
+      }
+      // In Studio it is safe already, so there only the account may not hear of it.
+      if (key?.name) try { keepProblem(root, miss); } catch (error) { if (away) throw error; }
       console.log(`Kept in the history of "${task.title}".`);
     }
     const { on, problem } = await syncNow(store);
     if (on && problem) console.log(`Note: it is on this computer, and not in your account yet: ${problem}.`);
+    if (key && action === "missed") await tellAccount(root);
   });
 }
 

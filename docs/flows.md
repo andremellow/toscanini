@@ -47,14 +47,14 @@ With the same copies, Toscanini sees when product code changed during a step whe
 
 Only the person lets a task go on without an agent. The main agent runs `toscanini task without <agent> "<why>"`, and the task waits with the question. The answer is recorded with `toscanini task answer "<their words>"`:
 
-- `--go-on` is a yes, for this agent and for the rest of the task. An agent that does not write code stays out, and nobody takes its place, also in a "Pick one" step. For an agent that writes code, the main agent writes it in that step, each time the task comes to it, and the edit hook lets it. The checks and the OK of the step still count.
+- `--go-on` is a yes, for this agent and for the rest of the task. An agent that does not write code stays out, and nobody takes its place, also in a "Pick one" step. For an agent that writes code, the main agent writes it in that step, each time the task comes to it, and the edit hook lets it. Its part comes where the flow puts it, before, between or after the other agents that write code. What it says of this work is told as its own words, not as the ones of the agent. The checks and the OK of the step still count.
 - `--again` is a no: the agent has to run. What the others of the step said stays.
 
-While the person decides, the other agents of the step go on: they can edit what they could before, and end. If the agent does run after all, the question is gone. The report and History keep the reason and the words of the person. The flow does not change, and there is no command to take a yes back.
+While the person decides, the other agents of the step go on: they can edit what they could before, and end. If the agent does run after all, the question is gone, and what the person already wrote is kept. The report and History keep the reason and the words of the person. The flow does not change, and there is no command to take a yes back.
 
 ### Where no hook sees the agents
 
-In a conversation that Toscanini's hooks see, only an agent they saw run counts. Elsewhere the main agent says how each one ended, with the id of its own run: `toscanini task done <agent> approve|reject "<its final message>" --run <id>`. The id is what the coding agent shows for the subagent, such as the agentId in Claude Code or the thread in Codex. One run cannot stand for two agents of a task, and an agent that is continued keeps its id. The id stays in the record of the task and in its report. It does not go to Studio's copy or to the account.
+In a conversation that Toscanini's hooks see, only an agent they saw run counts. Elsewhere the main agent says how each one ended, with the id of its own run: `toscanini task done <agent> approve|reject "<its final message>" --run <id>`. The id is what the coding agent shows for the subagent, such as the agentId in Claude Code or the thread in Codex. One run cannot stand for two agents of a task, and an agent that is continued keeps its id. The id stays in the record of the task and in its report. It does not go to Studio's copy or to the account. When a reviewer must check an earlier "no" and did not, `toscanini task done` refuses once and says what to ask it, because it can have started before the question was its own.
 
 This is still only the word of the main agent. So `toscanini task start` says it, and the end of the task and the report say first how many agents have no proof that they ran, and which. To have proof, open the conversation in the project's folder. In Codex, trust the project and then its hooks with `/hooks`.
 
@@ -100,9 +100,9 @@ Claude Code loads the agents of a project when a conversation starts or is resum
 
 ## The history, and what got through
 
-Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. When no hook saw an agent run, the list says how many have no proof that they ran, and the task says which, why and what to do. Eval counts them too. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too. [Studio on the web](web.md) says what goes there.
+Studio shows in History every task that ran, step by step, with who ran, who stayed out and why, and how long each agent took. In Claude Code it also has the tokens each agent used: what it read for the first time and what it wrote, without what came again from the cache. Codex does not tell, so there they are not known. When no hook saw an agent run, the list says how many have no proof that they ran, and the task says which, why and what to do. Eval counts them too, also for work the main agent did in place of an agent. The list also says when the person left an agent out. Where the texts did not go, it can say so only when that left nobody in a step. A copy stays in Studio after the record in the project is gone, for the newest 120. With `toscanini login`, verdicts, times and tokens are the same on every computer and on the web. Titles and texts stay where the task ran, until a person says that they go too, for all projects or for one. An answer is told as yours only when Toscanini saw you give it. If not, History says that the main agent gave it. [Studio on the web](web.md) says what goes there.
 
-A task that ran where there is no account, for example in the cloud, comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`.
+A machine in the cloud has no login. Give it a key instead, made on the web, in Account, and the tasks of that repository go to your history by themselves, without titles or texts: [A key for the cloud](web.md#a-key-for-the-cloud). A task that ran without one comes in with `toscanini history add <folder>`, with the folder copied from its `.toscanini/runtime/tasks`. Its texts are then on the computer where it was added, also when the key sent the task before. Adding the same folder again changes only what is new in it.
 
 When something is found after the flow said the work was ready, such as a comment of a reviewer on the pull request, `toscanini history missed <task>` records it: what it was, why it got through, which agents should have seen it and why they did not, and what was learned. `toscanini history --help` has the options. The Toscanini skill tells the coding agent how, so it is enough to ask. The task shows it, and Eval in History has all of them together, with how often each agent ran, rejected and missed something. Toscanini gives no score: it has these numbers and does not know what nobody found.
 
@@ -126,10 +126,9 @@ Toscanini's hooks see a conversation that starts, or is resumed, in the project'
 In every conversation, also where no hook sees it:
 
 - the order of the steps, who joins each one, and where a rejection leads;
-- tests and commands set before or after a step are run by Toscanini, and a failure decides where the task goes, whatever the agents said;
-- each verdict needs the id of a run that no other agent of the task has, and the end of the task says first that nothing proves that these agents ran.
+- tests and commands set before or after a step are run by Toscanini, and a failure decides where the task goes, whatever the agents said.
 
-Where no hook sees the conversation, such as one in the cloud that starts outside the project or Codex before the person trusts the hooks, edits are not stopped, and whether an agent ran, what it said and what the person answered is only what the main agent says. An invented id passes, and so does an old result told again with the id of the same agent.
+Where no hook sees the conversation, such as one in the cloud that starts outside the project or Codex before the person trusts the hooks, each verdict needs the id of a run that no other agent of the task has, and the end of the task says first that nothing proves that these agents ran. Work that the person let the main agent do needs no id. Edits are not stopped, and whether an agent ran, what it said and what the person answered is only what the main agent says. An invented id passes, and so does an old result told again with the id of the same agent.
 
 Still up to the coding agent, or the person:
 

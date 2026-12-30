@@ -87,7 +87,7 @@ For every request that changes code, in any size:
 
 1. Before changing anything, run \`toscanini task start "<short title>" --type <type>\`. Types: ${types.map((type) => `\`${type.id}\` (${line(type.name)})`).join(", ")}.
 2. Do what it prints, then run \`toscanini task next\`. Repeat until it says the task is finished.
-3. When it names agents, start each one as a subagent exactly as it says and give it the brief it shows. The person asked for this delegation by choosing this flow. Never do an agent's work or give its verdict yourself. When one cannot run, or it ran and Toscanini did not see it, run \`toscanini task without <agent> "<why>"\`, and the person decides.
+3. When it names agents, start each one as a subagent exactly as it says and give it the brief it shows. The person asked for this delegation by choosing this flow. Never do an agent's work or give its verdict yourself. When one cannot run, or it ran where Toscanini's hooks see this conversation and they did not see it, run \`toscanini task without <agent> "<why>"\`, and the person decides.
 4. When it says to ask the person, ask, and record their words with \`toscanini task answer\`.
 
 Only when the person says to work without the flow, run \`toscanini task skip "<their reason>"\`. Never decide that yourself. Questions and reading need no task.
