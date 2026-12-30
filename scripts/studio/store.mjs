@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyOthers, tidyPlaces, whole } from "./changes.mjs";
+import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyOthers, tidyPlaces, waitingIn, whole } from "./changes.mjs";
 import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, markOfFlow, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
@@ -390,8 +390,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     }),
     removeFlow(id) {
       together(() => {
-        const flow = readFlow(id), users = this.projects().items.filter((project) => follows(project, id));
-        if (users.length) throw new Error(`${users.map((project) => project.name).join(", ")} still follows this flow`);
+        const flow = readFlow(id), having = this.projects().items.filter((project) => follows(project, id)), names = (projects) => projects.map((project) => project.name).join(", ");
+        const users = having.filter((project) => !waitingIn(project).some((place) => place.flow === id));
+        if (users.length) throw new Error(`${names(users)} still follows this flow`);
+        if (having.length) throw new Error(`${names(having)} still has changes of its own in this flow, for a type of work that its main flow does not have now`);
         if (!flow.project && sharedFlows().length === 1) throw new Error("Keep at least one flow");
         dropFlow(id);
       });
@@ -431,7 +433,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return { project: writeProject(id, { name, path, areas, types, ...(tests ? { tests } : {}), ...main, ...(others ? { others } : {}) }), flow: main.flow, made: true, news: true };
     }),
     /** The person chose the flows of the repository: the project follows them, with its folders, types of work and tests. Each flow that the
-        project ran until now stays too, as a flow of its own, when no flow of Studio says the same. Their names are in `kept`. `rev` is of the
+        project ran until now, or kept to wait, stays too, as a flow of its own, when no flow of Studio says the same. Their names are in `kept`. `rev` is of the
         project they saw. */
     useArrived: ({ id, folder, config, rev }) => together(() => {
       const members = team(), project = readProject(id), running = flowsMark(runningIn(project, members), members), { areas, types, tests } = config;
@@ -439,7 +441,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       let next = said;
       if (running !== flowsMark(config)) {
         // A place that says the same goes on as it is, with its changes.
-        const before = placesOf(project).map((place) => { const now = applyChanges(place.base, place.changes); return { ...place, now, mark: flowMark(now, members) }; });
+        const before = [...placesOf(project), ...waitingIn(project)].map((place) => { const now = applyChanges(place.base, place.changes); return { ...place, now, mark: flowMark(now, members) }; });
         const wanted = [{ flow: config.flow }, ...(config.others ?? [])].map(({ types, flow: given }) => { const found = before.find(({ mark }) => mark === flowMark(given)); return { types, given, place: found && { flow: found.flow, base: found.base, changes: found.changes } }; });
         const taken = wanted.flatMap(({ place }) => place?.flow ?? []);
         for (const one of wanted) if (!one.place) {
@@ -490,7 +492,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);
       const next = cleanProject(value);
-      for (const { flow } of placesOf(next)) canFollow(readFlow(flow), id);
+      for (const { flow } of [next, ...(next.others ?? [])]) canFollow(readFlow(flow), id);
       return writeProject(id, { ...next, path: current.path });
     }),
     removeProject(id) {

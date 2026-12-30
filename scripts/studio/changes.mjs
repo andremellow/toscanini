@@ -32,12 +32,17 @@ export function applyChanges(base, changes) {
 // `types` of work it serves. Every type that is in none of them uses the main one, so a type always has one flow. The types are the ones
 // of the main flow.
 
+/** Whether the project changed something only there. */
+export const isChanged = ({ changes }) => Boolean(Object.keys(changes.agents).length || changes.added.length || changes.layout);
+/** The other flows that wait: the main flow lost all their types, and the project had changed them. Nobody chose to lose that, so they stay in
+    `others`, run nowhere, and count again when one of these types is back. They go when the person takes them out of `others`. */
+export const waitingIn = ({ base, others = [] }) => (base.types ? others.filter((place) => place.types.length && isChanged(place) && !place.types.some((type) => base.types.some(({ id }) => id === type))) : []);
 /** The flows of a project, the main one first, each with the types of work that use it now. */
-export function placesOf({ flow, base, changes, types, others = [] }) {
-  const other = new Set(others.flatMap((place) => place.types));
-  return [{ types: (base.types ?? []).map(({ id }) => id).filter((id) => (!types || types.includes(id)) && !other.has(id)), flow, base, changes }, ...others];
+export function placesOf(project) {
+  const { flow, base, changes, types, others = [] } = project, waiting = waitingIn(project), other = new Set(others.flatMap((place) => place.types));
+  return [{ types: (base.types ?? []).map(({ id }) => id).filter((id) => (!types || types.includes(id)) && !other.has(id)), flow, base, changes }, ...others.filter((place) => !waiting.includes(place))];
 }
-/** Whether the project uses this flow, for all its types or for some. */
+/** Whether the project has this flow: for all its types, for some, or to wait. */
 export const follows = ({ flow, others = [] }, id) => flow === id || others.some((place) => place.flow === id);
 /** The one that a task of this type runs. */
 export const placeFor = (project, type) => placesOf(project).find((place, at) => at && place.types.includes(type)) ?? placesOf(project)[0];
@@ -57,8 +62,14 @@ export function tidyOthers(others, { order, types, main }, keyOf) {
   }
   return [...kept.values()].map((other) => ({ ...other, types: on.filter((id) => other.types.includes(id)) })).sort((a, b) => on.indexOf(a.types[0]) - on.indexOf(b.types[0]));
 }
-/** To use after each choice of the person. A project that never had another flow stays as it is, and so does a text so old that its flow has no types. */
-export const tidyPlaces = (project) => (project.others && project.base.types ? { ...project, others: tidyOthers(project.others, { order: project.base.types.map(({ id }) => id), types: project.types, main: project.flow }, ({ flow }) => flow) } : project);
+/** To use after each choice of the person. The ones that wait come last. A project that never had another flow stays as it is, and so does a text
+    so old that its flow has no types. */
+export function tidyPlaces(project) {
+  if (!project.others || !project.base.types) return project;
+  const others = tidyOthers(project.others, { order: project.base.types.map(({ id }) => id), types: project.types, main: project.flow }, ({ flow }) => flow);
+  for (const place of waitingIn(project)) if (![project, ...others].some(({ flow }) => flow === place.flow)) others.push({ ...place, types: [...new Set(place.types)] });
+  return { ...project, others };
+}
 
 export const mapAgents = (flow, change) => ({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(change) })), bench: flow.bench.map(change) });
 

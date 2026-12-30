@@ -9,7 +9,7 @@
 //   deleted and edited       the edit wins, and what it needs comes back with it
 
 import { createHash, randomBytes } from "node:crypto";
-import { applyChanges, follows, placesOf } from "./changes.mjs";
+import { applyChanges, follows } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
 import { bare, cleanMiss, cleanRun, markFor, nameIn, RECORDS, shared, unheard, withWords } from "./runs.mjs";
@@ -57,7 +57,7 @@ const KINDS = {
     remove: (records, id, at) => records.remove("folder", id, at),
     check: cleanProject, name: (body) => body.name,
     // In a flow only for this project, what it followed before is out of sight and does not count.
-    needs: (project, records, id) => placesOf(project).flatMap(({ flow, base, changes }) => [["flow", flow], ...(records.get("flow", flow)?.body.project === id ? [] : [base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member]))]),
+    needs: (project, records, id) => [project, ...(project.others ?? [])].flatMap(({ flow, base, changes }) => [["flow", flow], ...(records.get("flow", flow)?.body.project === id ? [] : [base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member]))]),
   },
   lesson: {
     read: ({ parent, body }) => JSON.stringify({ member: parent, lesson: body }), write: (records, id, { member, lesson }) => records.put("lesson", id, lesson, member),
