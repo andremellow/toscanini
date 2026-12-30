@@ -11,7 +11,7 @@ import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
 import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
-import { applyChanges, mapAgents, suggestions, tidyPlaces, whole, withSuggestion } from "../studio/changes.mjs";
+import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
 import { isId } from "../studio/flow.mjs";
@@ -86,7 +86,6 @@ async function fromElsewhere(store, root, values, talk) {
 }
 /** The names of the flows of a project, for the person: the main one, and in a line each one that only some types of work use. */
 const flowNames = (config) => [config.flow.name, ...(config.others ?? []).map(({ types, flow }) => `For ${typeNames(config, types).join(", ")}: ${flow.name}`)];
-const isChanged = ({ changes }) => Boolean(Object.keys(changes.agents).length || changes.added.length || changes.layout);
 /** The skills for the technologies of the project, for who writes the code. With nobody to ask, they are only named. Returns the accepted ones. */
 async function suggested({ flow, config }, talk) {
   if (!flow || !config) return [];
@@ -148,7 +147,7 @@ export async function initCommand(args) {
       // The other flows of the project stay, for the types that the new main one has too.
       const next = flow && project && tidyPlaces({ ...project, flow: pick, base: flow, changes }), others = next?.others ? store.projectFlows(project.id, next).slice(1) : [];
       const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), others, areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
-      return { project, flow, config, left: (project?.others ?? []).filter((other) => !next?.others.some((one) => one.flow === other.flow)) };
+      return { project, flow, config, left: (project?.others ?? []).filter((other) => !next?.others.some((one) => one.flow === other.flow)), waits: next ? waitingIn(next).filter((other) => !waitingIn(project).some((one) => one.flow === other.flow)) : [] };
     };
     // A question may have waited for long, so what it was about must still be there.
     const seen = look();
@@ -157,17 +156,18 @@ export async function initCommand(args) {
     const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
     if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
     for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
-    const { project, studio, flow, config, left = [] } = look();
+    const { project, studio, flow, config, left = [], waits = [] } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
-    console.log(`\nToscanini in ${root}\nFlow: ${flowNames(config).join("\n")}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
+    console.log(`\nToscanini in ${root}\nFlow: ${flowNames(next.config).join("\n")}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     // One changed by hand stays without --force. One that cannot be read is replaced, and nobody can say what it had.
-    const gone = (() => { try { return here && !keep && !next.conflicts.includes(FLOW) ? [...goneFrom(readFlow(root), config), ...flowsGone(readFlow(root), config)] : []; } catch { return []; } })();
+    const gone = (() => { try { return here && !keep && !next.conflicts.includes(FLOW) ? [...goneFrom(readFlow(root), config), ...flowsGone(readFlow(root), next.config)] : []; } catch { return []; } })();
     if (gone.length) console.log(`This is only in the repository, and goes away:\n${gone.map((text) => `- ${text}\n`).join("")}`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
     if (pick && project && project.flow !== pick && isChanged(project)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
     for (const other of left) if (isChanged(other)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it uses for ${typeNames({ flow: project.base }, other.types).join(", ")}, "${other.base.name}". It is not used for them anymore, and the changes are gone from Studio after this.`);
+    for (const other of waits) console.log(`\nNote: "${project.name}" has changes of its own in the flow it uses for ${typeNames({ flow: project.base }, other.types).join(", ")}, "${other.base.name}". "${flow.name}" does not have these types of work, so they wait in Studio and count again when it does.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -185,7 +185,7 @@ export async function initCommand(args) {
     // The other flow that the repository has shows in Studio too. One from Studio is there already.
     if (!keep) saw(store, root, config);
     else if (project && await heard(store)) arrive(store, root);
-    apply(root, { changes: [], config: next.config }, studioConfig(store, saved));
+    apply(root, { changes: [], config: next.wanted }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
     await syncNow(store);

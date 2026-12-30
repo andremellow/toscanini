@@ -30,12 +30,14 @@ export async function withStudio(work) {
   const store = studioStore();
   try { return await work(store); } finally { store.close?.(); }
 }
-/** `config` with the teammates of the repository that this Studio never had: it cannot say that they left, so the same flow keeps them. One for
-    some types is the same when it has the name and one of the types. */
+/** `config` with the teammates of the repository that this Studio never had: it cannot say that they left, so the same flow keeps them. It is
+    the same by its name: the one in the same place, or the only one with that name on both sides, which can serve other types now. */
 function withStrangers(store, root, config) {
   let here; try { here = readFlow(root); } catch { return config; }
-  const kept = (flow, from) => {
-    const strangers = from?.name === flow.name ? new Map([...from.steps.flatMap((step) => step.agents), ...from.bench].filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member])) : new Map();
+  const called = (all, name) => allFlows(all).filter((flow) => flow.name === name);
+  const kept = (flow, near) => {
+    const [only, ...more] = called(here, flow.name), from = near?.name === flow.name ? near : more.length || called(config, flow.name).length > 1 ? undefined : only;
+    const strangers = new Map(from ? [...from.steps.flatMap((step) => step.agents), ...from.bench].filter(({ member }) => member && !store.knowsMember(member)).map(({ id, member }) => [id, member]) : []);
     return strangers.size ? mapAgents(flow, (agent) => (agent.member || !strangers.has(agent.id) ? agent : { ...agent, member: strangers.get(agent.id) })) : flow;
   };
   const others = config.others?.map((other) => ({ ...other, flow: kept(other.flow, here.others?.find(({ types, flow }) => flow.name === other.flow.name && types.some((type) => other.types.includes(type)))?.flow) }));

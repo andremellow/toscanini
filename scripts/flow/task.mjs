@@ -2,19 +2,20 @@
 //
 //   .toscanini/runtime/tasks/<id>/task.json   the task, with the flow as it was when it started
 //   .toscanini/runtime/tasks/<id>/briefs/     what each agent reads before it starts
+//   .toscanini/runtime/tasks/<id>/agents/     the files of its agents as they were then, for when the project changes its flow
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
 import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { mapAgents } from "../studio/changes.mjs";
 import { isId, slugify } from "../studio/flow.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
 import { calledAs, digest, DOCUMENT, git, inside, isHere, json, locked, readJson, real, TEST, write } from "./common.mjs";
-import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
+import { checkRuntime, flowDigest, OWN, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 import { answerLines, answerSubject, callAgent, callLines, forgetChecks, hearAnswers, mustAnswer, questions, unchecked } from "./subjects.mjs";
 
@@ -40,7 +41,7 @@ export function usable(task, id) {
 /** A task can come with the repository too, so it is checked like a flow. */
 export function readTask(root, id) {
   if (!isId(id)) return null;
-  for (const name of ["briefs", "report.md"]) fileOf(root, id, name);
+  for (const name of ["briefs", OWN, "report.md"]) fileOf(root, id, name);
   const task = readJson(fileOf(root, id, "task.json"));
   if (!task) return null;
   if (!usable(task, id)) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Delete that folder and start the task again.`);
@@ -282,6 +283,13 @@ export const currentStep = (task) => task.flow.steps[task.at];
 export const findAgent = (task, id) => (id === CHECK ? { id, name: "Toscanini's check", onReject: "", when: {} } : agentsIn(task.flow).find((agent) => agent.id === id));
 /** The name of the subagent of an agent, and of its file. The ones of a flow that only some types of work use have the `slot` of the task in it. */
 export const calledIn = (task, id) => calledAs(task.slot, id);
+const agentFiles = (task, id) => [`.claude/agents/${calledIn(task, id)}.md`, `.codex/agents/${calledIn(task, id)}.toml`];
+const ownFile = (task, path) => relative(task.id, `${OWN}/${basename(path)}`);
+/** The files of the agents have one name for each type of work, so another flow for that type writes over them, and a task that started later needs
+    those. This one keeps a copy of its own, for its briefs. The text of the same flow still comes from the project, always the newest. */
+function keepAgents(root, task) {
+  for (const path of agentsIn(task.flow).flatMap(({ id }) => agentFiles(task, id))) { const from = inside(root, path); if (existsSync(from)) write(inside(root, ownFile(task, path)), readFileSync(from)); }
+}
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
@@ -716,6 +724,7 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
     flowDigest: flowDigest(saved), flow, ...(slot ? { slot } : {}), areas: saved.areas, ...(saved.tests ? { tests: saved.tests } : {}), git: inGit, base, before: (inGit && dirty(root, base)) || {},
     planned: null, at: 0, joined: null, out: [], results: {}, rounds: {}, findings: [], answers: [], history: [], running: {}, notes: [], stops: 0, subjects: {}, calls: [],
   };
+  keepAgents(root, task);
   advance(root, task);
   save(root, task);
   if (session) saveSession(root, session, { ...known, task: id, skip: null });
@@ -899,12 +908,13 @@ function brief(root, task, agent) {
   const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
   // Not every coding agent starts the one that was asked for, so the brief can turn any helper into it.
   // A task taken from the other tool can have agents that the flow lost, and then only the file of that tool is there.
-  const written = [`.claude/agents/${calledIn(task, agent.id)}.md`, `.codex/agents/${calledIn(task, agent.id)}.toml`];
+  const written = agentFiles(task, agent.id);
   if (task.tool === "codex") written.reverse();
-  const file = written.find((path) => existsSync(join(root, path))) ?? written[0], why = task.in?.find((item) => item.agent === agent.id)?.why;
+  const file = written.find((path) => existsSync(join(root, path))) ?? written[0], copy = written.map((path) => ownFile(task, path)).find((path) => existsSync(inside(root, path)));
+  const why = task.in?.find((item) => item.agent === agent.id)?.why;
   return [
     `# Brief for ${agent.name}`,
-    `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step, read \`${file}\` completely first and follow it as your own.`,
+    `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step of the "${task.flow.name}" flow, read \`${file}\` completely first and follow it as your own.${copy ? ` If that file is not there or is of another flow, the project changed its flow after this task started: read \`${copy}\` completely and follow only that in its place.` : ""}`,
     task.shares?.[agent.id] ? `## Your folders\n\nDo only the part of the task in ${ours(agent.id)}. The other folders are for other agents of this step:\n\n${Object.keys(task.shares).filter((id) => id !== agent.id).map((id) => `- ${ours(id)}: ${findAgent(task, id).name}`).join("\n")}\n\nA folder inside another one counts apart. What is in none of these folders is for all of you: look at what the others did there and keep it.` : "",
     general.length ? `## What you have learned\n\n${lines(general)}` : "",
     own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",

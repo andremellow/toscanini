@@ -170,26 +170,41 @@ function linkedFolder(root, path) {
 
 // ---- planning and writing
 
+/** Each task that did not end, with its folder. A record that cannot be used needs nothing: the commands of the task say what is wrong with it. */
+function eachOpen(root, work) {
+  const dir = `${RUNTIME}/tasks`, full = inside(root, dir);
+  for (const id of existsSync(full) ? readdirSync(full) : []) try { const task = readJson(inside(root, `${dir}/${id}/task.json`)); if (["open", "waiting"].includes(task?.status)) work(task, `${dir}/${id}`); } catch {}
+}
+/** Where a task keeps its own copy of the files of its agents, as they were when it started. */
+export const OWN = "agents";
+/** The folders of skills that these agent files tell to read. */
+const skillsNamed = (root, paths) => paths.flatMap((path) => read(root, path)?.toString("utf8").match(/\.toscanini\/(?:flows\/)?skills\/[a-z0-9-]+(?=\/)/g) ?? []);
+/** The same for all the agents of the tasks that did not end. The files of the project can be of another flow by now. */
+function skillsHeld(root) {
+  const held = [];
+  eachOpen(root, (task, folder) => { const own = inside(root, `${folder}/${OWN}`); if (existsSync(own)) held.push(...skillsNamed(root, readdirSync(own).map((name) => `${folder}/${OWN}/${name}`))); });
+  return held;
+}
 const agentFile = (tool, called) => (tool === "claude" ? `.claude/agents/${called}.md` : `.codex/agents/${called}.toml`);
 /** The agent files Toscanini wrote that these flows do not have anymore: the ones an open task still `needs`, and the ones that are `over`. */
 function formerAgents(root, { files }, flows, tools) {
   const now = tools.flatMap((tool) => flows.flatMap(({ slot, flow }) => agentsIn(flow).map(({ id }) => agentFile(tool, calledAs(slot, id))))), former = Object.keys(files).filter((path) => /^\.(claude|codex)\/agents\//.test(path) && !now.includes(path));
-  const needed = new Set(), dir = inside(root, `${RUNTIME}/tasks`);
-  for (const id of former.length && existsSync(dir) ? readdirSync(dir) : []) {
-    // A record that cannot be used needs nothing. The commands of the task say what is wrong with it.
-    try {
-      const task = readJson(inside(root, `${RUNTIME}/tasks/${id}/task.json`));
-      // Every step counts, because a rejection can bring the task back. One that another conversation took may have started in the other tool.
-      if (["open", "waiting"].includes(task?.status)) for (const agent of agentsIn(task.flow)) for (const tool of task.tool && !task.taken ? [task.tool] : TOOLS) needed.add(agentFile(tool, calledAs(task.slot, agent.id)));
-    } catch {}
-  }
+  const needed = new Set();
+  // Every step counts, because a rejection can bring the task back. One that another conversation took may have started in the other tool.
+  if (former.length) eachOpen(root, (task) => { for (const agent of agentsIn(task.flow)) for (const tool of task.tool && !task.taken ? [task.tool] : TOOLS) needed.add(agentFile(tool, calledAs(task.slot, agent.id))); });
   return { needs: former.filter((path) => needed.has(path)), over: former.filter((path) => !needed.has(path)) };
 }
-/** Agents that stayed for a task that is over now. One changed by hand is not waiting for anything. */
+/** Agents and skills that stayed for a task that is over now. One changed by hand is not waiting for anything. */
 export function leftovers(root) {
   return SETS.some((set) => {
-    const lock = readLock(root, set);
-    return Boolean(lock) && formerAgents(root, lock, flowsIn(set, readFlow(root)), lock.tools).over.some((path) => { const now = read(root, path); return !now || digest(now) === lock.files[path]; });
+    const lock = readLock(root, set), asWritten = (path) => { const now = read(root, path); return Boolean(now) && digest(now) === lock.files[path]; };
+    if (!lock) return false;
+    if (formerAgents(root, lock, flowsIn(set, readFlow(root)), lock.tools).over.some((path) => !read(root, path) || asWritten(path))) return true;
+    // Who reads a skill is only known from agents that are as they were written.
+    const files = Object.keys(lock.files), agents = files.filter((path) => /^\.(claude|codex)\/agents\//.test(path));
+    if (!agents.every(asWritten)) return false;
+    const used = [...skillsNamed(root, agents), ...skillsHeld(root)];
+    return Object.values(lock.skills).some(({ dir }) => !used.includes(dir) && files.filter((path) => path.startsWith(`${dir}/`)).every(asWritten));
   });
 }
 
@@ -203,16 +218,25 @@ function says(root, config) {
   try { return flowDigest(readFlow(root)) === flowDigest(config); } catch { return false; }
 }
 
+/** The flows as they will be in the project. A types.json that a person changed stays without `force`, and it decides what runs, so the agents and
+    the rest are written for what it says. */
+function withKept(root, config, force) {
+  const now = read(root, TYPES), hash = readLock(root, MORE)?.files[TYPES];
+  if (force || !now || digest(now) === hash || says(root, config) || taken(root)) return config;
+  try { return projectConfig({ ...config, others: readJson(inside(root, TYPES)).flows }); } catch { return config; }
+}
+
 /** Everything the flows become. Nothing is written here. `collected` is the skills of an earlier plan of the same flows, for each set. */
-export async function plan(root, config, { tools, projects, fetcher, force = false, collected = [] } = {}) {
+export async function plan(root, wanted, { tools, projects, fetcher, force = false, collected = [] } = {}) {
   inside(root, RUNTIME);
-  const using = tools ?? readLock(root)?.tools ?? TOOLS, trees = new Map(), names = new Map(), done = [];
+  const config = withKept(root, wanted, force);
+  const using = tools ?? readLock(root)?.tools ?? TOOLS, trees = new Map(), names = new Map(), done = [], held = skillsHeld(root);
   for (const [at, set] of SETS.entries()) {
     const flows = flowsIn(set, config), before = readLock(root, set), lock = before ?? { files: {}, skills: {} };
     // Nobody ever had another flow here, so there is nothing to look at.
     if (!flows.length && !before && !read(root, set.flow)) { done.push({ changes: [], conflicts: [], problems: [], needs: [], owned: {} }); continue; }
     const { needs } = formerAgents(root, lock, flows, using);
-    const reading = needs.flatMap((path) => read(root, path)?.toString("utf8").match(/\.toscanini\/(?:flows\/)?skills\/[a-z0-9-]+(?=\/)/g) ?? []);
+    const reading = [...skillsNamed(root, needs), ...held];
     collected[at] ??= await collectSkills({ steps: flows.flatMap(({ flow }) => flow.steps) }, { root, technologies: technologiesOf(config.areas), projects, previous: lock.skills, written: lock.files, reading, force, fetcher, folder: set.skills, trees });
     const { skills, saved, files, kept, problems } = collected[at];
     const owned = { ...files };
@@ -228,7 +252,7 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
         if (using.includes("codex")) owned[agentFile("codex", called)] = codexAgent(step, agent, text, slot);
       }
     }
-    const next = compareFiles(root, config, { set, lock, owned, files, kept, needs, force }), written = Object.entries(next.hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b));
+    const next = compareFiles(root, wanted, { byHand: set === MORE && config !== wanted, set, lock, owned, files, kept, needs, force }), written = Object.entries(next.hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b));
     const text = set === MAIN || flows.length || written.length ? json({ schemaVersion: 1, toscanini: version, tools: using, digest: set === MAIN ? flowDigest(mainOf(config)) : digest(JSON.stringify(config.others ?? [])), skills: saved, files: Object.fromEntries(written) }) : "";
     const last = (read(root, set.lock)?.toString("utf8") ?? "") === text ? [] : [{ path: set.lock, action: text ? "update" : "remove", ...(text ? { content: text } : {}) }];
     done.push({ changes: next.changes, last, conflicts: next.conflicts, problems, needs, owned });
@@ -241,15 +265,17 @@ export async function plan(root, config, { tools, projects, fetcher, force = fal
   }
   changes.push(...done.flatMap(({ last = [] }) => last));
   // The same skill in both sets has the same problem.
-  return { changes, conflicts: done.flatMap(({ conflicts }) => conflicts), problems: [...new Set(done.flatMap(({ problems }) => problems))], tools: using, config, collected, needs: done.flatMap(({ needs }) => needs), uses: [...done.flatMap(({ owned }) => Object.keys(owned)), ...Object.keys(parts).filter((path) => parts[path].length)] };
+  return { changes, conflicts: done.flatMap(({ conflicts }) => conflicts), problems: [...new Set(done.flatMap(({ problems }) => problems))], tools: using, config, wanted, collected, held, needs: done.flatMap(({ needs }) => needs), uses: [...done.flatMap(({ owned }) => Object.keys(owned)), ...Object.keys(parts).filter((path) => parts[path].length)] };
 }
-/** What changes in the files of one set to have what is in `owned`, and the hash of each one for its lock.json. A file that a person changed stays. */
-function compareFiles(root, config, { set, lock, owned, files, kept, needs, force }) {
+/** What changes in the files of one set to have what is in `owned`, and the hash of each one for its lock.json. A file that a person changed stays, and
+    `byHand` says that the one with the flows is one of them. */
+function compareFiles(root, config, { byHand, set, lock, owned, files, kept, needs, force }) {
   let changes = [], conflicts = [];
   const hashes = {}, known = (path) => path === set.flow && (says(root, config) || taken(root));
   for (const [path, content] of Object.entries(owned)) {
     const now = read(root, path), next = Buffer.from(content);
     hashes[path] = digest(next);
+    if (byHand && path === set.flow) { conflicts.push(path); hashes[path] = lock.files[path] ?? null; continue; }
     if (now?.equals(next)) {
       // Behind a linked `.toscanini/skills`, a skill that was there before can be the person's own original.
       if (path in files && !lock.files[path] && !linkedFolder(root, path) && placeOf(root, dirname(path)) !== join(real(root), dirname(path))) hashes[path] = null;
@@ -285,11 +311,12 @@ function tidy(root, path) {
 }
 
 /** `studio` is the flow Studio has now, even when another one was written. False, with nothing written, when a task that started
-    after the plan needs an agent that the plan does not keep: then it is time for a new plan. */
-export function apply(root, { changes, config, tools, needs }, studio) {
+    after the plan needs an agent or a skill that the plan does not keep: then it is time for a new plan. */
+export function apply(root, { changes, config, wanted = config, tools, needs, held }, studio) {
   for (const path of [RUNTIME, ...changes.map((change) => change.path)]) inside(root, path);
   const done = locked(join(root, RUNTIME), () => {
     for (const set of needs ? SETS : []) { const lock = readLock(root, set); if (lock && formerAgents(root, lock, flowsIn(set, config), tools).needs.some((path) => !needs.includes(path))) return false; }
+    if (held && skillsHeld(root).some((dir) => !held.includes(dir) && changes.some(({ path, action }) => action === "remove" && path.startsWith(`${dir}/`)))) return false;
     // Only a shared file is written where its link leads. For Toscanini's own files, and one that gets its `own` file, the link itself goes.
     const places = changes.map(({ path, own }) => (SHARED.includes(path) && !own ? placeOf(root, path) : join(root, path)));
     // Nobody knows if what a link leads to was there before Toscanini, so with nothing left it stays, empty.
@@ -304,7 +331,7 @@ export function apply(root, { changes, config, tools, needs }, studio) {
     }
     return true;
   });
-  if (done && config) remember(root, applied(config, studio));
+  if (done && config) remember(root, applied(wanted, studio));
   return done;
 }
 
@@ -348,6 +375,8 @@ export function removal(root) {
   inside(root, RUNTIME);
   const lock = readLock(root), more = readLock(root, MORE);
   if (!lock) throw new Error("There is no Toscanini flow in this project.");
+  // Without it nobody knows which files a person changed.
+  if (!more && read(root, TYPES)) throw new Error(`${MORE.lock} is missing, so Toscanini cannot tell which files of the other flows are its own. Run 'toscanini update', which writes it again, and then this.`);
   const changes = [], conflicts = [];
   for (const [path, hash] of Object.entries({ ...lock.files, ...more?.files })) {
     const now = read(root, path);
