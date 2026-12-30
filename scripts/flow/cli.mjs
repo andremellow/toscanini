@@ -236,7 +236,7 @@ export async function updateCommand(root, { dryRun, from, force }) {
       if (differs) console.log(`Studio uses the repository's flow for "${chosen.name}" too.${kept?.length ? ` What it had there stays in Studio as ${kept.map((name) => `"${name}"`).join(" and ")}, only for this project.` : ""}${replaced.length ? `\nThis was only in Studio, and the repository's took its place. To have it back, change it there, in Projects:\n${replaced.map((text) => `- ${text}\n`).join("")}` : ""}`);
       await syncNow(store);
     }
-    const next = dryRun ? await planned(root, config, store, { force }) : await bring(root, config, store, studio, { force });
+    const next = dryRun ? await planned(root, config, store, { force, choice: state === "both" }) : await bring(root, config, store, studio, { force });
     if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
     show(next, { force });
     if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");

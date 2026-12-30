@@ -1049,6 +1049,117 @@ test("types 46: a types.json that cannot be used says why in each place, stays a
   assert.equal("unused" in await now(), false);
 });
 
+/** The person has another flow, Other, in Studio, and it is the one for Production bug. */
+const two = (hunt = "bug-fix") => { const here = hunting(MAIN, HUNT, hunt); here.studio((store) => store.createFlow(typed(flowOf("Other", "Other way.")))); choose(here, here.root, [["Bug hunt", hunt], ["Other", "production-bug"]]); here.ok(here.root, "update"); saved(here); return here; };
+const mine = (type, words = "Mine only.") => ({ types: [type], flow: typed(flowOf("Mine too", words)) });
+const turn = (here, more) => choose(here, here.root, [["Bug hunt", "bug-fix"]], more);
+
+test("types 47: what a person wrote goes with its name and a copy when the change in Studio makes it count, and that change arrives", () => {
+  const uses = (type, flow) => `"Mine too" does not count for ${type}: this project uses "${flow}".`;
+  for (const [name, start, wrote, change, why, arrived] of [
+    ["the main flow gets the type", () => hunting(typed(flowOf("Mine"), TYPES.filter(({ id }) => id !== "small-fix")), HUNT, "bug-fix"), (flows) => flows.push(mine("small-fix")),
+      (here) => rewrite(here, "Mine", (flow) => ({ ...flow, types: TYPES })), uses("Small fix", "Mine"), (here) => readFlow(here.root).flow.types.length === 4],
+    ["the type is turned on", () => { const here = hunting(MAIN, HUNT, "bug-fix"); turn(here, { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); return here; }, (flows) => flows.push(mine("small-fix")),
+      (here) => turn(here, { types: null }), uses("Small fix", "Mine"), (here) => readFlow(here.root).types === null],
+    ["an entry like the main flow, and the main flow changes", () => hunting(MAIN, HUNT, "bug-fix"), (flows, main) => flows.push({ types: ["production-bug"], flow: main }),
+      (here) => rewrite(here, "Mine", (flow) => sayIn(structuredClone(flow), "New words.")), '"Mine" does not count for Production bug: this project uses another version of it.', (here) => readFlow(here.root).flow.steps[0].agents[0].instructions === "New words."],
+    ["the type gets another flow", () => { const here = two(); turn(here, { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); return here; }, (flows) => flows.push(mine("production-bug")),
+      (here) => choose(here, here.root, [["Bug hunt", "bug-fix"], ["Other", "production-bug"]], { types: null }), uses("Production bug", "Other"), (here) => others(here.root).length === 2],
+  ]) for (const command of ["task", "update", "init"]) {
+    const here = start(); saved(here); byHand(here, (flows) => wrote(flows, readFlow(here.root).flow)); const file = read(here.root, LIST);
+    assert.equal(unusedIn(here.root).length, 1, name); change(here);
+    assert.deepEqual(notesIn(here.ok(here.root, "update", "--dry-run")), [goesOut(why)], name); assert.deepEqual([read(here.root, LIST), existsSync(join(here.root, COPY))], [file, false], name);
+    const said = command === "task" ? here.task(here.root) : command === "init" ? here.ok(here.root, "init", "--yes") : here.ok(here.root, "update");
+    assert.deepEqual(notesIn(said).filter((note) => note.includes("does not count")), [command === "task" ? `${goesOut(why)} Tell the person.` : goesOut(why)], `${name}, ${command}`);
+    assert.deepEqual([read(here.root, COPY), arrived(here)], [file, true], `${name}, ${command}`); settled(here, here.root);
+  }
+});
+
+test("types 47: init with a main flow that has the type of an entry by hand names it and keeps a copy", () => {
+  const here = hunting(typed(flowOf("Mine"), TYPES.slice(0, 3)), HUNT, "bug-fix"); here.studio((store) => store.createFlow(typed(flowOf("Third", "Third way."))));
+  byHand(here, (flows) => flows.push(mine("production-bug"))); const file = read(here.root, LIST), why = '"Mine too" does not count for Production bug: this project uses "Third".', init = ["init", "--flow", "Third", "--yes"];
+  assert.deepEqual(notesIn(here.ok(here.root, ...init, "--dry-run")), [goesOut(why)]); assert.equal(read(here.root, LIST), file);
+  assert.ok(notesIn(here.ok(here.root, ...init)).includes(goesOut(why)));
+  assert.deepEqual([read(here.root, COPY), readFlow(here.root).flow.name, others(here.root)], [file, "Third", [["Bug hunt", "bug-fix"]]]); settled(here, here.root);
+});
+
+test("types 47: with --force what counted by hand is named and copied too, and an update before it does not make it Toscanini's", () => {
+  const change = (here, words) => rewrite(here, "Bug hunt", (flow) => sayIn(structuredClone(flow), words)), why = '"Bug hunt" does not count for Bug fix: this project uses another version of it.';
+  const forced = hunting(MAIN, HUNT, "bug-fix"); byHand(forced, (flows) => sayIn(flows[0].flow, "By hand.")); const file = read(forced.root, LIST); change(forced, "Studio.");
+  assert.deepEqual(notesIn(forced.ok(forced.root, "update", "--from", "studio", "--force")), [goesOut(why)]); assert.equal(read(forced.root, COPY), file); settled(forced, forced.root);
+  // The update writes the file as it is, and the next change in Studio is what takes the words out.
+  const later = hunting(MAIN, HUNT, "bug-fix"); byHand(later, (flows) => sayIn(flows[0].flow, "By hand.")); later.ok(later.root, "update"); const again = read(later.root, LIST); change(later, "Studio.");
+  assert.deepEqual(notesIn(later.task(later.root)), [`${goesOut(why)} Tell the person.`]); assert.equal(read(later.root, COPY), again); assert.equal(readFlow(later.root).others[0].flow.steps[0].agents[0].instructions, "Studio."); settled(later, later.root);
+  const out = hunting(MAIN, HUNT, "bug-fix"); byHand(out, (flows) => sayIn(flows[0].flow, "By hand.")); out.ok(out.root, "update");
+  assert.match(out.ok(out.root, "remove"), /kept {3}\.toscanini\/flows\/types\.json \(changed by hand\)/); assert.match(read(out.root, LIST), /By hand\./);
+});
+
+test("types 47: what Studio took is not of the person anymore, from the command line and from Studio", async () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"), call = await opened(here); byHand(here, (flows) => flows.push({ types: ["production-bug"], flow: { ...flows[0].flow, name: "Twice" } }));
+  assert.equal((await here.uses(call, here.root)).status, 200); choose(here, here.root, [["Bug hunt", "bug-fix"]]);
+  assert.deepEqual(notesIn(here.task(here.root)), []); assert.deepEqual([others(here.root), existsSync(join(here.root, COPY))], [[["Bug hunt", "bug-fix"]], false]); settled(here, here.root);
+});
+
+test("types 47: a field that Toscanini does not know, and a name written twice, are named and copied", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"), path = join(here.root, LIST);
+  byHand(here, (flows) => { flows[0].why = "Because."; flows[0].flow.color = "red"; flows[0].flow.steps[0].agents[0].note = "Ask Ana."; });
+  writeFileSync(path, read(path).replace('"schemaVersion": 1,', '"schemaVersion": 1,\n  "about": "Ours.",').replace('"instructions": ', '"instructions": "Lost.", "instructions": '));
+  const file = read(path), why = ['"Bug hunt" has something that Toscanini does not use: "color", "note", "why".', 'The file has something that Toscanini does not use: "about".', "The same name is written twice in one part of the file, and only the last one counts."];
+  assert.deepEqual(unusedIn(here.root), why); assert.deepEqual(notesIn(here.ok(here.root, "update")), [goesOut(...why)]);
+  assert.equal(read(here.root, COPY), file); settled(here, here.root);
+});
+
+test("types 47: the copy has the same bytes", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"), path = join(here.root, LIST); byHand(here, (flows) => flows[0].types.push("bugfx"));
+  const file = JSON.stringify(JSON.parse(read(path)), null, 4).replaceAll("\n", "\r\n"); writeFileSync(path, file);
+  here.ok(here.root, "update"); assert.equal(read(here.root, COPY), file); settled(here, here.root);
+});
+
+test("types 47: a file that cannot be used, without the main one, goes only with --force, with the reason and a copy", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"), path = join(here.root, LIST), file = read(path).replace(",\n", "\n"), init = ["init", "--flow", "Mine", "--yes"];
+  writeFileSync(path, file); rmSync(join(here.root, ".toscanini/flow.json"));
+  assert.ok(notesIn(here.run(here.root, init).stdout).includes(`${LIST} cannot be used: a comma is missing in line 2. Correct it, or restore it from Git, and run this again.`)); assert.equal(read(path), file);
+  rmSync(join(here.root, ".toscanini/flow.json"));
+  assert.ok(notesIn(here.ok(here.root, ...init, "--force")).includes(`${LIST} cannot be used: a comma is missing in line 2. What is in it goes out of the project, and a copy of the whole file, as it was, goes to ${COPY}.`));
+  assert.deepEqual([read(here.root, COPY), others(here.root)], [file, [["Bug hunt", "bug-fix"]]]); settled(here, here.root);
+});
+
+test("types 48: what Toscanini wrote is not called an error when its type is turned off, or when it is the same as the main flow", () => {
+  for (const change of [(here) => choose(here, here.root, [["Bug hunt", "bug-fix"], ["Other", "production-bug"]], { types: ["feature", "small-fix", "bug-fix"] }), (here) => rewrite(here, "Mine", (flow) => ({ ...flow, name: "Other", steps: typed(flowOf("Other", "Other way.")).steps }))]) {
+    const here = two(); byHand(here, (flows) => sayIn(flows[0].flow, "By hand.")); assert.deepEqual(unusedIn(here.root), []);
+    change(here); assert.match(here.ok(here.root, "update", "--from", "studio"), /kept {3}\.toscanini\/flows\/types\.json/);
+    assert.deepEqual([JSON.parse(read(here.root, LIST)).flows.length, others(here.root), unusedIn(here.root)], [2, [["Bug hunt", "bug-fix"]], []]);
+  }
+});
+
+test("types 48: while the file stays, what a person wrote stays of the person", () => {
+  const here = two(); byHand(here, (flows) => sayIn(flows[1].flow, "By hand.")); const file = read(here.root, LIST), record = () => JSON.parse(read(here.root, ".toscanini/flows/lock.json")).entries, entries = record();
+  here.ok(here.root, "update", "--from", "studio"); assert.deepEqual([read(here.root, LIST), record()], [file, entries]);
+  rewrite(here, "Mine", (flow) => ({ ...flow, types: TYPES.slice(0, 3) })); const why = '"Other" does not count for Production bug ("production-bug"): the main flow, "Mine", has no such type of work.';
+  assert.deepEqual(notesIn(here.ok(here.root, "update", "--from", "studio", "--force")), [goesOut(why)]); assert.equal(read(here.root, COPY), file); settled(here, here.root);
+});
+
+test("types 48: 'toscanini update' is only advised where it works", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"); byHand(here, (flows) => { sayIn(flows[0].flow, "By hand."); flows[0].types.push("bugfx"); }); rewrite(here, "Bug hunt", (flow) => sayIn(structuredClone(flow), "Studio."));
+  assert.equal(here.run(here.root, ["update"]).status, 1);
+  const why = '"Bug hunt" does not count for "bugfx": the main flow, "Mine", has no such type of work.', text = `${LIST} was changed by hand, and a part of it does not count. ${why} Correct it there.`;
+  const [choice, note, ...more] = notesIn(here.task(here.root)); assert.match(choice, /are different/); assert.deepEqual([note, more], [`${text} Tell the person.`, []]);
+  assert.deepEqual(notesIn(here.ok(here.root, "update", "--from", "studio", "--dry-run")), [text]);
+});
+
+test("types 48: an answer about the tests does not keep Studio's flows out, and without the project in Studio it says what goes", () => {
+  const here = two(); byHand(here, (flows) => flows[0].types.push("bugfx")); const file = read(here.root, LIST), why = '"Bug hunt" does not count for "bugfx": the main flow, "Mine", has no such type of work.';
+  choose(here, here.root, [["Other", "bug-fix"]]);
+  assert.ok(notesIn(here.ok(here.root, "tests", "/ | go | go test")).includes(`${goesOut(why)} Tell the person.`)); assert.deepEqual([read(here.root, COPY), others(here.root)], [file, [["Other", "bug-fix"]]]); settled(here, here.root);
+  const away = two(); byHand(away, (flows) => flows[0].types.push("bugfx")); away.studio((store) => store.removeProject(store.projectAt(away.root).id)); const wrote = read(away.root, LIST), said = away.ok(away.root, "tests", "/ | go | go test");
+  assert.match(said, /this project is not in Studio on this computer/); assert.ok(notesIn(said).includes(`${goesOut(why)} Tell the person.`)); assert.equal(read(away.root, COPY), wrote);
+});
+
+test("types 46: a long type that is not known is cut inside its quotes", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"); byHand(here, (flows) => flows[0].types.push(`B${"x".repeat(200)}`));
+  assert.throws(() => readFlow(here.root), (error) => error.why === `"Bug hunt" has an unknown type of work, "B${"x".repeat(79)}"`);
+});
+
 test("types 3: an entry by hand that says the same as the main flow does not keep Studio's next changes out", () => {
   const here = hunting(MAIN, HUNT, "bug-fix");
   byHand(here, (flows) => flows.push({ types: ["production-bug"], flow: readFlow(here.root).flow }));

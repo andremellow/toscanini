@@ -43,7 +43,10 @@ function withStrangers(store, root, config) {
   const others = config.others?.map((other) => ({ ...other, flow: kept(other.flow, here.others?.find(({ types, flow }) => flow.name === other.flow.name && types.some((type) => other.types.includes(type)))?.flow) }));
   return { ...config, flow: kept(config.flow, here.flow), ...(others ? { others } : {}) };
 }
-export const planned = (root, config, store, options = {}) => plan(root, withStrangers(store, root, config), { projects: store.projects().items.filter(({ path }) => path), ...options });
+export function planned(root, config, store, options = {}) {
+  const project = studioProject(store, root), studio = project && withStrangers(store, root, studioConfig(store, project));
+  return plan(root, withStrangers(store, root, config), { projects: store.projects().items.filter(({ path }) => path), studio, ...options });
+}
 /** Plans and writes, and plans again when a task started meanwhile. */
 export async function bring(root, config, store, studio, options) {
   for (;;) { const next = await planned(root, config, store, options); if (apply(root, next, studio)) { if (config === studio) saw(store, root, config); return next; } }
@@ -142,6 +145,8 @@ export async function keepTests(root, texts) {
       if (!project) { said.unused = (await bring(root, config, store, null)).unused; said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
       const own = apart ? learned(project, answers) : null, { areas, tests } = own ?? said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
       there = true;
+      // The answer is in the files already, and that is no change by hand that keeps Studio's flows out.
+      if (state === "studio") remember(root, { ...last, project: flowDigest(readFlow(root)) });
       if (own) said.replaced.push(...own.replaced.filter((text) => !said.replaced.includes(text)).map((text) => `in Studio, ${text}`));
       // With only another teammate in it, the repository's stays.
       said.unused = (await bring(root, state === "studio" ? studio : config, store, studio)).unused;
@@ -162,8 +167,8 @@ export async function keepTests(root, texts) {
 export async function freshen(root) {
   const said = await freshened(root);
   // With flows that cannot be used no task starts, so that is all there is to say.
-  let left = ""; try { left = unusedText(unusedIn(root)); } catch (error) { if (error.path) return tellUnused(error.message); }
-  return left && !said.includes(left) ? `${said}${tellUnused(left)}` : said;
+  let unused = []; try { unused = unusedIn(root); } catch (error) { if (error.path) return tellUnused(error.message); }
+  return unused.length && !said.includes(unused.join(" ")) ? `${said}${tellUnused(unusedText(unused))}` : said;
 }
 const tellUnused = (text) => `Note: ${text} Tell the person.\n\n`;
 async function freshened(root) {
@@ -198,7 +203,7 @@ async function freshenNow(store, root, found, arrived) {
   keepLessons(root, store.projectFlows(project.id));
   const here = readFlow(root), names = flowsMark(here) === flowsMark(studio) ? [] : differing(here, studio), other = names.length > 0;
   const note = state === "both" || (state === "project" && other) ? `Note: the flow in Studio and the one in this repository are different. This task uses the repository's${other ? `, ${names.join(" and ")}` : ""}.${other && arrived ? " Studio shows both." : ""} Tell the person to choose with 'toscanini update --from studio' or '--from project'${other ? ", or in Studio, in Projects" : ""}.\n\n` : "";
-  if (state === "both") return note;
+  if (state === "both") { const unused = unusedIn(root, here); return unused.length ? `${note}${tellUnused(unusedText(unused, { choice: true }))}` : note; }
   // A newer Toscanini may write these files in a better way, even when the flow is the same, and a task that ended may have left agents.
   if (state !== "studio" && !newer(version, readLock(root)?.toscanini) && !leftovers(root)) return note;
   const skills = () => skillsCopied(root).map(([key, { title }]) => ({ name: skillName(key), title }));
