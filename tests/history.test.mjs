@@ -2043,6 +2043,8 @@ test("what runs now names who really works: not who the question is about, and t
   const heard = () => { const { visits, now } = oneTask(mac.store, mac.project.id, sure.id), { state, agents } = visits.at(-1); return [state, agents.map(({ verdict, why }) => [verdict, why]), now?.who]; };
   assert.deepEqual(heard(), ["open", [["", "the main agent does its work, as the person decided"]], ["the main agent in place of The dev"]]);
   sure.running = { a: { agent: "dev", at: 1 } }; cancel(mac.root, sure, "No"); assert.deepEqual(heard(), ["cancelled", [["", "always"]], undefined]);
+  // Who stops it at the question about an agent leaves the question in the record, and the person is asked nothing anymore.
+  sure = start(mac.root, { title: "Stopped", type: "feature" }); leaveOut(mac.root, sure, "dev", "cannot start"); cancel(mac.root, sure, "No"); assert.equal(sure.question.leave, "dev"); assert.deepEqual(heard(), ["cancelled", [["", "always"]], undefined]);
 });
 
 test("what a task waits for reaches the other computers at once, also when it was waiting for something else a moment before", async () => {
