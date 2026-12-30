@@ -75,7 +75,8 @@ export async function opened(here, options = {}) {
   const server = createStudio({ home: here.home, userHome: here.top, every: 600_000, ...options });
   closing.push(() => server.close());
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  return async (method, path, body) => { const answer = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) }); return { status: answer.status, body: await answer.json() }; };
+  // A connection of its own: one kept open is closed by the server after five seconds, which the commands between two calls can take.
+  return async (method, path, body) => { const answer = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { Connection: "close", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: answer.status, body: await answer.json() }; };
 }
 export const until = async (look) => { for (let n = 0; n < 400; n += 1) { if (await look()) return; await new Promise((done) => setTimeout(done, 20)); } assert.fail("it never came"); };
 export const using = (here, root) => read(root, ".claude/agents/toscanini-dev.md");
