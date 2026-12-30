@@ -23,8 +23,8 @@ export type Visit = {
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string; heard?: boolean }[];
 };
-/** `bare`: the title and the texts stayed on the computer that sent it. `unseen`: how many agents have a verdict that no hook saw. `without`: the person left an agent out. */
-export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; without?: boolean; bare?: boolean };
+/** `bare`: the title and the texts stayed on the computer that sent it. `unseen`: how many agents have a verdict that no hook saw. `without`: the person left an agent out. `mixed`: an agent ran itself after the main agent got its work. */
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; without?: boolean; mixed?: boolean; bare?: boolean };
 /** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
     how many checks sent it back, which no agent rejected. */
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string; learn?: "ask" | "done" | "none"; failedChecks?: number };

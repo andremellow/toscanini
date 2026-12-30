@@ -27,14 +27,18 @@ export function placeVisits(flow: Flow, visits: Visit[]) {
 const stoppers = (flow: Flow, visit: Visit) => visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted && findAgent(flow, agent.id)?.onReject !== "warn");
 /** What history.mjs says of an agent whose work the main agent did, as the person decided or, when no hook heard the person, as it says. */
 const isMain = ({ why = "" }: { why?: string }) => why.startsWith("written by the main agent, ");
+/** And of one that ran itself after the main agent got its work. */
+const MIXED = "the person let the main agent do its work too", isMixed = ({ why = "" }: { why?: string }) => why.startsWith(MIXED) || why.startsWith("the main agent says that the person let it do this work too");
 /** What the drawing of the flow shows: the last thing each agent said, every way back, and the part that is lit. */
 export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finished: boolean, missed: string[] = []): Ran {
   const agents: Ran["agents"] = Object.create(null), before: Record<string, string[]> = Object.create(null); // an agent may be called "constructor"
   for (const { agents: ran } of visits) for (const { id, verdict, why } of ran) {
     const said = before[id] ??= [], word = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : verdict === "working" ? "working" : "not started";
-    if (verdict === "approve" || verdict === "reject") said.push(verdict === "approve" ? "✓" : "✗");
+    const sign = verdict === "approve" ? "✓" : verdict === "reject" ? "✗" : "", main = sign && isMain({ why });
+    // Only what the agent itself said is its own. The word of the main agent comes after it, and hides none of it.
+    if (sign && !main) said.push(sign);
     // Whoever changed their mind shows every answer in order, so a rejection is not hidden by the approval after it.
-    agents[id] = { text: isMain({ why }) && said.length ? `main agent ${said.at(-1)}` : said.length < 2 || !verdict || verdict === "working" ? word : new Set(said).size > 1 ? `${said.slice(-4).join(" ")} ${word}` : `${word} ×${said.length}`, tone: verdict === "approve" ? "good" : verdict === "reject" ? "bad" : "" };
+    agents[id] = { text: main ? [...said.slice(-3), `main agent ${sign}`].join(" ") : said.length < 2 || !verdict || verdict === "working" ? word : new Set(said).size > 1 ? `${said.slice(-4).join(" ")} ${word}` : `${word} ×${said.length}`, tone: verdict === "approve" ? "good" : verdict === "reject" ? "bad" : "" };
   }
   // What got through counts more than the approval that let it.
   for (const id of new Set(missed)) agents[id] = { text: agents[id] ? "missed it" : "did not run", tone: "bad" };
@@ -91,17 +95,20 @@ export const whatRan = ({ ran, unseen, byMain, rejected }: Whole) => {
 export function noProof(flow: Flow, visits: Visit[], bare: boolean) {
   const all = visits.flatMap(({ agents }) => agents.filter(gave)), named = (list: Visit["agents"]) => [...new Set(list.map(({ id }) => id))].map((id) => findAgent(flow, id)?.name ?? id);
   const unseen = all.filter(({ seen }) => !seen), mains = unseen.filter(isMain), main = named(mains), own = main.length ? `The main agent did the work of ${main.join(", ")}${mains.every(({ why }) => why?.endsWith("as the person decided")) ? ", as you decided." : ". It says that you decided this, and Toscanini did not see your answer."}` : "";
-  if (unseen.every(isMain)) return own;
+  // What the main agent did is already said.
+  const both = all.filter((agent) => isMixed(agent) && !mains.some(({ id }) => id === agent.id)), part = both.length ? `${both.every(({ why }) => why?.startsWith(MIXED)) ? "You let the main agent" : "The main agent says that you let it"} do the work of ${named(both).join(", ")} too, so part of it can be its own.` : "", ends = [own, part].filter(Boolean).join(" ");
+  if (unseen.every(isMain)) return ends;
   const many = named(all).length > 1;
-  return `${named(unseen).length} of ${named(all).length} agent${many ? "s have" : " has"} no proof that ${many ? "they" : "it"} ran: ${named(unseen).join(", ")}. Toscanini's hooks did not see them, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before you trust the hooks${bare ? ", or when you let the main agent do the work" : ""}. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then /hooks.${own && ` ${own}`}`;
+  return `${named(unseen).length} of ${named(all).length} agent${many ? "s have" : " has"} no proof that ${many ? "they" : "it"} ran: ${named(unseen).join(", ")}. Toscanini's hooks did not see them, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before you trust the hooks${bare ? ", or when you let the main agent do the work" : ""}. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then /hooks.${ends && ` ${ends}`}`;
 }
 /** In the list: how a task went, and what nobody can prove of it. */
-export function Way({ task: { status, marks, unseen = 0, without } }: { task: Pick<PastTask, "status" | "marks" | "unseen" | "without"> }) {
-  const backs = marks.filter((mark) => mark === "back").length, way = status !== "finished" ? STATUS[status] : backs ? `back ${times(backs)}` : unseen || without ? "" : "straight through";
+export function Way({ task: { status, marks, unseen = 0, without, mixed } }: { task: Pick<PastTask, "status" | "marks" | "unseen" | "without" | "mixed"> }) {
+  const backs = marks.filter((mark) => mark === "back").length, way = status !== "finished" ? STATUS[status] : backs ? `back ${times(backs)}` : unseen || without || mixed ? "" : "straight through";
   return <>
     <span className="marks"><span aria-hidden="true">{marks.map((mark, at) => <i key={at} className={mark} />)}</span>{way && <span className={backs ? "came-back" : "quiet"}>{way}</span>}</span>
     {unseen > 0 && <span className="came-back">no proof that {unseen === 1 ? "1 agent" : `${unseen} agents`} ran</span>}
     {without && <span className="came-back">an agent was left out</span>}
+    {mixed && <span className="came-back">the main agent could do a part</span>}
   </>;
 }
 

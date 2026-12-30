@@ -1284,7 +1284,7 @@ test("what the person decided about an agent is in the notes, and nothing new of
   assert.equal(task.status, "finished"); collect(mac.store);
   const kept = mac.store.run(mac.project.id, task.id), plainKeys = (run) => run.visits.flatMap((visit) => [Object.keys(visit), ...visit.agents.map(Object.keys)]).flat();
   const last = shown.visits.at(-1); assert.deepEqual([last.state, last.question, shown.status], ["waiting", undefined, "waiting"]);
-  assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The person said yes: WORDS of Maria[\s\S]*without The reviewer/);
+  assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The main agent says that the person said yes: WORDS of Maria[\s\S]*without The reviewer/);
   for (const run of [waiting, kept]) {
     assert.equal(faultIn("run", JSON.stringify(run)), ""); assert.ok(run.visits.every(({ answers }) => !answers.length));
     assert.equal(run.visits[0].agents[0].why, "written by the main agent, which says that the person decided it"); assert.equal(run.visits[0].agents[0].seen, false);
@@ -1315,6 +1315,49 @@ test("a task where the person left somebody out says so in the list, also where 
   // One of two, beside one that worked.
   const beside = askedAs(mac, (task, at, ended) => { Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null }); task.history.push({ step: "review", name: "Review", at: at(91), results: [ended("reviewer", "approve", 20)], in: [], out: [{ agent: "hunter", why: "left out by the person" }] }); });
   assert.equal(beside.without, true);
+  // The same when only the main agent says that the person decided it.
+  const says = askedAs(mac, (task, at, ended) => { Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null }); task.history.push({ step: "review", name: "Review", at: at(91), results: [ended("reviewer", "approve", 20)], in: [], out: [{ agent: "hunter", why: "as the main agent says that the person decided" }] }); });
+  assert.equal(says.without, true);
+});
+
+test("a step that waited for the person after its only agent was left out is told in the list, without the texts too", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true });
+  askedAs(mac, (task, at) => {
+    Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null }); task.answers = [{ step: "review", without: "reviewer", why: "x", words: "yes", go: "on", heard: true, asked: at(21), at: at(51) }, { step: "review", words: "Fine", go: "on", heard: true, approval: true, asked: at(51), at: at(81) }];
+    task.history.push({ step: "review", name: "Review", at: at(81), results: [], in: [], out: [{ agent: "reviewer", why: "left out by the person" }] });
+  });
+  collect(mac.store); await settled(mac, web); const [{ status, without }] = allTasks(web.store).tasks; assert.deepEqual([status, without], ["finished", true]);
+  assert.deepEqual(web.store.runs()[0].visits[1].out.map(({ why }) => why), [""]);
+});
+
+test("a task where nobody was left out by the person never says so, with the texts and without them", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), out = [{ agent: "hunter", why: "off for Bug fix" }], off = "not needed for this type of work";
+  const ended = (change) => askedAs(mac, (task, at, said) => { Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null, answers: [] }); change(task, at, said); });
+  // Nobody worked in Review and nobody waited. One stayed out, and the person said that the other one has to run. The person looked at a step that has no agents.
+  // A check failed before anybody of Review started, and the person sent it back.
+  ended((task, at) => { task.history.push({ step: "review", name: "Review", at: at(10), results: [], in: [], out: [{ agent: "reviewer", why: off }, { agent: "hunter", why: off }] }); });
+  ended((task, at, said) => { task.answers = [{ step: "review", without: "reviewer", why: "x", words: "no", go: "again", heard: true, asked: at(21), at: at(51) }]; task.history.push({ step: "review", name: "Review", at: at(81), results: [said("reviewer", "approve", 80)], in: [], out }); });
+  ended((task, at) => { task.flow.steps[1].agents = []; task.answers = [{ step: "review", words: "Fine", go: "on", heard: true, approval: true, asked: at(10), at: at(81) }]; task.history.push({ step: "review", name: "Review", at: at(81), results: [], in: [], out: [] }); });
+  ended((task, at, said) => { task.answers = [{ step: "review", words: "Fix it first", go: "build", heard: true, approval: false, asked: at(20), at: at(60) }]; task.history.push({ step: "review", name: "Review", at: at(60), back: "build", results: [], in: [], out }, { step: "build", name: "Build", at: at(70), results: [said("dev", "approve", 70)], in: [], out: [] }, { step: "review", name: "Review", at: at(91), results: [said("reviewer", "approve", 90)], in: [], out }); });
+  collect(mac.store); await settled(mac, web);
+  for (const { store } of [mac, web]) assert.deepEqual(allTasks(store).tasks.map(({ status, without, mixed }) => [status, without, mixed]), Array(4).fill(["finished", false, false]));
+});
+
+test("where the agent itself ran after a yes for the main agent, the history says that part can be of the main agent", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), web = place(hub, { passing: true });
+  const ended = (heard, more = () => {}) => askedAs(mac, (task, at, said) => {
+    Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null, left: [{ agent: "dev", step: "build", why: "x", at: at(5), edits: true }], answers: [{ step: "build", without: "dev", why: "x", words: "yes", go: "on", heard, asked: at(4), at: at(5) }] });
+    task.history[0].in = [{ agent: "dev", why: "for php: a.php" }]; task.history.push({ step: "review", name: "Review", at: at(91), results: [said("reviewer", "approve", 20)], in: [], out: [] }); more(task, at);
+  });
+  const TOO = "the person let the main agent do its work too, for php: a.php", shown = ended(true);
+  assert.deepEqual([shown.visits[0].agents[0].why, shown.mixed, shown.without, shown.unseen], [TOO, true, false, 0]);
+  assert.equal(ended(false).visits[0].agents[0].why, "the main agent says that the person let it do this work too, for php: a.php");
+  // What it did before the yes is its own.
+  const before = ended(true, (task, at) => { task.left[0].at = at(10); }); assert.deepEqual([before.visits[0].agents[0].why, before.mixed], ["for php: a.php", false]);
+  rmSync(join(mac.file(before.id), ".."), { recursive: true });
+  collect(mac.store); await settled(mac, other, web);
+  for (const { store } of [mac, other, web]) assert.deepEqual(allTasks(store).tasks.map(({ mixed }) => mixed), [true, true], "where the texts are");
+  assert.ok(mac.store.runs().every((run) => !("mixed" in run) && faultIn("run", JSON.stringify(run)) === "" && !/person/.test(JSON.stringify(bare("run", run)))));
 });
 
 test("what the main agent says that the person decided is not told as heard", () => {

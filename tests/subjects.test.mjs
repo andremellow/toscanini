@@ -632,15 +632,15 @@ test("who the person left out stays out for that reason, also when somebody then
 });
 
 test("without hooks, a reviewer that is asked only after it started is not blamed for a question it never got", () => {
-  const flow = flowOf(step("spec", [agent("clerk")]), step("build", [agent("dev", { edits: true })]), step("review", [agent("rev"), agent("hunter"), agent("look", { when: SCREENS })], { kind: "review" }));
-  const quiet = () => {
+  const flow = flowOf(step("spec", [agent("clerk")]), step("build", [agent("dev", { edits: true })]), step("review", [agent("rev", back), agent("hunter", back), agent("look", { when: SCREENS })], { kind: "review" }));
+  const quiet = (out = "rev") => {
     const here = begun(flow), file = join(here.root, ".toscanini/runtime/tasks", here.task().id, "task.json");
     // The hooks never saw this conversation.
     writeFileSync(file, JSON.stringify({ ...here.task(), session: "quiet" })); writeFileSync(join(here.root, ".toscanini/runtime/sessions/quiet.json"), JSON.stringify({ task: here.task().id }));
     const run = (...args) => here.ok("task", ...args, "--session", "quiet"), done = (who, words, id) => run("done", who, "approve", words, "--run", id);
     done("clerk", "SCREENS: NO - only a text.", "c1"); run("next"); if (here.task().needs === "files") run("files", "app.js"); here.put("app.js", "x"); done("dev", "ok", "d1"); run("next");
     assert.match(here.brief("rev"), /Check this in the code too/); assert.doesNotMatch(here.brief("hunter"), /Check this in the code too/);
-    run("without", "rev", "cannot start"); run("answer", "yes", "--go-on");
+    run("without", out, "cannot start"); if (out === "rev") run("answer", "yes", "--go-on");
     return { ...here, run, done, refuse: (...args) => here.no("task", ...args, "--session", "quiet") };
   };
   const here = quiet(), before = here.task();
@@ -651,6 +651,39 @@ test("without hooks, a reviewer that is asked only after it started is not blame
   // One that was asked and still says nothing counts as not sure, as where the hooks see it.
   const silent = quiet(); silent.refuse("done", "hunter", "approve", "fine", "--run", "h1"); silent.done("hunter", "fine", "h1"); silent.run("next");
   assert.deepEqual([silent.task().subjects.screens.check.says, silent.task().subjects.screens.check.why], ["unsure", "it was asked and did not answer"]); assert.ok(silent.task().joined.includes("look"));
+  // While the person decides about another one too.
+  const waits = quiet("hunter"); assert.equal(waits.task().status, "waiting");
+  assert.match(waits.refuse("done", "rev", "approve", "fine", "--run", "r1"), /rev also has to answer this[\s\S]*SCREENS: YES, NO or NOT SURE/); assert.equal(waits.task().results.rev, undefined);
+  waits.done("rev", "fine\nSCREENS: NO - only a text.", "r1"); assert.equal(waits.task().subjects.screens.check.says, "no");
+  // When the task comes back the no is checked again, so it is asked again.
+  const twice = quiet(), asks = () => twice.refuse("done", "hunter", "approve", "fine", "--run", "h1"); asks(); twice.run("done", "hunter", "reject", "Leaks.\nSCREENS: NO - only a text.", "--run", "h1"); twice.run("next"); twice.done("dev", "ok", "d1"); twice.run("next");
+  assert.match(asks(), /Nothing was recorded\. hunter also has to answer this/); assert.equal(twice.task().results.hunter, undefined);
+});
+
+test("where everybody who waits for a subject was left out, nobody is asked about it and nobody is blamed", () => {
+  const flow = flowOf(step("spec", [agent("clerk")]), step("build", [agent("dev", { edits: true })]), step("review", [agent("rev", back), agent("look", { ...back, when: SCREENS })], { kind: "review" })), here = begun(flow);
+  here.says("clerk", `SCREENS: NO - only a text.\nCALL: look - the text is long.${OK}`); here.next(); here.files("relay/app/A.php"); here.put("relay/app/A.php", "x"); here.work("dev");
+  assert.match(here.brief("rev"), /Check this in the code too/, "look can still come");
+  assert.match(here.no("task", "call", "bogus", "x", "--session", "s1"), /Who can be called: look$/m);
+  here.ok("task", "without", "look", "cannot start", "--session", "s1"); here.answers("yes", "--go-on");
+  assert.match(here.no("task", "call", "bogus", "x", "--session", "s1"), /Who can be called: nobody$/m);
+  assert.match(here.no("task", "says", "screens", "yes", "a page", "--session", "s1"), /No agent waits for "screens" in this task\. There is nothing to answer/);
+  here.says("rev", "Broken.\nVERDICT: REJECT"); here.next(); here.work("dev");
+  assert.doesNotMatch(here.brief("rev"), /Check this in the code too|brings those agents/);
+  assert.match(here.work("rev"), /The task is finished/);
+  assert.match(here.report(), /- screens: no, said clerk: only a text\.\n/); assert.doesNotMatch(here.report(), /did not answer|Nobody who read the code|This leaves out/);
+});
+
+test("who works in a step that ended is not named among who can be called", () => {
+  const here = begun(); assert.match(here.no("task", "call", "bogus", "x", "--session", "s1"), /Who can be called: designer, look, php, swift, app, web$/m);
+  built(here, "SCREENS: NO - only a text."); assert.match(here.no("task", "call", "bogus", "x", "--session", "s1"), /Who can be called: look, php, swift, app, web$/m);
+});
+
+test("an agent that writes code is still waited for after the person gave its work to the main agent", () => {
+  const here = begun(flowOf(step("spec", [agent("clerk")]), step("build", [agent("dev", { edits: true }), agent("pages", { edits: true, when: SCREENS })])));
+  here.says("clerk", `SCREENS: YES - a page.${OK}`); here.next(); if (here.task().needs === "files") here.files("relay/app/A.php");
+  here.ok("task", "without", "pages", "cannot start", "--session", "s1"); here.answers("yes", "--go-on");
+  here.tell("screens", "yes", "really"); assert.ok(here.task().joined.includes("pages"));
 });
 
 test("who the person left out is offered to nobody, and brings no question", () => {

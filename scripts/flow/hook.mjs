@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
 import { addTokens, currentStep, findAgent, hear, inTurn, leftOut, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
-import { owed } from "./subjects.mjs";
+import { decided, owed } from "./subjects.mjs";
 import { personWords } from "./words.mjs";
 
 function editedFiles(input) {
@@ -50,11 +50,11 @@ function beforeEdit(root, input, tool) {
   const unknown = tool === "codex" && !input.agent_type;
   // The person let the main agent write the code of these. Only an edit made in a subagent has its id: the main agent can have a type too,
   // in a conversation started with `claude --agent`.
-  const byMain = editors.some((item) => leftOut(task, item.id));
-  if (editors.length && (unknown || editors.some((item) => item.id === agent) || (byMain && !input.agent_id))) return null;
+  const byMain = editors.filter((item) => leftOut(task, item.id)).map(({ id }) => id);
+  if (editors.length && (unknown || editors.some((item) => item.id === agent) || (byMain.length && !input.agent_id))) return null;
   if ((unknown || working.includes(agent)) && code.every((path) => TEST.test(path))) return null;
   if (waits) return waits;
-  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code${byMain ? ", or the main agent itself, as the person decided." : ". Start it as a subagent."}`;
+  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code${byMain.length ? `, or the main agent itself, ${decided(task, byMain, "it says")}.` : ". Start it as a subagent."}`;
   return `The task is in the ${step.name} step, where nobody changes product code. Run 'toscanini task next --session ${session}' to see what comes now.`;
 }
 

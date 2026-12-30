@@ -300,11 +300,11 @@ export async function taskCommand(args) {
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
-    const note = await freshen(root), own = hiding(root, values.session) ?? strange(root, values.session), early = unstarted(root, session);
+    const note = await freshen(root), hidden = hiding(root, values.session), own = hidden ?? strange(root, values.session), early = unstarted(root, session);
     const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
-    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
+    const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}.${hidden ? " Toscanini's hooks look for that one, so they will not find the task and will refuse the edits." : ""}\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    const unproven = tasks.watched(root, task) || hiding(root, values.session) ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
+    const unproven = tasks.watched(root, task) || hidden ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
     return console.log(warning + unproven + note + await goOn(root, task));
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");

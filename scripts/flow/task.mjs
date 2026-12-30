@@ -15,7 +15,7 @@ import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, sai
 import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
-import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, forgetChecks, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
+import { answerLines, answerSubject, askedOf, callAgent, callLines, clean, decided, forgetChecks, heardYes, hearAnswers, mustAnswer, owed, questions, unchecked } from "./subjects.mjs";
 
 const ROUNDS = 3;
 /** Who found what a check found. No agent can have this id. */
@@ -280,13 +280,17 @@ const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agent
 export const currentStep = (task) => task.flow.steps[task.at];
 export const findAgent = (task, id) => (id === CHECK ? { id, name: "Toscanini's check", onReject: "", when: {} } : agentsIn(task.flow).find((agent) => agent.id === id));
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
-/** Why such an agent stayed out. */
-export const LEFT_OUT = "left out by the person";
+/** Why such an agent stayed out: heard from the person, or only said by the main agent. */
+export const LEFT_OUT = ["left out by the person", "as the main agent says that the person decided"];
+const leftWhy = (task, id) => LEFT_OUT[heardYes(task, id) ? 0 : 1];
+/** The same two for one that writes code and ran itself after the main agent got its work. */
+export const MIXED = ["the person let the main agent do its work too", "the main agent says that the person let it do this work too"];
+export const mixedWhy = (task, { agent: id, at }) => { const left = leftOut(task, id); return left?.edits && Date.parse(at) >= Date.parse(left.at) ? MIXED[heardYes(task, id) ? 0 : 1] : ""; };
 /** The person said that the task goes on without this agent, for as long as it lasts. */
 export const leftOut = (task, id) => task.left?.find(({ agent }) => agent === id);
 /** Who joins a step. Of who was left out, only one that writes code still counts: the main agent does its work. Nobody takes the place of the others. */
 const joinsNow = (task, step, facts) => joining(step, facts).filter((agent) => agent.edits || !leftOut(task, agent.id));
-const whyNot = (task, step, agent, facts) => (leftOut(task, agent.id) ? LEFT_OUT : whyOut(task.flow, step, agent, facts));
+const whyNot = (task, step, agent, facts) => (leftOut(task, agent.id) ? leftWhy(task, agent.id) : whyOut(task.flow, step, agent, facts));
 /** Nobody joined, so the step is passed by. Where the person left somebody out it is not: its checks and its OK still count. */
 const passedBy = (task, step, joined) => !joined.length && step.agents.length > 0 && !step.agents.some((agent) => leftOut(task, agent.id));
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
@@ -774,7 +778,7 @@ export function declare(root, task, id, verdict, text, { run, own = [] }) {
   if (!text?.trim()) throw new Error("Add the agent's final message");
   if (!pending(task).includes(id)) throw new Error(`${id} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
   const flag = task.session ? ` --session ${task.session}` : "", ask = `toscanini task without ${id} "<why>"${flag}`, main = run === undefined && Boolean(leftOut(task, id)?.edits);
-  if (!main && leftOut(task, id)?.edits && watched(root, task)) throw new Error(`The person decided that you do the work of ${findAgent(task, id).name} yourself, so record it without --run. If ${PREFIX}${id} ran after all, Toscanini reads its verdict by itself when it finishes.`);
+  if (!main && leftOut(task, id)?.edits && watched(root, task)) throw new Error(`You do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}, so record it without --run. If ${PREFIX}${id} ran after all, Toscanini reads its verdict by itself when it finishes.`);
   if (!main && watched(root, task)) throw new Error(`Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes, and it has not seen one yet. Start it. If it cannot run, or it ran and was not seen, ask the person: ${ask}. In Codex the hooks may need to be trusted again, with /hooks.`);
   if (!main && run === undefined) throw new Error(`Say which run of ${PREFIX}${id} this is, with --run <id>. Start it as a subagent: your coding agent shows an id for it, such as the agentId in Claude Code or the thread in Codex. If it cannot run, ask the person: ${ask}`);
   if (!main) checkRun(task, id, run, own);
@@ -794,7 +798,7 @@ export function leaveOut(root, task, id, why) {
   if (task.status === "waiting") throw new Error(WAITS);
   if (task.needs) throw new Error(`Run 'toscanini task next${task.session ? ` --session ${task.session}` : ""}' first, and do what it says.`);
   if (!pending(task).includes(id)) throw new Error(`${id || "Nobody"} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
-  if (leftOut(task, id)) throw new Error("The person already decided that you do this work yourself.");
+  if (leftOut(task, id)) throw new Error(`You already do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}.`);
   const reason = clean(why).replace(/[.\s]+$/, "");
   if (!reason) throw new Error(`Say why ${id} cannot run: toscanini task without ${id} "<why>"`);
   wait(task, { step: currentStep(task).id, leave: id, why: reason, findings: [] });
@@ -843,7 +847,7 @@ function goWithout(task, step, id, why) {
   if (edits) return;
   task.joined = task.joined.filter((other) => other !== id);
   task.in = task.in?.filter(({ agent }) => agent !== id);
-  task.out = [...task.out, { agent: id, why: LEFT_OUT }];
+  task.out = [...task.out, { agent: id, why: leftWhy(task, id) }];
 }
 
 /** Of the messages heard, the last one with the words the main agent quoted, whole. All of them when none has these words. */
@@ -972,7 +976,7 @@ function brief(root, task, agent) {
   return [
     `# Brief for ${agent.name}`,
     `Task: ${task.title}${type ? `\nType of work: ${type}` : ""}\nStep: ${step.name}\n\nIf your instructions do not already say that you are ${agent.name} in the ${step.name} step, read \`${file}\` completely first and follow it as your own.`,
-    task.shares?.[agent.id] ? `## Your folders\n\nDo only the part of the task in ${ours(agent.id)}.${beside.length ? ` The other folders are for other agents of this step:\n\n${beside.map((id) => `- ${ours(id)}: ${findAgent(task, id).name}`).join("\n")}` : ""}${gone.map((id) => `\n\nNobody checks ${ours(id)}: the person left ${findAgent(task, id).name} out of this task.`).join("")}\n\nA folder inside another one counts apart. What is in none of these folders is for all of you: look at what the others did there and keep it.` : "",
+    task.shares?.[agent.id] ? `## Your folders\n\nDo only the part of the task in ${ours(agent.id)}.${beside.length ? ` The other folders are for other agents of this step:\n\n${beside.map((id) => `- ${ours(id)}: ${findAgent(task, id).name}`).join("\n")}` : ""}${gone.map((id) => `\n\nNobody checks ${ours(id)}: ${findAgent(task, id).name} is out of this task, ${decided(task, id)}.`).join("")}\n\nA folder inside another one counts apart. What is in none of these folders is for all of you: look at what the others did there and keep it.` : "",
     general.length ? `## What you have learned\n\n${lines(general)}` : "",
     own.length ? `## What you have learned in this project\n\nWhen it disagrees with anything above, this wins.\n\n${lines(own)}` : "",
     task.answers.some((item) => !item.allow) ? `## What the person decided\n\n${task.answers.filter((item) => !item.allow).map((item) => `- ${item.without ? leftLine(task, item) : item.words}`).join("\n")}` : "",
@@ -1023,10 +1027,11 @@ const nameIn = (task, id) => findAgent(task, id)?.name ?? id, capital = (text) =
 /** Who said a verdict or a finding. For work the main agent did, the agent itself said nothing. */
 export const voice = (task, { agent, main }, the = "the") => (main ? `${the} main agent, who did the work of ${nameIn(task, agent)}` : nameIn(task, agent));
 const spoken = (task, item) => `${voice(task, item, "The")}${item.main ? "," : ""} says:\n${item.text}`;
-/** Who the person left out and did not run. The work of one that writes code was done, by somebody. */
-const goneNames = (task, step) => (task.left ?? []).filter(({ agent, edits }) => !edits && (!step || step.agents.some(({ id }) => id === agent))).map(({ agent }) => nameIn(task, agent)).join(", ");
-/** The person let the main agent do the work of this one. Whether they really said so is only known when a hook heard them. */
-const heardYes = (task, id) => Boolean(task.answers.findLast(({ without, go }) => without === id && go === "on")?.heard);
+/** Who the person left out and did not run, and whose choice that was. The work of one that writes code was done, by somebody. */
+function goneWords(task, step) {
+  const ids = (task.left ?? []).filter(({ agent, edits }) => !edits && (!step || step.agents.some(({ id }) => id === agent))).map(({ agent }) => agent);
+  return ids.length ? `without ${ids.map((id) => nameIn(task, id)).join(", ")}, ${decided(task, ids)}.` : "";
+}
 export const byMain = (task, id) => `written by the main agent, ${heardYes(task, id) ? "as the person decided" : "which says that the person decided it"}`;
 /** Of the agents that gave a verdict, the ones with one that no hook saw. `main`: the main agent did the work itself. */
 function unproven(task) {
@@ -1048,7 +1053,7 @@ export function proof(task) {
   return `**${short}.** Toscanini's hooks did not see them, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${main.length ? ` ${own}` : ""}`;
 }
 const heardWords = (item) => `${String(item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
-const leftLine = (task, item) => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${nameIn(task, item.without)} ran after all. The person had written: ${heardWords(item)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. The person said ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item)}`;
+const leftLine = (task, item) => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${nameIn(task, item.without)} ran after all. The person had written: ${heardWords(item)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${item.heard ? "The person said" : "The main agent says that the person said"} ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item)}`;
 /** What the person decided about agents that could not run, for the report and for History. */
 export const leftLines = (task) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item));
 
@@ -1056,8 +1061,9 @@ function next(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
   const step = currentStep(task), where = step && `Step ${task.at + 1} of ${task.flow.steps.length}: ${step.name}`;
   if (task.status === "finished") {
-    const gone = goneNames(task), short = shortProof(task), given = !short && (task.left ?? []).filter(({ edits }) => edits).map(({ agent }) => nameIn(task, agent)).join(", ");
-    const how = short ? `, but ${short}. Tell the person this first.${gone ? ` It also went on without ${gone}, as they decided.` : ""}` : `${gone ? `, without ${gone}, as the person decided.` : given ? "." : ""}${given ? ` The person let the main agent do the work of ${given} too, so part of it can be its own.` : ""}` || ": every step of the flow passed.";
+    const gone = goneWords(task), short = shortProof(task), { main } = unproven(task), given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
+    const part = given.length ? ` ${given.every((id) => heardYes(task, id)) ? "The person let the main agent" : "The main agent says that the person let it"} do the work of ${given.map((id) => nameIn(task, id)).join(", ")} too, so part of it can be its own.` : "";
+    const how = short ? `, but ${short}. Tell the person this first.${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
     return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}`;
   }
   if (task.status === "cancelled") return `This task was cancelled: ${task.reason}`;
@@ -1079,10 +1085,10 @@ Tell the person this in simple words, with the reason, ask if the task goes on w
 - yes: toscanini task answer "<their words>" --go-on${flag}. ${edits ? `You write the code of ${name} yourself in this step, each time this task comes to it, and the report says so.` : `${name} stays out for the rest of this task, and the report says so.`}
 - no: toscanini task answer "<their words>" --again${flag}. ${name} has to run, and nothing else changes.`;
     }
-    const stayed = goneNames(task, step);
+    const stayed = goneWords(task, step);
     if (approval) return `${where}. This step is done, and the person asked to approve it before the task goes on.
 
-${[task.joined.map((id) => spoken(task, { agent: id, ...task.results[id] })).join("\n\n"), stayed ? `This step went on without ${stayed}, as the person decided.` : ""].filter(Boolean).join("\n\n") || "This step has no agents. It is a stop for the person to look at the work so far."}
+${[task.joined.map((id) => spoken(task, { agent: id, ...task.results[id] })).join("\n\n"), stayed ? `This step went on ${stayed}` : ""].filter(Boolean).join("\n\n") || "This step has no agents. It is a stop for the person to look at the work so far."}
 
 ${answered(task)}Show the person this result in simple words${answerLines(task).length ? ", with what was answered and who stays out because of it" : ""}, ask if they approve it, and end your turn. Wait for their reply: a message about something else is not an approval. Then record it:
 - they approve: toscanini task answer "<their words>" --go-on${flag}
@@ -1135,7 +1141,7 @@ The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A 
   for (const agent of agents) { const own = mine.includes(agent), last = parts.at(-1); if (last?.own === own) last.who.push(agent); else parts.push({ own, who: [agent] }); }
   const start = (who, now) => `start ${who.length > 1 ? `these agents${now}, ${oneByOne(who) ? "one after the other in this order, waiting for each to finish before the next" : "at the same time"}, each one` : `this agent${now}`} as a subagent${task.tool === "codex" ? ', with agent_type and task_name both set to the name below and fork_turns set to "none"' : " with this exact name"}:
 ${who.map((agent) => `- ${task.tool === "codex" ? codexName(agent.id) : PREFIX + agent.id}${task.tool ? "" : ` (${codexName(agent.id)} in Codex)`} — tell it to read ${briefOf(agent)} first, then add the person's request in their words and any file they pointed to`).join("\n")}`;
-  const doIt = (who) => `do the work of ${who.map((agent) => agent.name).join(" and ")} yourself${who.length > 1 ? ", in this order" : ""}, as the person decided. Read ${who.map(briefOf).join(" and ")} completely first, and the file of the agent that it names.`;
+  const doIt = (who) => `do the work of ${who.map((agent) => agent.name).join(" and ")} yourself${who.length > 1 ? ", in this order" : ""}, ${decided(task, who.map(({ id }) => id), "you say")}. Read ${who.map(briefOf).join(" and ")} completely first, and the file of the agent that it names.`;
   return `${where}. Task: ${task.title}
 ${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}
 ${parts.map(({ own, who }, at) => { const text = own ? doIt(who) : start(who, at ? "" : " now"); return at ? `When that is finished, ${text}` : capital(text); }).join("\n\n")}

@@ -16,24 +16,26 @@ const label = ({ id }) => id.toUpperCase();
 /** Words in one line, and not too many. */
 export const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, LONGEST).trim();
 const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits)); return at < 0 ? 0 : at; };
-/** The person left these out of the whole task (task.mjs), so nobody asks about them or offers them. */
-const gone = (task, { id }) => Boolean(task.left?.some(({ agent }) => agent === id));
+/** The person left these out of the whole task (task.mjs), so they wait for no answer, and nobody asks about them or offers them. One that writes
+    code still counts: the main agent does its work. */
+const gone = (task, { id }) => Boolean(task.left?.some(({ agent, edits }) => agent === id && !edits));
+/** Whether the person really said that the task goes on without this agent is only known when a hook heard them. */
+export const heardYes = (task, id) => Boolean(task.answers.findLast(({ without, go }) => without === id && go === "on")?.heard);
+export const decided = (task, ids, who = "the main agent says") => ([ids].flat().every((id) => heardYes(task, id)) ? "as the person decided" : `as ${who} that the person decided`);
 const conditional = ({ when }) => Boolean(when.technologies || when.globs);
 
 /** The subjects that some agent waits for, from a step on. */
-export const waitedFor = (task, at = 0) => SUBJECTS.filter((subject) => task.flow.steps.slice(at).some((step) => step.agents.some((agent) => fitsType(agent, task) && subjectOf(agent) === subject)));
-/** The same, without the ones where everybody who waits was left out. */
-const stillFor = (task, at = 0) => waitedFor(task, at).filter((subject) => leftOut(task, subject, at).some((agent) => !gone(task, agent)));
-const unanswered = (task, at) => (task.subjects ? stillFor(task, at).filter(({ id }) => !task.subjects[id]) : []);
-/** Who stays out, from a step on, because of a "no". */
-const leftOut = (task, subject, at = 0) => task.flow.steps.slice(at).flatMap((step) => step.agents).filter((agent) => fitsType(agent, task) && subjectOf(agent) === subject);
+export const waitedFor = (task, at = 0) => SUBJECTS.filter((subject) => waiting(task, subject, at).length);
+const unanswered = (task, at) => (task.subjects ? waitedFor(task, at).filter(({ id }) => !task.subjects[id]) : []);
+/** Who waits for a subject, from a step on, and stays out because of a "no". */
+const waiting = (task, subject, at = 0) => task.flow.steps.slice(at).flatMap((step) => step.agents).filter((agent) => fitsType(agent, task) && subjectOf(agent) === subject && !gone(task, agent));
 
 /** What the main agent must answer now, because this step needs it and no agent before it said it. An agent that checks the work before the
     code can still say it in its own step, when nobody in that step waits for it. */
 export function mustAnswer(task) {
   const open = unanswered(task, task.at), step = task.flow.steps[task.at];
   if (!open.length) return [];
-  return task.at >= buildAt(task.flow) ? open : open.filter((subject) => step.agents.some((agent) => fitsType(agent, task) && subjectOf(agent) === subject));
+  return task.at >= buildAt(task.flow) ? open : open.filter((subject) => waiting(task, subject, task.at).some((agent) => step.agents.includes(agent)));
 }
 
 /** What one agent of this step is asked: before the code the first one answers, and after it the first reviewer with no condition checks each "no". */
@@ -44,7 +46,7 @@ export function askedOf(task, id) {
   if (task.at < build) {
     if (joined[0]?.id !== id) return none;
     // Who answered and works again, because the task came back, answers each "no" again. A yes stays for the whole task.
-    return { kind: "answer", subjects: stillFor(task).filter((subject) => { const answer = task.subjects[subject.id]; return !answer || (saidNo(answer) && answer.agent === id); }) };
+    return { kind: "answer", subjects: waitedFor(task).filter((subject) => { const answer = task.subjects[subject.id]; return !answer || (saidNo(answer) && answer.agent === id); }) };
   }
   const free = joined.filter((agent) => !conditional(agent));
   // Beside somebody who is changing the code there is nothing finished to read. One that could and did not join is no reason not to ask.
@@ -73,8 +75,11 @@ const reasoned = (answer) => ({ ...answer, why: answer.why || "no reason given" 
 /** The lines an agent still owes when it ends. */
 export const owed = (task, id, text) => { const given = answersIn(text); return askedOf(task, id).subjects.filter((subject) => !complete(given[subject.id])).map((subject) => `${label(subject)}: ${FORM} - <why>`); };
 
+/** Who can be called by name, of these agents. */
+const callable = (task, agents) => agents.filter((agent) => !agent.edits && conditional(agent) && fitsType(agent, task) && !gone(task, agent));
+const toCome = (task) => task.flow.steps.slice(task.at).flatMap((step) => step.agents);
 function callsIn(task, text) {
-  const everyone = agentsIn(task.flow).filter((agent) => !agent.edits && conditional(agent) && fitsType(agent, task) && !gone(task, agent)), found = [];
+  const everyone = callable(task, agentsIn(task.flow)), found = [];
   for (const [, line] of String(text ?? "").matchAll(/^[\s*_`>#-]*CALL:[ *_`]*(.+)$/gm)) {
     const name = everyone.map((agent) => agent.name).filter((name) => line.toLowerCase().startsWith(name.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(line.slice(name.length))).sort((a, b) => b.length - a.length)[0];
     const why = name && clean(line.slice(name.length).replace(/^[\s*_`]*[-–—:.,]*\s*/, ""));
@@ -111,7 +116,7 @@ export function hearAnswers(task, agent, text, at) {
 export function answerSubject(task, name, says, why, at) {
   const subject = waitedFor(task).find(({ id }) => id === name), words = { yes: "yes", no: "no", unsure: "unsure", "not-sure": "unsure" }[says];
   if (!task.subjects) throw new Error("This task started with an earlier version of Toscanini, where the file names decide.");
-  if (!subject) throw new Error(`No agent of this flow waits for "${name ?? ""}". ${waitedFor(task).length ? `Say one of: ${waitedFor(task).map(({ id }) => id).join(", ")}` : "There is nothing to answer in this task."}`);
+  if (!subject) throw new Error(`No agent waits for "${name ?? ""}" in this task. ${waitedFor(task).length ? `Say one of: ${waitedFor(task).map(({ id }) => id).join(", ")}` : "There is nothing to answer in this task."}`);
   if (!words) throw new Error("The answer is yes, no or unsure");
   if (!clean(why)) throw new Error(`Say why, in a few words: toscanini task says ${name} ${says} "<why>"`);
   const before = task.subjects[name], from = { says: words, why: clean(why), by: MAIN, agent: "", step: task.flow.steps[task.at].id, at };
@@ -124,10 +129,10 @@ export function callAgent(task, name, why) {
   if (!task.subjects) throw new Error("This task started with an earlier version of Toscanini, where nobody can be called.");
   if (!clean(why)) throw new Error('Say why, in a few words: toscanini task call "<agent>" "<why>"');
   const wanted = String(name ?? "").toLowerCase().replaceAll("_", "-").replace(/^toscanini-/, ""), found = agentsIn(task.flow).filter((agent) => !agent.edits && fitsType(agent, task) && [agent.id, agent.name.toLowerCase()].includes(wanted));
-  if (!found.length) throw new Error(`"${name ?? ""}" cannot be called. An agent that changes code, or that is off for this type of work, only joins by itself. Who can be called: ${[...new Set(agentsIn(task.flow).filter((agent) => !agent.edits && conditional(agent) && fitsType(agent, task)).map((agent) => agent.name))].join(", ") || "nobody"}`);
+  if (!found.length) throw new Error(`"${name ?? ""}" cannot be called. An agent that changes code, or that is off for this type of work, only joins by itself. Who can be called: ${names(callable(task, toCome(task))) || "nobody"}`);
   // The person decided it for the whole task, so nobody brings them back.
-  if (found.every((agent) => task.left?.some((one) => one.agent === agent.id))) throw new Error(`The person left ${found[0].name} out of this task, so it cannot be called.`);
-  const open = task.flow.steps.slice(task.at).flatMap((step) => step.agents);
+  if (found.every((agent) => gone(task, agent))) throw new Error(`${found[0].name} is out of this task, ${decided(task, found.map(({ id }) => id))}, so it cannot be called.`);
+  const open = toCome(task);
   if (!found.some((agent) => open.includes(agent))) throw new Error(`${found[0].name} works in ${task.flow.steps.find((step) => step.agents.includes(found[0]))?.name}, which already ended, so it cannot join anymore. Tell the person: they can ask for it.`);
   task.calls = [...(task.calls ?? []), { agents: found.map((agent) => agent.id), why: clean(why), by: MAIN, agent: "" }];
   task.turned = true;
@@ -143,8 +148,8 @@ export function forgetChecks(task, agents) {
 const WORDS = { yes: "yes", no: "no", unsure: "not sure" };
 const names = (agents) => [...new Set(agents.map((agent) => agent.name))].join(", ");
 /** Each answer in a line, for the person and for who works after it. */
-export const answerLines = (task) => waitedFor(task).filter(({ id }) => task.subjects?.[id]).map((subject) => {
-  const answer = task.subjects[subject.id], check = answer.check, out = saidNo(answer) ? names(leftOut(task, subject)) : "";
+export const answerLines = (task) => SUBJECTS.filter(({ id }) => task.subjects?.[id]).map((subject) => {
+  const answer = task.subjects[subject.id], check = answer.check, out = saidNo(answer) ? names(waiting(task, subject)) : "";
   return `- ${subject.id}: ${WORDS[answer.says]}, said ${answer.by}: ${whole(answer.why)}${check ? ` Then ${check.by} said ${WORDS[check.says]}: ${whole(check.why)}` : ""}${out ? ` This leaves out ${out}.` : ""}`;
 });
 export const callLines = (task) => (task.calls ?? []).map((call) => `- ${capital(call.by)} called ${names(agentsIn(task.flow).filter((agent) => call.agents.includes(agent.id)))}: ${whole(call.why)}`);
@@ -152,11 +157,11 @@ export const callLines = (task) => (task.calls ?? []).map((call) => `- ${capital
 /** The part of the brief of who is asked. */
 export function questions(task, agent) {
   const { kind, subjects } = askedOf(task, agent.id), form = subjects.map((subject) => `${label(subject)}: ${FORM} - <why, in one sentence>`).join("\n");
-  const can = names(agentsIn(task.flow).filter((one) => !one.edits && one.when.technologies && fitsType(one, task) && !gone(task, one)));
+  const can = names(callable(task, toCome(task)).filter((one) => one.when.technologies));
   if (kind === "check" && subjects.length) return `## Check this in the code too\n\nBefore the code somebody said no to ${subjects.length > 1 ? "these questions" : "this question"}, and agents stay out because of it. Read what really changed and answer again, with your own eyes:\n\n${subjects.map((subject) => `- ${label(subject)}: ${subject.ask} ${task.subjects[subject.id].by} said no: ${task.subjects[subject.id].why}`).join("\n")}\n\nPut the answer just before your verdict, exactly in this form:\n\n${form}\n\nYES or NOT SURE brings those agents, where they can still join. This answer is not a reason to reject.`;
   if (kind !== "answer") return "";
   return [
-    subjects.length ? `## Also answer this\n\nOther agents join or stay out because of your answer. The names of the files do not decide it: look at what the task does.\n\n${subjects.map((subject) => `- ${label(subject)}: ${subject.ask} It decides ${names(leftOut(task, subject).filter((one) => !gone(task, one)))}.`).join("\n")}\n\nPut the answer just before your verdict, exactly in this form:\n\n${form}\n\nWhen you cannot tell, say NOT SURE: they join. After the code a reviewer checks each NO.` : "",
+    subjects.length ? `## Also answer this\n\nOther agents join or stay out because of your answer. The names of the files do not decide it: look at what the task does.\n\n${subjects.map((subject) => `- ${label(subject)}: ${subject.ask} It decides ${names(waiting(task, subject))}.`).join("\n")}\n\nPut the answer just before your verdict, exactly in this form:\n\n${form}\n\nWhen you cannot tell, say NOT SURE: they join. After the code a reviewer checks each NO.` : "",
     can ? `## Who else must look\n\n${can}: ${can.includes(", ") ? "each joins when files of its" : "joins when files of that"} technology change. When this task changes something they depend on without touching their files, such as an API that an app uses, call the one that must check it, with a line before your verdict:\n\nCALL: <name> - <why, in one sentence>\n\nCall nobody only to be safe.` : "",
   ].filter(Boolean).join("\n\n");
 }

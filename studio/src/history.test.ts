@@ -219,10 +219,27 @@ describe("an agent that nobody saw run", () => {
     const said = (visit: Visit) => renderToStaticMarkup(createElement(Said, { flow, visit, title: "" })), words = (visit: Visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: "Stuck" })) });
     expect(said(words(rejects("back", {})))).toContain("rejected by the main agent<"); expect(said(words(visit("build", "back", [["developer", "reject"]])))).toContain(">rejected<");
     const drawn = (...visits: Visit[]) => ranIn(flow, visits, null, true).agents.developer.text;
-    expect([drawn(rejects("back", {})), drawn(rejects("back", {}), again[3]), drawn(again[3])]).toEqual(["main agent ✗", "✗ ✓ approved", "approved"]);
+    expect([drawn(rejects("back", {})), drawn(rejects("back", {}), again[3]), drawn(again[3])]).toEqual(["main agent ✗", "approved", "approved"]);
     expect(renderToStaticMarkup(createElement(Card, { flow, visits: [rejects("back", { to: "plan" })], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }))).toContain('title="The main agent did the work of Developer"');
     // What Toscanini did not hear from the person is told as what it is.
     expect(noProof(flow, [again[0], rejects("passed", {}, "written by the main agent, which says that the person decided it")], false)).toBe("The main agent did the work of Developer. It says that you decided this, and Toscanini did not see your answer.");
+  });
+  it("draws only what the agent itself said as its own, and keeps its rejection in sight", () => {
+    const own = (verdict: "approve" | "reject") => visit("build", "passed", [["developer", verdict]]), main = (verdict: "approve" | "reject") => hidden(own(verdict), ["developer"], mine), drawn = (...visits: Visit[]) => ranIn(flow, visits, null, true).agents.developer;
+    expect(drawn(main("approve"), again[2], own("approve"))).toEqual({ text: "approved", tone: "good" });
+    expect(drawn(own("reject"), main("approve"))).toEqual({ text: "✗ main agent ✓", tone: "good" });
+    expect(drawn(own("reject"), main("approve"), own("approve")).text).toBe("✗ ✓ approved"); expect(drawn(own("approve"), own("approve"), main("reject"))).toEqual({ text: "✓ ✓ main agent ✗", tone: "bad" });
+    expect(drawn(main("approve"), main("approve")).text).toBe("main agent ✓"); expect(drawn(main("reject"), visit("build", "open", [["developer", ""]])).text).toBe("not started");
+  });
+  it("says that part can be of the main agent, where the agent itself ran too", () => {
+    const too = "the person let the main agent do its work too", mixed = (why: string) => ({ ...again[1], agents: again[1].agents.map((agent) => ({ ...agent, why })) }), PART = "so part of it can be its own.";
+    expect(row({ mixed: true })).toContain("the main agent could do a part"); expect(row({ mixed: true })).not.toContain("straight through");
+    const top = (visits: Visit[]) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, flow, visits, notes: [], reason: "" }, visits, where: "Shop", misses: [], flows: [] }));
+    expect(top([again[0], mixed(`${too}, for php: a.php`)])).toContain(`class="came-back unproven">You let the main agent do the work of Developer too, ${PART}<`);
+    expect(noProof(flow, [again[0], mixed("the main agent says that the person let it do this work too")], false)).toBe(`The main agent says that you let it do the work of Developer too, ${PART}`);
+    expect(noProof(flow, [hidden(again[0], ["spec"]), mixed(too)], false)).toMatch(/^1 of 2 agents have no proof.* You let the main agent do the work of Developer too, so part of it can be its own\.$/);
+    // It did the work in one round, so that is already said.
+    expect(noProof(flow, [hidden(again[1], ["developer"], mine), mixed(too)], false)).toBe("The main agent did the work of Developer, as you decided.");
   });
   it("is told in the list also when the person left it out", () => {
     expect(row({ without: true })).toContain("an agent was left out"); expect(row({ without: true })).not.toContain("straight through"); expect(row({ without: false })).toContain("straight through");
