@@ -11,7 +11,7 @@ import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
 import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
-import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
+import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, typesOn, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
 import { isId } from "../studio/flow.mjs";
@@ -146,7 +146,7 @@ export async function initCommand(args) {
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
       // The other flows of the project stay, for the types that the new main one has too.
       const next = flow && project && tidyPlaces({ ...project, flow: pick, base: flow, changes }), others = next?.others ? store.projectFlows(project.id, next).slice(1) : [];
-      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), others, areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
+      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), others, areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: next ? typesOn(next) : null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
       return { project, flow, config, left: (project?.others ?? []).filter((other) => !next?.others.some((one) => one.flow === other.flow)), waits: next ? waitingIn(next).filter((other) => !waitingIn(project).some((one) => one.flow === other.flow)) : [] };
     };
     // A question may have waited for long, so what it was about must still be there.
@@ -166,8 +166,11 @@ export async function initCommand(args) {
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
     if (pick && project && project.flow !== pick && isChanged(project)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
-    for (const other of left) if (isChanged(other)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it uses for ${typeNames({ flow: project.base }, other.types).join(", ")}, "${other.base.name}". It is not used for them anymore, and the changes are gone from Studio after this.`);
-    for (const other of waits) console.log(`\nNote: "${project.name}" has changes of its own in the flow it uses for ${typeNames({ flow: project.base }, other.types).join(", ")}, "${other.base.name}". "${flow.name}" does not have these types of work, so they wait in Studio and count again when it does.`);
+    // The main flow does not have the types of one that waits, so their names are in the flow itself.
+    const its = ({ base, types }) => `Note: "${project.name}" has changes of its own in the flow it uses for ${types.map((type) => [...project.base.types, ...base.types].find(({ id }) => id === type)?.name ?? type).join(", ")}, "${base.name}".`;
+    // Only the one that becomes the main flow leaves with changes. Any other stays, or waits.
+    for (const other of left) if (isChanged(other)) console.log(`\n${its(other)} It becomes the main flow without them, and they are gone from Studio after this.`);
+    for (const other of waits) console.log(`\n${its(other)} "${flow.name}" does not have these types of work, so they wait in Studio and count again when it does.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();

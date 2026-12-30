@@ -62,13 +62,22 @@ export function tidyOthers(others, { order, types, main }, keyOf) {
   }
   return [...kept.values()].map((other) => ({ ...other, types: on.filter((id) => other.types.includes(id)) })).sort((a, b) => on.indexOf(a.types[0]) - on.indexOf(b.types[0]));
 }
-/** To use after each choice of the person. The ones that wait come last. A project that never had another flow stays as it is, and so does a text
-    so old that its flow has no types. */
+/** To use after each choice of the person. The ones that wait come last, and their types stay on: nobody can turn off a type that the main flow
+    does not have, so a list without one was only made again from the types that are left. A project that never had another flow stays as it is,
+    and so does a text so old that its flow has no types. */
 export function tidyPlaces(project) {
   if (!project.others || !project.base.types) return project;
   const others = tidyOthers(project.others, { order: project.base.types.map(({ id }) => id), types: project.types, main: project.flow }, ({ flow }) => flow);
   for (const place of waitingIn(project)) if (![project, ...others].some(({ flow }) => flow === place.flow)) others.push({ ...place, types: [...new Set(place.types)] });
-  return { ...project, others };
+  const next = { ...project, others };
+  return next.types ? { ...next, types: [...new Set([...next.types, ...typesWaiting(next)])] } : next;
+}
+const typesWaiting = (project) => waitingIn(project).flatMap((place) => place.types);
+/** The types that are on as the files of a project say them, or null for all: without the ones that something waits for, which the main flow does
+    not have. With no other left the list stays, because an empty one would mean all. */
+export function typesOn(project) {
+  const waiting = typesWaiting(project), on = project.types?.filter((id) => !waiting.includes(id));
+  return on?.length ? on : project.types ?? null;
 }
 
 export const mapAgents = (flow, change) => ({ ...flow, steps: flow.steps.map((step) => ({ ...step, agents: step.agents.map(change) })), bench: flow.bench.map(change) });

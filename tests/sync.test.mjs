@@ -11,7 +11,7 @@ import { bringTogether, connectWith, login, logout, readLink, stillConnected } f
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore, readyFlows } from "../scripts/studio/store.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
-import { tidyPlaces, waitingIn } from "../scripts/studio/changes.mjs";
+import { isChanged, tidyPlaces, waitingIn } from "../scripts/studio/changes.mjs";
 import { cleanProject } from "../scripts/studio/flow.mjs";
 import { createSync, faultIn } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
@@ -1141,6 +1141,77 @@ test("types 10: no path without a question erases them: a page from before, an e
   own.save({ name: "shop 3" }); await own.quiet();
   own.pro.store.saveFlow(mine.id, { ...flow(), types: TYPES }, flow().rev); await own.quiet();
   for (const one of [own.mac, own.pro]) assert.deepEqual([own.served(one), about(one, own.id)], [[[own.hunt.id, ["bug-fix", "production-bug"]]], ["Only here"]]);
+});
+
+/** Every way in which the main flow, the types that are on, or the other flows change. Bug fix has a flow with a change only there, and `ways` are
+    what happens to the project while it waits. Then Bug fix is back, and it runs that flow with its change, unless `gone`. */
+const CHANGED = { agents: { dev: { instructions: "Only here." } }, added: [] }, ALL = TYPES.map(({ id }) => id);
+/** What a page does that knows only the types of the main flow: it makes the list again from them. */
+const turn = (project, type, on) => { const order = project.base.types.map(({ id }) => id), left = order.filter((id) => (id === type ? on : !project.types || project.types.includes(id))); return { types: left.length === order.length ? null : left }; };
+const WAYS = {
+  "nothing": [],
+  "another type is turned off": [(at) => at.save(turn(at.read(), "small-fix", false))],
+  "another type is turned off and on": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save(turn(at.read(), "small-fix", true))],
+  "two are turned off, one after the other": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save(turn(at.read(), "feature", false))],
+  "another type gets another flow": [(at) => at.save({ ...turn(at.read(), "production-bug", true), others: [...at.read().others, { types: ["production-bug"], flow: at.main.id, base: at.main, changes: { agents: {}, added: [] } }] })],
+  "a page from before turns one off, and says nothing of the other flows": [(at) => { const { others, ...page } = at.read(); at.mac.store.saveProject(at.id, { ...page, ...turn(page, "small-fix", false) }, page.rev); }],
+  "an earlier version on another computer turns one off": [(at) => at.quiet(), (at) => at.earlier({ ...turn(at.read(), "small-fix", false), base: at.read().base }), (at) => at.quiet()],
+  "another computer turns one off": [(at) => at.quiet(), (at) => at.save(turn(at.read(at.pro), "small-fix", false), at.pro), (at) => at.quiet()],
+  "the main flow gets a new type": [(at) => at.save({ base: { ...at.read().base, types: [...at.read().base.types, { id: "chore", name: "Chore" }] } }), (at) => at.save(turn(at.read(), "small-fix", false))],
+  "the main flow loses one more": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save({ base: less("bug-fix", "production-bug") }), (at) => at.save(turn(at.read(), "feature", true))],
+};
+for (const [way, steps] of Object.entries(WAYS)) test(`types 10: a type that something waits for was not turned off by the person: ${way}`, async () => {
+  for (const types of [null, ALL.filter((id) => id !== "production-bug"), ["feature", "bug-fix"]]) for (const how of ["update", "another main flow", "own main flow"]) {
+    const all = await withFlows(), { mac, pro, id, save, quiet, served } = all, which = `${way}, ${how}, ${types}`, read = (one = mac) => one.store.readProject(id), at = { ...all, read };
+    const [place] = read().others, own = how === "own main flow" ? mac.store.createFlow(oneAgent("Mine"), id) : null;
+    const typesOfOwn = (types) => { const flow = mac.store.flows([]).items.find((one) => one.id === own.id); mac.store.saveFlow(own.id, { ...flow, types }, flow.rev); };
+    if (own) at.save = (change, one) => { if (change.base) { typesOfOwn(change.base.types); return; } save(change, one); };
+    save({ types, ...(own ? { flow: own.id, base: own } : {}), others: [{ ...place, types: ["bug-fix"], changes: CHANGED }] });
+    if (own) typesOfOwn(less("bug-fix").types);
+    else if (how === "update") save({ base: less("bug-fix") });
+    else { const third = mac.store.createFlow({ ...less("bug-fix"), name: "Third" }); save({ flow: third.id, base: third }); }
+    assert.equal(waitingIn(read()).length, 1, which);
+    for (const step of steps) { await step(at); assert.deepEqual([mac.store.projectFlows(id).flatMap(({ types }) => types).includes("bug-fix"), waitingIn(read()).map(({ changes }) => changes)], [false, [CHANGED]], `${which}: it waits, and runs nowhere`); }
+    // Only the flow is saved, or the main one is the first one again.
+    if (own) typesOfOwn(TYPES); else save({ flow: all.main.id, base: oneAgent("Main") });
+    await quiet();
+    for (const one of [mac, pro]) {
+      const back = one.store.projectFlows(id).find(({ types }) => types.includes("bug-fix"));
+      assert.deepEqual([back?.flow.name, back?.flow.steps[0].agents[0].instructions, waitingIn(read(one))], ["Bug hunt", "Small steps\n\nOnly here.", []], which);
+      assert.ok(served(one).some(([flow, types]) => flow === place.flow && types.join() === "bug-fix"), which);
+    }
+  }
+});
+
+test("types 10: what waits goes only when the person says so, and a type that is really off stays off", async () => {
+  const start = async (more = {}) => { const all = await withFlows(), read = () => all.mac.store.readProject(all.id); all.save({ others: [{ ...read().others[0], types: ["bug-fix"], changes: CHANGED }], ...more }); all.save({ base: less("bug-fix") }); return { ...all, read, back: () => { all.save({ base: oneAgent("Main") }); return [read().types, all.served(all.mac), all.mac.store.projectFlows(all.id).map(({ types }) => types)]; } }; };
+  // Discard: the type was never off, so it uses the main flow when it is back.
+  const discard = await start(); discard.save(turn(discard.read(), "small-fix", false)); discard.save({ others: [] });
+  assert.deepEqual(discard.back(), [["feature", "production-bug", "bug-fix"], [], [["feature", "bug-fix", "production-bug"]]]);
+  // One flow for everything.
+  const one = await start({ types: ["feature", "bug-fix"] }); one.save({ others: [], types: null });
+  assert.deepEqual(one.back(), [null, [], [ALL]]);
+  // The flow that waits as the main one has the project without its changes, which the page asks about.
+  const main = await start(); main.save({ flow: main.hunt.id, base: oneAgent("Bug hunt"), changes: { agents: {}, added: [] } });
+  assert.deepEqual([main.served(main.mac), main.mac.store.projectFlows(main.id).map(({ types }) => types)], [[], [ALL]]);
+  // The same flow for another type keeps the changes in use.
+  const given = await start(); given.save({ others: [{ ...given.read().others[0], types: ["bug-fix", "small-fix"] }] });
+  assert.deepEqual([given.served(given.mac), given.read().others[0].changes], [[[given.hunt.id, ["small-fix"]]], CHANGED]);
+  // Off before, with nothing that waits for it: it is off when it comes back, and turned off after it came back too.
+  const off = await start({ types: ["feature", "small-fix", "production-bug"] });
+  assert.deepEqual(off.back(), [["feature", "small-fix", "production-bug"], [], [["feature", "small-fix", "production-bug"]]]);
+  const later = await start(); later.save(turn(later.read(), "small-fix", false)); later.back(); later.save(turn(later.read(), "bug-fix", false));
+  assert.deepEqual([later.served(later.mac), later.read().types], [[], ["feature", "production-bug"]]);
+});
+
+test("types 10: any kind of change makes a flow wait, and none at all does not", () => {
+  const dev = oneAgent("Bug hunt").steps[0].agents[0], [step] = oneAgent("Bug hunt").steps, layout = { steps: [{ ...step, name: "Hunt", agents: ["dev"] }], bench: [], seen: ["dev"] };
+  const project = (changes) => cleanProject({ name: "shop", areas: [], types: null, flow: "main", base: less("bug-fix"), changes: {}, others: [{ types: ["bug-fix"], flow: "hunt", base: oneAgent("Bug hunt"), changes }] });
+  for (const [changes, many] of [[{ agents: { dev: { about: "x" } }, added: [] }, 1], [{ agents: {}, added: [{ ...dev, id: "more" }] }, 1], [{ agents: {}, added: [], layout }, 1], [{ agents: {}, added: [] }, 0]]) {
+    const kept = project(changes);
+    assert.equal(isChanged({ changes }), many === 1);
+    assert.deepEqual([kept.others.length, waitingIn(kept).length], [many, many], JSON.stringify(changes).slice(0, 60));
+  }
 });
 
 test("types 10, 35: the flow that waits, and who is in it, come back when an earlier version deletes them", async () => {

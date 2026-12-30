@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { collect } from "../studio/history.mjs";
 import { connectWith } from "../studio/link.mjs";
-import { mapAgents } from "../studio/changes.mjs";
+import { mapAgents, typesOn } from "../studio/changes.mjs";
 import { markOfCommand, saysOf } from "../studio/flow.mjs";
 import { allFlows, flowMark, flowsMark, openStore } from "../studio/store.mjs";
 import { alike, arrive, typeNames } from "./arrive.mjs";
@@ -22,7 +22,7 @@ export const studioProject = (store, root) => store.projectAt(root) ?? store.pro
 
 export function studioConfig(store, project) {
   const [{ flow }, ...others] = store.projectFlows(project.id);
-  return projectConfig({ flow, areas: project.areas, types: project.types ?? null, tests: project.tests, others });
+  return projectConfig({ flow, areas: project.areas, types: typesOn(project), tests: project.tests, others });
 }
 
 /** Runs work with Studio's data, and always closes it. */
