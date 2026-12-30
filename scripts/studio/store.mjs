@@ -20,7 +20,7 @@ import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./ch
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
-import { cleanMiss, cleanRun, filtered, freshKey, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
+import { cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
 import { suggestionsIn } from "./suggestions.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
@@ -62,7 +62,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   const together = (work) => records.together(work, passing ? MOST_AT_ONCE : Infinity);
   const problems = [];
 
-  // The random end keeps two computers from giving the same id to different things.
+  // The random end keeps two computers from giving the same id to different things. It has 6 characters, and the one of a key 12: `ranIn`
+  // tells a task of the cloud by that.
   const freeId = (kind, name) => {
     for (;;) {
       const id = `${slugify(name)}-${randomBytes(3).toString("hex")}`;
@@ -124,8 +125,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       return before && !RECORDS[kind].ahead(body, before.body) ? [] : [{ kind, name, body, before }];
     }));
     const save = () => { for (const { kind, name, body, before } of found) {
+      // The links are the ones known here: that version has none, and a task that went on elsewhere may still have one that was taken out here.
+      const { links = [], ...rest } = filtered(kind, body), ours = before ? before.body.links ?? [] : links;
       const task = kind === "run" ? body.task : body.run, path = records.get("folder", body.project)?.body.path;
-      records.setWords(kind, body.project, name, !!before?.own || records.note(`run:${body.project}:${task}`) !== null || (!!path && existsSync(join(path, ".toscanini/runtime/tasks", task))), filtered(kind, body));
+      records.setWords(kind, body.project, name, !!before?.own || records.note(`run:${body.project}:${task}`) !== null || (!!path && existsSync(join(path, ".toscanini/runtime/tasks", task))), { ...rest, ...(ours.length ? { links: ours } : {}) });
     } };
     if (found.length) { if (inside) save(); else records.together(save); }
   }
@@ -140,7 +143,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return [...kept.values()];
   }
   /** The same, with the texts that this computer has. */
-  const wholeOf = (kind) => recordsOf(kind).map((record) => ({ ...record, body: withWords(kind, record.body, records.words(kind, record.body.project, nameIn(kind, record.body))?.body) }));
+  const withOwn = (kind, record) => ({ ...record, body: withWords(kind, record.body, records.words(kind, record.body.project, nameIn(kind, record.body))?.body) }), wholeOf = (kind) => recordsOf(kind).map((record) => withOwn(kind, record));
   function keepWords(kind, value) {
     if (value.bare) return false;
     const { most, date, ahead } = RECORDS[kind], name = nameIn(kind, value), before = records.words(kind, value.project, name);
@@ -193,6 +196,15 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     records.put(kind, id, taken ? { ...value, taken } : value, value.project);
     return news || records.get(kind, id).rev !== before?.rev;
   }
+
+  /** Where each task ran, as far as its record tells: "" when its words are from here, and then only its folder says if it goes on. The id
+      of a record is longer when a key made it (hub.mjs). With all the places taken, a computer may have given that one to a task of its own. */
+  function ranIn() {
+    const full = records.list("run").length >= RECORDS.run.most;
+    return ({ id, body }) => (records.words("run", body.project, refOf(body.task))?.own ? "" : !/^run-[0-9a-f]{12}$/.test(id) || body.from ? "elsewhere" : full ? "unknown" : "cloud");
+  }
+
+  const noteOf = (stamp, links) => (links ? `${stamp} ${JSON.stringify(links)}` : String(stamp)), linksIn = (note) => JSON.parse(/ (\[.*)$/.exec(note ?? "")?.[1] ?? "[]");
 
   function flowRev(id) {
     const { rev, ...flow } = records.get("flow", id).body;
@@ -385,16 +397,34 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     }),
     removeLesson: (id) => together(() => { readLesson(id); records.remove("lesson", id); }),
     runs: () => { adopt(); return wholeOf("run").map(({ body }) => body); },
-    run: (project, task) => { adopt(); const found = wholeOf("run").find(({ body }) => body.project === project && refOf(body.task) === refOf(task)); return found ? cleanRun(found.body) : null; },
-    /** `stamp` is when the record of the task last changed. */
-    hasRun: (project, task, stamp) => records.note(`words:${project}:${task}`) === String(stamp),
+    run: (project, task) => { adopt(); const found = wholeOf("run").find(({ body }) => body.project === project && refOf(body.task) === refOf(task)); return found ? { ...cleanRun(found.body), place: ranIn()(records.get("run", found.id)) } : null; },
+    /** The same, each with where it ran. */
+    placedRuns: () => { adopt(); const place = ranIn(); return recordsOf("run").map((record) => ({ ...withOwn("run", record).body, place: place(record) })); },
+    /** `stamp` is when the record of the task last changed. An earlier version writes the first note too, and leaves the links out, also from
+        what was kept before. So the second one, which only this version writes, has the links of the record, which must still be there. */
+    hasRun(project, task, stamp) {
+      const links = records.note(`links:${project}:${task}`);
+      if (records.note(`words:${project}:${task}`) !== String(stamp)) return false;
+      const words = links !== String(stamp) && records.words("run", project, refOf(task));
+      return !words || (links?.startsWith(`${stamp} `) && linksIn(links).every((one) => (words.body.links ?? []).some((other) => isDeepStrictEqual(one, other))));
+    },
     /** Returns whether it is new. A task that goes on is kept once a minute at most: each time goes to every computer and open page. */
     keepRun: (value, stamp) => together(() => {
       adopt(true);
-      const { texts, from, taken, ...run } = cleanRun(value), before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
-      if (before && records.words("run", run.project, refOf(run.task))?.own && before.body.status === run.status && ["open", "waiting"].includes(run.status) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
+      const { texts, from, taken, links: given, ...told } = cleanRun(value), words = records.words("run", told.project, refOf(told.task)), read = (what) => `${what}:${told.project}:${told.task}`;
+      // The record of a task here says which of its links are gone. The others came from another place, as from the account after a backup,
+      // and stay. A copy that is added brings its own, and takes none out.
+      const had = stamp === undefined ? [] : linksIn(records.note(read("links"))), others = (words?.body.links ?? []).filter((one) => !had.some((other) => isDeepStrictEqual(one, other)));
+      const all = goodLinks(stamp === undefined ? [...others, ...given ?? []] : [...given ?? [], ...others]), links = all?.length ? all : undefined, sameLinks = isDeepStrictEqual(words?.body.links, links);
+      // When the task went further on another computer, only the links here are news.
+      const { links: _, ...most } = !sameLinks && words && RECORDS.run.ahead(words.body, told) ? words.body : told, run = { ...most, ...(links ? { links } : {}) };
+      const before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
+      // An earlier version read this very record. Without other links there is nothing to say again, unless it does not know
+      // that the task waits for an answer.
+      if (stamp !== undefined && sameLinks && !(run.status === "waiting" && before?.body.status === "open") && records.note(read("words")) === String(stamp)) { records.setNote(read("links"), noteOf(stamp, given)); return false; }
+      if (before && sameLinks && words?.own && before.body.status === run.status && ["open", "waiting"].includes(run.status) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
       const news = keepRecord("run", run);
-      if (stamp !== undefined) records.setNote(`words:${run.project}:${run.task}`, String(stamp));
+      if (stamp !== undefined) { records.setNote(read("words"), String(stamp)); records.setNote(read("links"), noteOf(stamp, given)); }
       return news;
     }),
     misses: () => { adopt(); return wholeOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },

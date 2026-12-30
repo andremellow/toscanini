@@ -7,18 +7,19 @@ import { connect as connectTo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import Database from "libsql";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { keyFor, proxyFor, repositoryName } from "../scripts/flow/key.mjs";
-import { answer, cancel, move, readTask, record, start } from "../scripts/flow/task.mjs";
+import { answer, ask, cancel, link, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, plain, runFrom, withWords } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, runFrom, unlinked, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
-import { chooseTexts, loginCommand, logout, syncOf } from "../scripts/studio/link.mjs";
+import { chooseTexts, loginCommand, logout, syncOf, WHAT_GOES } from "../scripts/studio/link.mjs";
 import { faultIn, markOf } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
@@ -232,7 +233,7 @@ test("the same task changed in two places asks nobody, and one deleted with its 
 });
 
 test("an earlier version on the same computer, as in the Mac app, takes nothing out of the account and hides nothing", async () => {
-  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), { default: Database } = await import("libsql");
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub);
   const task = mac.run("Login", "No"); collect(mac.store); mac.store.keepMiss(miss(task, { project: mac.project.id })); await mac.sync.now(); await other.sync.now();
   const [run] = other.store.runs(), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
   // It deletes from the account what has a mark there and is of a kind it does not know.
@@ -397,7 +398,7 @@ test("what ran goes and stays together with its project", async () => {
   const again = mac.store.readProject(own.id); mac.store.saveProject(again.id, { ...again, name: "Edited" , types: ["feature"] }, again.rev);
   const old = mac.store.sync({ connect: () => ({ account: "me", exchange: async (since, changes) => { const answer = await hub.exchange("me", since, changes); return { ...answer, things: answer.things.filter(({ kind }) => kind !== "run" && kind !== "miss") }; } }) });
   // It does not touch the number of the newer version.
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db")), { value } = db.prepare("SELECT value FROM notes WHERE name = 'heard'").get();
+  const db = new Database(join(mac.home, "toscanini.db")), { value } = db.prepare("SELECT value FROM notes WHERE name = 'heard'").get();
   await old.now(); db.prepare("UPDATE notes SET value = ? WHERE name = 'heard'").run(value); db.close();
   await mac.sync.now(); await web.sync.now();
   const newcomer = place(hub); await newcomer.sync.now();
@@ -457,7 +458,7 @@ test("a computer that comes from an earlier version still sees that the account 
   const task = mac.run("Login", "No"); collect(mac.store); mac.store.keepMiss(miss(task, { project: mac.project.id }));
   await mac.sync.now();
   hub = createHub(memoryDrive());
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db"));
+  const db = new Database(join(mac.home, "toscanini.db"));
   db.exec("DELETE FROM notes WHERE name = 'heard'"); db.close();
   await mac.sync.now(); await mac.sync.now();
   const fresh = place(hub); await fresh.sync.now();
@@ -655,7 +656,7 @@ test("the server keeps no text without that yes, gives none out, and an upgraded
     assert.doesNotMatch(JSON.stringify(await hub.exchange("me", 0, sent.map((change) => ({ ...change, base: 0 })))), PRIVATE);
   }
   // That version kept the texts in the record itself, and marked what it sent.
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db"));
+  const db = new Database(join(mac.home, "toscanini.db"));
   for (const { kind, id } of things) if (whole[kind]) { const body = JSON.stringify(whole[kind]); db.prepare("UPDATE records SET body = ? WHERE kind = ? AND id = ?").run(body, kind, id); db.prepare("UPDATE run_marks SET mark = ? WHERE kind = ? AND id = ?").run(markOf(body), kind, id); }
   db.exec("DELETE FROM words"); db.close();
   await mac.sync.now();
@@ -733,7 +734,7 @@ function twoProjects(hub, options) {
 }
 /** The note where the yes is, as any version of Toscanini on this computer reads it. */
 async function noteOf(home, value) {
-  const { default: Database } = await import("libsql"), db = new Database(join(home, "toscanini.db"));
+  const db = new Database(join(home, "toscanini.db"));
   try { if (value !== undefined) db.prepare("UPDATE notes SET value = ? WHERE name = 'texts'").run(value); return db.prepare("SELECT value FROM notes WHERE name = 'texts'").get()?.value ?? ""; } finally { db.close(); }
 }
 const number = async (hub) => (await hub.exchange("me", 0, [])).seq;
@@ -916,11 +917,11 @@ test("in the terminal and in Studio the yes for one project names it, and a wron
 
   const lines = [], asked = []; context.mock.method(console, "log", (text) => lines.push(text));
   const choose = (on, project) => { lines.length = 0; asked.length = 0; return chooseTexts(mac.store, on, mac.home, { project, ask: async (question) => { asked.push(question); return true; } }); };
-  await choose(true, mac.project); assert.match(asked[0], /name cannot be recognized[^]*titles and texts of Shop too/); assert.deepEqual(said(), [false, [shop], true]);
+  await choose(true, mac.project); assert.match(asked[0], /name cannot be recognized[^]*titles, links and texts of Shop too/); assert.deepEqual(said(), [false, [shop], true]);
   assert.match(lines[0], /texts of Shop go to your account from now on.*toscanini history texts off --project "Shop"/);
   const [twin] = mac.store.projects().items.filter(({ name }) => name === "Twice"); await choose(true, twin); assert.match(lines[0], new RegExp(`off --project ${twin.id}$`, "m")); await choose(false, twin);
   assert.match(run("off", "--project", "shop"), /runs here in Shop stay on this computer/); assert.deepEqual(said(), [false, [], true]);
-  await choose(true); assert.match(asked[0], /Send titles and texts too/); await choose(true, mac.project); assert.deepEqual([asked, said()[0]], [[], true]); assert.match(lines[0], /all projects already go/);
+  await choose(true); assert.match(asked[0], /Send titles, links and texts too/); await choose(true, mac.project); assert.deepEqual([asked, said()[0]], [[], true]); assert.match(lines[0], /all projects already go/);
   assert.match(run("off", "--project", "Shop"), /texts of all projects go/); assert.equal(said()[0], true); assert.match(run("off"), /stay on this computer/);
 
   const server = createStudio({ home: mac.home, userHome: room }); closing.push(() => server.close());
@@ -968,7 +969,7 @@ test("a task that comes back without who was seen, from an earlier version, does
 test("an earlier version on the same computer and this one do not answer each other for ever about who was seen", async () => {
   const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }); mac.run("Login", "No"); collect(mac.store);
   const [run] = mac.store.runs(), seen = (heard) => ({ ...run, visits: run.visits.map((visit) => ({ ...visit, answers: [{ words: "Go", go: "on", ...(heard === undefined ? {} : { heard }) }] })) }), shows = () => web.store.runs()[0].visits[0].answers[0].heard;
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+  const db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
   // It reads the same records and marks, and leaves out what it does not know.
   const earlier = async () => { for (const { id, body, seq } of (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run")) { const text = unseen(body), { mark } = db.prepare("SELECT mark FROM run_marks WHERE kind = 'run' AND id = ?").get(id); if (mark === markOf(text)) continue; const { done } = await hub.exchange("me", seq, [{ kind: "run", id, base: seq, body: text }]); db.prepare("UPDATE run_marks SET seq = ?, mark = ? WHERE kind = 'run' AND id = ?").run(done[0].seq, markOf(text), id); } };
   // Added again with who was seen: it goes, once, also when the answer of the account is lost on the way.
@@ -1037,7 +1038,7 @@ test("a task that went on elsewhere has the new numbers and the words from here,
 
 test("an earlier version on the same computer, or one with a record of its own making, takes no words and sends none", async () => {
   const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub, { texts: false }), task = mac.run("Login", "Words"); collect(mac.store); await mac.sync.now();
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db"));
+  const db = new Database(join(mac.home, "toscanini.db"));
   // It writes the whole record in its place while this one is open.
   const { id } = db.prepare("SELECT id FROM records WHERE kind = 'run'").get(); db.prepare("UPDATE records SET body = ? WHERE id = ?").run(JSON.stringify(mac.store.runs()[0]), id); db.close();
   await mac.sync.now();
@@ -1088,7 +1089,7 @@ test("the login says what goes, asks before any text does, and only a yes sends 
     const ask = async (question) => { asked = question; await syncOf(mac.store, mac.home, { fetcher }).now(); assert.match(await stored(drive), /"kind":"run"/); assert.doesNotMatch(await stored(drive), /Maria/); return answer; };
     said.length = 0;
     await loginCommand((work) => work(mac.store), { home: mac.home, fetcher, ask, open: () => {}, wait: 1 });
-    assert.match(asked, /name cannot be recognized[^]*Send titles and texts too\?/); assert.match(said.join("\n"), /verdicts, times, tokens[^]*stay on this computer/);
+    assert.match(asked, /name cannot be recognized[^]*Send titles, links and texts too\?/); assert.match(said.join("\n"), /verdicts, times, tokens[^]*stay on this computer/);
     assert.equal(/Maria/.test(await stored(drive)), texts);
     assert.deepEqual([syncOf(mac.store, mac.home).status().texts, syncOf(mac.store, mac.home).status().told], [texts, true]);
   }
@@ -1151,7 +1152,7 @@ test("after signing out the next login sends nothing until it is answered, and w
 
 /** The records as the version before kept them: whole, with no other place for the texts. */
 async function asBefore({ home, store }, change) {
-  const { default: Database } = await import("libsql"), db = new Database(join(home, "toscanini.db")), all = { run: store.runs(), miss: store.misses().map(({ id, key, ...body }) => body) };
+  const db = new Database(join(home, "toscanini.db")), all = { run: store.runs(), miss: store.misses().map(({ id, key, ...body }) => body) };
   for (const kind of ["run", "miss"]) for (const { id } of db.prepare("SELECT id FROM records WHERE kind = ? AND deleted = 0").all(kind)) {
     const body = JSON.stringify(change(kind, all[kind].shift()));
     db.prepare("UPDATE records SET body = ? WHERE kind = ? AND id = ?").run(body, kind, id); db.prepare("UPDATE run_marks SET mark = ? WHERE kind = ? AND id = ?").run(markOf(body), kind, id);
@@ -1210,7 +1211,7 @@ test("the version before on the same computer sees its own records, and what it 
   mac.store.keepMiss(miss(task, { project: mac.project.id, title: "Told", link: "https://x.y/1" })); await settled(mac, other);
   other.store.keepMiss(miss(allTasks(other.store).tasks[0], { project: mac.project.id, title: "Told", link: "https://x.y/1", learned: [{ text: "One", done: true }, { text: "Two", done: false }] })); await settled(other, mac);
   assert.deepEqual([allTasks(mac.store).misses[0].learned.length, allTasks(other.store).misses[0].learned.length], [2, 2]);
-  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+  const db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
   // It knows a task by its whole id, and a problem by its address or its title.
   assert.equal(JSON.parse(db.prepare("SELECT body FROM records WHERE kind = 'run'").get().body).task, task.id);
   const row = db.prepare("SELECT id, body FROM records WHERE kind = 'miss'").get(), body = JSON.parse(row.body); assert.deepEqual([body.link, body.title], ["https://x.y/1", "Told"]);
@@ -1315,6 +1316,15 @@ test("the answer of the person goes to the account at once, without waiting for 
   await task("done", "reviewer", "reject", "No"); await task("next"); assert.deepEqual(await status(), ["waiting"]);
   const { length } = site.asked; await task("answer", "Again", "--back", "build");
   assert.deepEqual([site.asked.slice(length), await status()], [["POST /api/history"], ["open"]]);
+});
+
+test("a question of the main agent goes to the account at once, without its words, and so does what comes after it", async () => {
+  const site = await online(), { task } = machine(site.url, await site.key("Shop")), states = async () => (await site.things()).map(({ status, visits }) => [status, visits.at(-1).state]);
+  await task("start", "One", "--type", "feature"); await task("next"); assert.deepEqual(await states(), [["open", "open"]]);
+  // Nothing runs after it until the person answers.
+  assert.equal(await task("ask", "Is Maria a customer?"), "Ask the person now and end your turn. After they answer, run 'toscanini task next'.\n"); assert.deepEqual(await states(), [["waiting", "open"]]);
+  assert.equal(allTasks(site.store).tasks.length, 0); await site.sync.now(); assert.deepEqual(allTasks(site.store).tasks.map(({ status, marks }) => [status, marks]), [["waiting", ["waiting"]]]);
+  await task("next"); assert.deepEqual(await states(), [["open", "open"]]); assert.doesNotMatch(await stored(site.drive), PRIVATE);
 });
 
 test("without an answer the work goes on the same, one line says so once, and all of it goes later", async () => {
@@ -1615,4 +1625,301 @@ test("a busy server says nothing, trouble with the memory changes nothing, and t
   await new Promise((done) => setTimeout(done, 1500)); assert.deepEqual([over, existsSync(memory) && /problem /.test(readFileSync(memory, "utf8"))], [false, false]);
   rmSync(lock, { recursive: true }); assert.equal((await told).status, 0); assert.equal((await site.things("miss")).length, 1);
   const usual = await task("next"); rmSync(memory); mkdirSync(memory); assert.equal(await task("next"), usual);
+});
+
+// ---- links, and what runs now
+
+const PULL = "https://github.com/a/b/pull/47", CHAT = "https://claude.ai/code/session_01Q", pr = (address) => ({ what: "pr", address });
+/** Puts links in the record of a task as `toscanini task link` does, or anything else, and Studio reads it. */
+function linkIn(mac, id, links, at) {
+  const file = mac.file(id), task = JSON.parse(readFileSync(file, "utf8")), later = at ?? new Date(statSync(file).mtimeMs + 1000);
+  if (links === undefined) delete task.links; else task.links = links;
+  writeFileSync(file, JSON.stringify(task)); utimesSync(file, later, later); return collect(mac.store);
+}
+const linksOf = ({ store }, id, project = store.projects().items[0].id) => oneTask(store, project, id).links.map(({ address }) => address);
+const nowIn = ({ store }) => allTasks(store).tasks.map(({ now }) => now), forgetFolder = (mac, root = mac.root) => rmSync(join(root, ".toscanini/runtime/tasks"), { recursive: true });
+
+test("a link opens from the task in Studio, also after the record is gone, and only a good one ever gets there", async () => {
+  const mac = computer(createHub(memoryDrive()), { texts: false }), task = mac.run("Login", "No"), server = createStudio({ home: mac.home, userHome: mac.home }); closing.push(() => server.close());
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const get = async (path) => (await fetch(`http://127.0.0.1:${server.address().port}${path}`)).json(), detail = () => get(`/api/history/${task.id}?project=${mac.project.id}`);
+  assert.deepEqual((await detail()).links, []);
+  linkIn(mac, task.id, [pr(PULL), { what: "conversation", address: CHAT }, pr("https://x.y/merge_requests/12"), pr("https://x.y/pull-requests/5/"), pr("https://x.y/pull/47/files")]);
+  const names = [["pr", "Pull request 47", PULL], ["conversation", "Conversation", CHAT], ["pr", "Pull request 12", "https://x.y/merge_requests/12"], ["pr", "Pull request 5", "https://x.y/pull-requests/5/"], ["pr", "Pull request", "https://x.y/pull/47/files"]];
+  assert.deepEqual((await detail()).links.map(({ what, name, address }) => [what, name, address]), names);
+  const inList = async () => (await get("/api/history")).tasks.map((task) => "links" in task); assert.deepEqual(await inList(), [false]);
+  forgetFolder(mac); assert.deepEqual(await inList(), [false]); assert.deepEqual((await detail()).links.map(({ what, name, address }) => [what, name, address]), names);
+
+  // A record comes with a repository, so anything can be in it.
+  const bad = [null, "https://x.y/1", { what: "pr" }, pr("javascript:alert(1)"), pr("http://x.y/1"), pr({ href: PULL }), { what: "shell", address: PULL }, pr(`https://x.y/${"a".repeat(600)}`), pr("https://x.y/a b\"><script>")], other = mac.run("Payments", "No");
+  for (const [links, wanted] of [["https://x.y", []], [{ 0: pr(PULL) }, []], [bad, ["https://x.y/a%20b%22%3E%3Cscript%3E"]], [[...bad.slice(0, -1), pr("https://me:pass@x.y/1?token=abc123456"), pr(PULL), pr(PULL)], ["https://x.y/1?token=secret", PULL]], [Array.from({ length: 5000 }, (_, at) => pr(`https://x.y/${at}`)), Array.from({ length: 10 }, (_, at) => `https://x.y/${at}`)]]) {
+    linkIn(mac, other.id, links); assert.deepEqual(linksOf(mac, other.id), wanted);
+    const [kept] = mac.store.runs().filter(({ task }) => task === other.id); assert.deepEqual((kept.links ?? []).map(({ address }) => address), wanted);
+  }
+  const [run] = mac.store.runs();
+  for (const links of ["x", [pr("http://x.y/1")], [pr("https://x.y/\"")], [{ what: "other", address: PULL }], Array(11).fill(pr(PULL))]) assert.throws(() => cleanRun({ ...run, links }), /link/);
+});
+
+test("links go to the account only with the yes for the texts, of all projects or of one, and a no takes them out", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = twoProjects(hub, { texts: false }), web = place(hub, { passing: true }), other = place(hub, { texts: false }), { shop, bank } = mac;
+  const both = () => { for (const { id, project, root } of allTasks(mac.store).tasks.map((task) => ({ ...task, root: task.project === shop ? mac.root : bank.path }))) linkIn({ ...mac, file: () => join(root, ".toscanini/runtime/tasks", id, "task.json") }, id, [pr(`https://x.y/${project === shop ? "shops" : "banks"}/1`)]); };
+  both(); await settled(mac, web, other); assert.doesNotMatch(await stored(drive), /links|x\.y/);
+  const shown = (at) => Object.fromEntries(allTasks(at.store).tasks.map(({ id, project }) => [project === shop ? "shop" : "bank", linksOf(at, id, project)]));
+  mac.sync.texts(true, shop); await settled(mac, web, other); assert.doesNotMatch(await stored(drive), /banks/);
+  for (const at of [web, other]) assert.deepEqual(shown(at), { shop: ["https://x.y/shops/1"], bank: [] });
+  mac.sync.texts(true); await settled(mac, web, other); for (const at of [web, other]) assert.deepEqual(shown(at), { shop: ["https://x.y/shops/1"], bank: ["https://x.y/banks/1"] });
+  mac.sync.texts(false); await settled(mac, web, other); assert.doesNotMatch(await stored(drive), /links|x\.y/);
+  mac.sync.texts(true); await settled(mac, web, other); assert.match(await stored(drive), /shops/); web.sync.texts(false); await settled(web, mac, other); assert.doesNotMatch(await stored(drive), /links|x\.y/);
+  for (const at of [web, other]) assert.deepEqual(shown(at), { shop: [], bank: [] }); assert.deepEqual(shown(mac), { shop: ["https://x.y/shops/1"], bank: ["https://x.y/banks/1"] });
+});
+
+test("a link given or taken out goes at once, also in a task that goes on, and the same one again sends nothing", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub), web = place(hub, { passing: true }); let task = start(mac.root, { title: "Open", type: "feature" });
+  collect(mac.store); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), []);
+  assert.equal(linkIn(mac, task.id, [pr(PULL)]), true, "not once a minute"); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), [PULL]);
+  const before = await number(hub); assert.equal(linkIn(mac, task.id, [pr(PULL)]), false); await settled(mac, web); assert.equal(await number(hub), before);
+  linkIn(mac, task.id, undefined); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), []); assert.doesNotMatch(await stored(drive), /links/);
+  linkIn(mac, task.id, [pr(PULL)]); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), [PULL]);
+  // A task that is over has the very same text each time.
+  const over = mac.run("Over", "No"); for (const links of [[pr(PULL)], undefined, [pr(PULL)]]) { linkIn(mac, over.id, links); await settled(mac, web); assert.deepEqual(linksOf(web, over.id, mac.project.id), links ? [PULL] : []); }
+  // It ended on another computer, and the link is taken out here after the folder told it all.
+  const ofTask = (at) => at.store.runs().find((one) => one.task === task.id), run = ofTask(mac), other = place(hub, { texts: false }); await other.sync.now(); other.store.keepRun({ ...other.store.runs().find(({ status }) => status === "open"), status: "cancelled", finished: new Date().toISOString() }); await settled(other, mac, web);
+  assert.equal(run.links.length, 1); linkIn(mac, task.id, [pr(PULL), pr("https://x.y/2")]); await settled(mac, web); assert.deepEqual([linksOf(web, task.id).length, ofTask(web).status], [2, "cancelled"]);
+  linkIn(mac, task.id, undefined); forgetFolder(mac); await settled(mac, web); for (const at of [mac, web]) assert.deepEqual(linksOf(at, task.id), []);
+  // The version before keeps how a task went on elsewhere without its links. They are still known here.
+  const db = new Database(join(mac.home, "toscanini.db")), mine = db.prepare("SELECT id, body FROM records WHERE kind = 'run'").all().find(({ body }) => JSON.parse(body).task === over.id), { links, ...body } = JSON.parse(mine.body);
+  db.prepare("UPDATE records SET body = ? WHERE id = ?").run(JSON.stringify({ ...body, visits: [...body.visits, body.visits.at(-1)] }), mine.id); db.close(); assert.deepEqual([links.length, mac.store.runs().find(({ task }) => task === over.id).links], [1, [pr(PULL)]]);
+});
+
+test("a computer that has the task without its links shows the ones that came from another computer", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), task = mac.run("Login", "No"); collect(mac.store); other.store.useProject({ path: temporary("none"), name: "Mine" });
+  await mac.sync.now(); await other.sync.now(); other.store.keepRun(mac.store.runs()[0]); linkIn(mac, task.id, [pr(PULL)]); await settled(mac, other);
+  assert.deepEqual(linksOf(other, task.id, mac.project.id), [PULL]); const before = await number(hub); await settled(other, mac, other); assert.equal(await number(hub), before);
+  // A copy from before the link, added again, takes nothing out.
+  const [{ links, ...older }] = mac.store.runs(); assert.deepEqual([links, mac.store.keepRun(older), mac.store.runs()[0].links], [[pr(PULL)], false, [pr(PULL)]]);
+  mac.store.keepRun({ ...older, links: [pr("https://x.y/2")] }); assert.deepEqual(mac.store.runs()[0].links, [pr(PULL), pr("https://x.y/2")]);
+});
+
+test("the version before on the same computer hides no link, and the two do not answer each other for ever about it", async () => {
+  for (const [texts, heard] of [[true, true], [true, false], [false, true]]) {
+    const hub = createHub(memoryDrive()), mac = computer(hub, { texts }), web = place(hub, { passing: true }), task = mac.run("Login", "No"), file = mac.file(task.id), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+    const say = JSON.parse(readFileSync(file, "utf8")); say.answers = [{ step: "build", words: "Go", go: "on", at: say.history[0].at, heard: true }]; writeFileSync(file, JSON.stringify(say));
+    // What it knows of a text: no links, and before that also not who was seen.
+    const known = (text) => { const { links, ...body } = JSON.parse(text); return heard ? JSON.stringify(body) : unseen(JSON.stringify(body)); };
+    const reads = (first) => { collect(mac.store); for (const table of ["records", "words"]) for (const row of db.prepare(`SELECT * FROM ${table} WHERE kind = 'run'`).all()) db.prepare(`UPDATE ${table} SET body = ? WHERE kind = 'run' AND ${table === "records" ? "id" : "name"} = ?`).run(known(row.body), row.id ?? row.name); if (first) db.exec("UPDATE notes SET value = '1' WHERE name LIKE 'links:%'"); };
+    const sends = async () => { for (const { id, body, seq } of (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run")) { const text = known(body), { mark } = db.prepare("SELECT mark FROM run_marks WHERE kind = 'run' AND id = ?").get(id); if (mark === markOf(text)) continue; const { done } = await hub.exchange("me", seq, [{ kind: "run", id, base: seq, body: text }]); db.prepare("UPDATE run_marks SET seq = ?, mark = ? WHERE kind = 'run' AND id = ?").run(done[0].seq, markOf(text), id); } };
+    linkIn(mac, task.id, [pr(PULL)]); reads(true); assert.deepEqual(mac.store.runs()[0].links, undefined);
+    collect(mac.store); assert.deepEqual(mac.store.runs()[0].links, [pr(PULL)]); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), texts ? [PULL] : []);
+    const turns = async () => { const numbers = []; for (let turn = 0; turn < 5; turn += 1) { reads(); await sends(); collect(mac.store); await settled(mac, web); numbers.push(await number(hub)); } return numbers; };
+    const numbers = await turns(); assert.deepEqual(numbers, Array(5).fill(numbers[0]), `${texts} ${heard}`); assert.deepEqual(mac.store.runs()[0].links, [pr(PULL)]);
+    // Another link is news, and so is one that goes and comes back.
+    for (const links of [[pr(PULL), pr(`${PULL}8`)], undefined, [pr(PULL)]]) { linkIn(mac, task.id, links); await settled(mac, web); if (texts) assert.deepEqual(linksOf(web, task.id), (links ?? []).map(({ address }) => address)); const later = await turns(); assert.deepEqual(later, Array(5).fill(later[0])); }
+  }
+});
+
+test("a task kept before there were links goes nowhere again because of the upgrade", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), task = mac.run("Login", "No"); let open = start(mac.root, { title: "Open", type: "feature" }); mac.say(open, "dev", "approve"); open = move(mac.root, open);
+  // Kept by a version that knew less of an answer.
+  const file = mac.file(task.id), body = JSON.parse(readFileSync(file, "utf8")); body.answers = [{ step: "build", words: "Go", go: "on", at: body.history[0].at }]; const at = statSync(file).mtime; writeFileSync(file, JSON.stringify(body)); utimesSync(file, at, at); collect(mac.store);
+  body.answers[0].heard = true; writeFileSync(file, JSON.stringify(body)); utimesSync(file, at, at); await mac.sync.now();
+  const db = new Database(join(mac.home, "toscanini.db")); db.exec("DELETE FROM notes WHERE name LIKE 'links:%'"); db.close();
+  const before = await number(hub), words = JSON.stringify(mac.store.runs()); assert.equal(collect(mac.store), false); await settled(mac); assert.deepEqual([await number(hub), JSON.stringify(mac.store.runs())], [before, words]);
+  for (const { id } of [task, open]) assert.deepEqual(linksOf(mac, id), []);
+});
+
+test("a history key sends no link, and the folder added on a computer brings it", async () => {
+  const site = await online(), { root, task, home } = machine(site.url, await site.key("Shop"), { env: { CLAUDE_CODE_SESSION_ID: "cloud-1" } }); const { heard, answer } = listening(() => "later"); site.trouble = answer;
+  await task("start", "Login", "--type", "feature");
+  const said = await task("link", CHAT, "--conversation"); assert.match(said, /^Linked to "Login": Conversation\.[^\n]*\nNote: a history key sends no links\. This one stays in the record of the task here, and arrives when the task is added on a computer\.\n$/);
+  await task("next"); await task("done", "dev", "approve", "Done"); await task("next"); await task("done", "reviewer", "approve", "Fine"); await task("next"); await task("link", PULL); await task("next");
+  assert.equal(heard.at(-1).runs[0].status, "finished"); site.trouble = null; await task("next"); assert.doesNotMatch(JSON.stringify(heard), /links|github|claude\.ai/); assert.doesNotMatch(JSON.stringify(await site.drive.after("accounts/me/things", 0)), /links|github|claude\.ai/);
+  await site.sync.now(); const [{ id }] = site.store.projects().items, [there] = allTasks(site.store).tasks; assert.deepEqual(oneTask(site.store, id, there.id).links, []);
+  for (const run of recordsIn(join(root, ".toscanini/runtime/tasks"), id).runs) site.store.keepRun(run); assert.deepEqual(oneTask(site.store, id, there.id).links.map(({ address }) => address), [CHAT, PULL]); assert.ok(home);
+});
+
+test("without a connection the link stays, and goes with the next sync", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), web = place(hub, { passing: true }), task = mac.run("Login", "No"); writeFileSync(join(mac.home, "account.json"), JSON.stringify({ url: "http://127.0.0.1:9", secret: "s", account: "me", email: "me@example.com" }));
+  // The same login, when the account can be reached.
+  mac.sync = mac.store.sync({ connect: () => ({ account: "http://127.0.0.1:9 me", login: fingerprint("s"), exchange: (since, changes) => hub.exchange("me", since, changes) }) }); mac.sync.texts(true); collect(mac.store); await settled(mac, web);
+  const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), done = spawnSync(process.execPath, [cli, "task", "link", PULL, "--task", task.id], { cwd: mac.root, encoding: "utf8", env: { ...process.env, TOSCANINI_HOME: mac.home, CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "" } });
+  assert.deepEqual([done.status, done.stdout, done.stderr], [0, 'Linked to "Login": Pull request 47. The person opens it in Studio, in History.\n', ""]); assert.deepEqual(mac.store.runs()[0].links, [pr(PULL)]);
+  assert.deepEqual(linksOf(web, task.id), []); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), [PULL]);
+});
+
+test("a task that goes on says its step, who is in it, where it runs and when it was last heard of", () => {
+  const mac = computer(createHub(memoryDrive()), { texts: false }), began = Date.now(), ago = (minutes) => new Date(began - minutes * 60_000); let task = start(mac.root, { title: "Open", type: "feature" });
+  /** Moves the whole task to the past, with its last change so many minutes ago. */
+  const back = (minutes) => { const file = mac.file(task.id), body = JSON.parse(readFileSync(file, "utf8")), by = statSync(file).mtimeMs - ago(minutes).getTime(); writeFileSync(file, readFileSync(file, "utf8").replace(/"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g, (_, at) => `"${new Date(Date.parse(at) - by).toISOString()}"`)); utimesSync(file, ago(minutes), ago(minutes)); return body; };
+  // The file says when, so a slow computer changes nothing. What happens now is between the start of the test and this moment.
+  const near = (value, minutes) => assert.ok(Date.parse(value) >= ago(minutes).getTime() - 100 && Date.parse(value) <= (minutes ? ago(minutes).getTime() : Date.now()) + 100, `${value} is not ${minutes} minutes ago`);
+  back(4); const [{ news, ...first }] = nowIn(mac); assert.deepEqual(first, { step: "Build", number: 1, of: 2, who: ["The dev"], place: "here" }); near(news, 4);
+  // As time goes by, with the file as it was: here, in the page of the task, and in what is kept.
+  back(35); near(nowIn(mac)[0].news, 35); near(oneTask(mac.store, mac.project.id, task.id).now.news, 35); collect(mac.store);
+  const kept = mac.store.runs()[0]; near(new Date(Date.parse(kept.started) + kept.visits.reduce((sum, { worked, waited }) => sum + worked + waited, 0)).toISOString(), 35);
+  task = readTask(mac.root, task.id); mac.say(task, "dev", "approve"); task = move(mac.root, task); assert.deepEqual([nowIn(mac)[0].step, nowIn(mac)[0].number, nowIn(mac)[0].who], ["Review", 2, ["The reviewer"]]); near(nowIn(mac)[0].news, 0);
+  mac.say(task, "reviewer", "approve"); assert.deepEqual(nowIn(mac)[0].who, [], "nobody without a verdict"); move(mac.root, task); assert.deepEqual([nowIn(mac), "now" in oneTask(mac.store, mac.project.id, task.id)], [[undefined], false], "a task that is over runs nowhere");
+  const stopped = start(mac.root, { title: "Stopped", type: "feature" }); assert.equal(nowIn(mac)[0].place, "here"); cancel(mac.root, stopped, "No"); assert.deepEqual(nowIn(mac), [undefined, undefined]);
+  const again = start(mac.root, { title: "Rejected", type: "feature" }); mac.say(again, "dev", "reject"); assert.deepEqual(nowIn(mac).find((now) => now).who, [], "who rejected gave a verdict too");
+});
+
+test("a question in the middle of a step says that the task waits for the person, here and in the account, and its words go nowhere", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub), other = place(hub), web = place(hub, { passing: true }); let task = start(mac.root, { title: "Open", type: "feature" });
+  const shown = (at) => { const [head] = allTasks(at.store).tasks, page = oneTask(at.store, mac.project.id, head.id), last = page.visits.at(-1); return [head.status, head.marks.at(-1), page.status, page.marks.at(-1), last.state, last.question, last.waited, head.now.step, head.now.who, page.now.who]; };
+  const waits = ["waiting", "waiting", "waiting", "waiting", "waiting", undefined, 0, "Build", ["The dev"], ["The dev"]], works = ["open", "open", "open", "open", "open", undefined, 0, "Build", ["The dev"], ["The dev"]];
+  const everywhere = async (wanted) => { collect(mac.store); await settled(mac, other, web); for (const at of [mac, other, web]) assert.deepEqual(shown(at), wanted); };
+  // Both ways it goes at once, and not with the minute of a task that only took longer.
+  await everywhere(works); ask(mac.root, task, "Is Maria a customer?"); await everywhere(waits);
+  // An earlier version says "rejected it" of a step that waits. So it gets the step as open, in a task that waits.
+  const [sent] = (await drive.after("accounts/me/things", 0)).filter(({ kind }) => kind === "run").map(({ body }) => JSON.parse(body));
+  assert.deepEqual([sent.status, sent.visits.at(-1).state, "question" in sent.visits.at(-1)], ["waiting", "open", false]); assert.deepEqual(cleanRun(sent), sent);
+  assert.doesNotMatch(await stored(drive), PRIVATE, "not even with the yes"); assert.doesNotMatch(JSON.stringify(oneTask(mac.store, mac.project.id, task.id)), PRIVATE);
+  mac.sync.texts(false); await everywhere(waits); mac.sync.texts(true); await everywhere(waits);
+  forgetFolder(mac); assert.deepEqual(shown(mac), waits, "also without its record");
+
+  // It goes on, asks again after a verdict, and is stopped with the question there.
+  const next = computer(createHub(memoryDrive())); task = start(next.root, { title: "Two", type: "feature" }); const of = () => { const page = oneTask(next.store, next.project.id, task.id); return [page.status, page.visits.map(({ state }) => state), page.now?.who]; };
+  ask(next.root, task, "Blue?"); assert.deepEqual(of(), ["waiting", ["waiting"], ["The dev"]]);
+  next.say(task, "dev", "approve"); assert.deepEqual(of(), ["waiting", ["waiting"], []]);
+  task = move(next.root, task); assert.deepEqual(of(), ["open", ["passed", "open"], ["The reviewer"]]);
+  ask(next.root, task, "Red?"); assert.deepEqual(of(), ["waiting", ["passed", "waiting"], ["The reviewer"]]);
+  cancel(next.root, task, "No"); assert.deepEqual(of(), ["cancelled", ["passed", "cancelled"], undefined]); assert.deepEqual(allTasks(next.store).tasks[0].marks, ["passed", "cancelled"]);
+});
+
+test("a question reaches the other computers also when the version before on the same computer read the record first", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), task = start(mac.root, { title: "Open", type: "feature" }), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+  collect(mac.store); await settled(mac, other); ask(mac.root, task, "Blue?");
+  // It takes the task as open, and leaves only the first of the two notes.
+  assert.equal(db.prepare("UPDATE notes SET value = ? WHERE name = ?").run(String(statSync(mac.file(task.id)).mtimeMs), `words:${mac.project.id}:${task.id}`).changes, 1);
+  const status = () => allTasks(other.store).tasks.map(({ status }) => status);
+  assert.equal(collect(mac.store), true); await settled(mac, other); assert.deepEqual(status(), ["waiting"]);
+  const before = await number(hub); assert.equal(collect(mac.store), false); await settled(mac, other); assert.equal(await number(hub), before);
+});
+
+test("where a task runs is told as here, elsewhere, in the cloud or not known", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub, { texts: false }), web = place(hub, { passing: true }), task = start(mac.root, { title: "Open", type: "feature" }); collect(mac.store); await settled(mac, other, web);
+  const where = (at) => nowIn(at).map((now) => now?.place).sort();
+  assert.deepEqual([where(mac), where(other), where(web)], [["here"], ["elsewhere"], ["elsewhere"]]);
+  mac.sync.texts(false); await settled(mac, other, web); assert.deepEqual([where(other), where(web)], [["elsewhere"], ["elsewhere"]], "the same without texts"); assert.equal(oneTask(web.store, mac.project.id, task.id).now.step, "Build"); assert.equal(oneTask(web.store, mac.project.id, task.id).now.place, "elsewhere", "its page says it too");
+  // As a key names what it adds.
+  const [run] = mac.store.runs(), at = (n) => new Date(Date.UTC(2020, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `202701${String(n).padStart(4, "0").slice(0, 2)}-1000${String(n % 100).padStart(2, "0")}-r-abcd`;
+  await hub.exchange("me", 0, [{ kind: "run", id: "run-0123456789ab", base: 0, body: JSON.stringify(bare("run", { ...run, task: id(1) })) }]); await settled(mac, other, web);
+  assert.deepEqual([where(mac), where(other), where(web)], [["cloud", "here"], ["cloud", "elsewhere"], ["cloud", "elsewhere"]]);
+  // A computer gave the place of an old one to a task of its own, and says so in what it sends with its texts.
+  const [{ seq }] = (await hub.exchange("me", 0, [])).things.filter(({ id }) => id === "run-0123456789ab"), sent = (body) => hub.exchange("me", 0, [{ kind: "run", id: "run-ba9876543210", base: 0, body: JSON.stringify(body) }]); assert.ok(seq);
+  await sent({ ...run, task: id(2), title: "Far", texts: markFor("me"), from: "c-other" }); await settled(other, web); for (const one of [other, web]) assert.equal(allTasks(one.store).tasks.find(({ id: task }) => task === id(2)).now.place, "elsewhere");
+  // With all the places taken, a computer may have given this one to a task of its own.
+  for (let n = 0; n < 117; n += 1) other.store.keepRun({ ...run, task: `old-${n}`, status: "finished", started: at(n), finished: at(n) }); await settled(other, mac, web);
+  for (const one of [mac, other, web]) assert.equal(allTasks(one.store).tasks.find(({ id: task }) => task === id(1)).now.place, "unknown");
+  // Its words are from here and its folder is gone: nobody knows if it goes on.
+  forgetFolder(mac); assert.equal(allTasks(mac.store).tasks.find(({ title }) => title === "Open").now.place, "");
+});
+
+test("a time out of any calendar, from another place, does not hide the other tasks", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub); start(mac.root, { title: "Open", type: "feature" }); collect(mac.store); const [run] = mac.store.runs();
+  mac.store.keepRun({ ...run, task: "t-1", title: "Odd", visits: run.visits.map((visit) => ({ ...visit, worked: 1e300 })) }); await settled(mac, other); assert.deepEqual(titles(other).sort(), ["Odd", "Open"]);
+  // A stop for the person where nobody works has its mark from the first moment.
+  mac.store.keepRun({ ...run, task: "t-2", status: "waiting", visits: [{ ...run.visits[0], state: "waiting", question: "approval", worked: 0, waited: 0, agents: [] }] }); assert.deepEqual(allTasks(mac.store).tasks.find(({ id }) => id === "t-2").marks, ["waiting"]);
+});
+
+/** A backup of a computer: its Studio, and the folder of the project when it is in it too. `back` gives the computer as it was. */
+function backup(hub, mac, withFolder) {
+  const home = temporary("backup"), tasks = join(mac.root, ".toscanini/runtime/tasks"), kept = temporary("tasks"), db = new Database(join(mac.home, "toscanini.db"));
+  db.exec(`VACUUM INTO '${join(home, "toscanini.db")}'`); db.close(); cpSync(tasks, kept, { recursive: true, preserveTimestamps: true });
+  return () => {
+    rmSync(tasks, { recursive: true }); if (withFolder) cpSync(kept, tasks, { recursive: true, preserveTimestamps: true });
+    const store = openStore(home), sync = store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => hub.exchange("me", since, changes) }) }); closing.push(() => store.close());
+    return { ...mac, home, store, sync };
+  };
+}
+test("a computer that comes back from a backup takes from the account the link given after it, and keeps it", async () => {
+  for (const withFolder of [true, false]) for (const first of [undefined, [pr("https://x.y/1")]]) {
+    const hub = createHub(memoryDrive()), mac = computer(hub), web = place(hub, { passing: true }), task = mac.run("Login", "No"), all = [...(first ?? []).map(({ address }) => address), PULL], what = `${withFolder} ${all}`;
+    if (first) linkIn(mac, task.id, first); collect(mac.store); await settled(mac, web); const back = backup(hub, mac, withFolder);
+    linkIn(mac, task.id, [...first ?? [], pr(PULL)]); await settled(mac, web); assert.deepEqual(linksOf(web, task.id), all, what);
+    const old = back(); collect(old.store); await settled(old, web); collect(old.store); await settled(old, web);
+    for (const at of [old, web]) assert.deepEqual(linksOf(at, task.id), all, what);
+    const before = await number(hub); collect(old.store); await settled(old, web); assert.equal(await number(hub), before, what);
+    if (!withFolder) continue;
+    // The record does not have that link, and what comes next in it takes nothing out. Given again and taken out, it goes.
+    linkIn(old, task.id, [...first ?? [], pr("https://x.y/2")]); await settled(old, web); for (const at of [old, web]) assert.deepEqual(linksOf(at, task.id).sort(), [...all, "https://x.y/2"].sort(), what);
+    linkIn(old, task.id, first); await settled(old, web); for (const at of [old, web]) assert.deepEqual(linksOf(at, task.id).sort(), [...all].sort(), what);
+    linkIn(old, task.id, [...first ?? [], pr(PULL)]); linkIn(old, task.id, undefined); await settled(old, web); for (const at of [old, web]) assert.deepEqual(linksOf(at, task.id), [], what);
+  }
+});
+
+test("a link taken out on a computer does not come back from the copy of it that took it from the account", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), web = place(hub, { passing: true }), task = mac.run("Login", "No"); collect(mac.store); await settled(mac, web); const back = backup(hub, mac, true);
+  linkIn(mac, task.id, [pr(PULL)]); await settled(mac, web); const copy = back(); await settled(copy, web); assert.deepEqual(linksOf(copy, task.id), [PULL]);
+  linkIn(mac, task.id, undefined, new Date(statSync(mac.file(task.id)).mtimeMs + 5000)); await settled(mac, copy, web); assert.deepEqual(linksOf(web, task.id), []);
+  const before = await number(hub); await settled(copy, mac, web); assert.equal(await number(hub), before);
+});
+
+test("a link taken out stays out, and one given again goes, also when the answer of the account is lost", async () => {
+  const drive = memoryDrive(), real = createHub(drive); let lose = false;
+  const hub = { ...real, exchange: async (account, since, changes, ...more) => { const answer = await real.exchange(account, since, changes, ...more); if (lose && changes.length) { lose = false; throw new Error("lost"); } return answer; } };
+  const mac = computer(hub), web = place(real, { passing: true }), task = mac.run("Login", "No"), lost = async () => { lose = true; await assert.rejects(mac.sync.now(), /lost/); };
+  const shown = async (wanted, what) => { await settled(mac, web); for (const at of [mac, web]) assert.deepEqual(linksOf(at, task.id), wanted, what); };
+  collect(mac.store); await shown([]);
+  linkIn(mac, task.id, [pr(PULL)]); await shown([PULL]);
+  linkIn(mac, task.id, undefined); await lost(); linkIn(mac, task.id, [pr(PULL)]); await shown([PULL], "taken out, and given again");
+  linkIn(mac, task.id, undefined); await shown([]);
+  linkIn(mac, task.id, [pr(PULL)]); await lost(); linkIn(mac, task.id, undefined); await shown([], "given, and taken out again"); assert.doesNotMatch(await stored(drive), /links/);
+  // Taken out without a connection, when this computer has to hear all of the account again.
+  linkIn(mac, task.id, [pr(PULL)]); await shown([PULL]); linkIn(mac, task.id, undefined); forgetFolder(mac);
+  const db = new Database(join(mac.home, "toscanini.db")); db.exec("DELETE FROM run_marks; UPDATE notes SET value = '' WHERE name = 'heard'"); db.close(); await shown([], "taken out offline"); assert.doesNotMatch(await stored(drive), /links/);
+});
+
+test("an earlier version on another computer sees the task, and the account does not go on changing because of its links", async () => {
+  for (const own of [false, true]) {
+    const real = createHub(memoryDrive()), hub = { ...real, exchange: (account, since, changes, ...more) => real.exchange(account, since, changes.map((change) => (change.kind === "run" && change.body ? { ...change, body: unlinked(change.body) } : change)), ...more) };
+    const mac = computer(real), earlier = place(hub), web = place(real, { passing: true }), task = mac.run("Login", "No"); collect(mac.store); await settled(mac, earlier, web);
+    const [run] = mac.store.runs(); if (own) earlier.store.keepRun(run);
+    linkIn(mac, task.id, [pr(PULL)]); await settled(mac, earlier, web); const quiet = async () => { const before = await number(real); for (let turn = 0; turn < 3; turn += 1) { collect(mac.store); await settled(mac, earlier, web); } assert.equal(await number(real), before, String(own)); };
+    await quiet(); assert.deepEqual([titles(earlier), linksOf(web, task.id), linksOf(mac, task.id)], [["Login"], [PULL], [PULL]]);
+    if (!own) continue;
+    // It tells more of the same task, in its own way. The computer with the task still has the link.
+    earlier.store.keepRun({ ...run, visits: [...run.visits, run.visits.at(-1)] }); await settled(earlier, mac, web); await quiet();
+    for (const at of [mac, web]) assert.equal(at.store.runs()[0].visits.length, run.visits.length + 1); assert.deepEqual(linksOf(mac, task.id), [PULL]);
+  }
+});
+
+test("a link is no news of a task: one that stopped days ago does not look like it runs", () => {
+  const mac = computer(createHub(memoryDrive())), task = start(mac.root, { title: "Old", type: "feature" }), file = mac.file(task.id), DAY = 86_400_000, then = new Date(Date.now() - 3 * DAY);
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll(task.started, then.toISOString())); utimesSync(file, then, then); assert.equal(collect(mac.store), true);
+  const news = () => [nowIn(mac)[0].news, oneTask(mac.store, mac.project.id, task.id).now.news].map((at) => Math.round((Date.now() - Date.parse(at)) / DAY));
+  assert.deepEqual(news(), [3, 3]);
+  link(mac.root, readTask(mac.root, task.id), PULL); assert.equal(collect(mac.store), true); assert.deepEqual([news(), linksOf(mac, task.id)], [[3, 3], [PULL]]);
+  link(mac.root, readTask(mac.root, task.id), PULL, { remove: true }); assert.equal(collect(mac.store), true); assert.deepEqual([news(), linksOf(mac, task.id)], [[3, 3], []]);
+  forgetFolder(mac); const [run] = mac.store.runs(); assert.ok(run.visits.reduce((sum, { worked, waited }) => sum + worked + waited, 0) < DAY, "nor in what is kept and sent");
+  // What the task does itself still is.
+  const other = start(mac.root, { title: "New", type: "feature" }), from = mac.file(other.id); utimesSync(from, then, then); mac.say(readTask(mac.root, other.id), "dev", "approve"); assert.equal(Math.round((Date.now() - Date.parse(nowIn(mac)[0].news)) / DAY), 0);
+});
+
+test("a secret used as the name of something in an address is taken out of it", () => {
+  assert.equal(plainLink("https://x.y/1?ghp_abcdefghijklmnop1234"), "https://x.y/1");
+  assert.equal(plainLink("https://x.y/1?view=2&ghp_abcdefghijklmnop1234=on&tab=a#c1"), "https://x.y/1?view=2&tab=a#c1");
+  assert.equal(plainLink("https://x.y/1?token=abc123456&view=2"), "https://x.y/1?token=secret&view=2"); assert.equal(plainLink("https://x.y/1?token"), "https://x.y/1?token");
+});
+
+test("an address that cannot be read is left out of a task from the account, which opens the same", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), web = place(hub, { passing: true }), task = mac.run("Login", "No"); collect(mac.store); await mac.sync.now();
+  const [{ id, seq, body }] = (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run"), text = JSON.stringify({ ...JSON.parse(body), links: [pr("https://[[["), pr(PULL)] });
+  assert.equal(faultIn("run", text), ""); await hub.exchange("me", seq, [{ kind: "run", id, base: seq, body: text }]);
+  await settled(other, web); for (const at of [other, web]) assert.deepEqual(linksOf(at, task.id, mac.project.id), [PULL]);
+  assert.deepEqual(goodLinks([pr("https://[[["), pr(PULL)]), [pr(PULL)]);
+});
+
+test("the links of a task are few, clean, each once, and the ones known here count before the ones that came", () => {
+  assert.deepEqual(goodLinks([pr(PULL), pr(`${PULL}/`), pr(`${PULL}/#c1`), pr(`${PULL}#c1`), pr(`${PULL}/files`)]), [pr(PULL), pr(`${PULL}/#c1`), pr(`${PULL}/files`)]);
+  // Too long to look at, though what is left of it would be short.
+  assert.deepEqual(goodLinks([pr(`https://me:${"a".repeat(2000)}@x.y/1`), pr(`https://me:${"a".repeat(1900)}@x.y/2`)]), [pr("https://x.y/2")]);
+  const mac = computer(createHub(memoryDrive())); mac.run("Login", "No"); collect(mac.store); const [run] = mac.store.runs(), one = [pr("https://x.y/1")], two = [pr("https://x.y/2")];
+  assert.deepEqual(filtered("run", { ...run, links: [pr("https://me:pass@x.y/1?token=abc123456"), pr("http://x.y/2")] }).links, [pr("https://x.y/1?token=secret")]); assert.ok(!("links" in filtered("run", run)));
+  assert.deepEqual([withWords("run", { ...run, links: one }, { ...run, links: two }).links, withWords("run", { ...run, links: one }, run).links, withWords("run", run, run).links], [two, one, undefined]);
+});
+
+test("whoever is asked about the texts is told of the links too", () => {
+  assert.match(WHAT_GOES, /Titles, links and what you and the agents wrote stay on this computer\./);
+  const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), { stdout } = spawnSync(process.execPath, [cli, "history", "--help"], { encoding: "utf8", env: { ...process.env, TOSCANINI_HOME: temporary("home") } });
+  assert.match(stdout, /whether titles, links and what you and the agents wrote go to your account/); assert.match(stdout, /Titles, links and texts stay on this computer until a person turns them on/); assert.match(stdout, /without titles, links or texts/);
 });
