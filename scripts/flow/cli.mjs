@@ -324,9 +324,10 @@ function withRecord(root, session, id, work) {
 }
 
 export async function taskCommand(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, run: { type: "string" }, task: { type: "string" }, conversation: { type: "boolean", default: false }, remove: { type: "boolean", default: false }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { type: { type: "string" }, session: { type: "string" }, again: { type: "boolean", default: false }, back: { type: "string" }, "go-on": { type: "boolean", default: false }, without: { type: "boolean", default: false }, run: { type: "string" }, unseen: { type: "boolean" }, task: { type: "string" }, conversation: { type: "boolean", default: false }, remove: { type: "boolean", default: false }, why: { type: "string" }, nothing: { type: "string" }, help: { type: "boolean", short: "h", default: false }, target: { type: "string", default: "." } }, strict: true });
   const [action, ...rest] = positionals;
   if (values.help || !action) return console.log(TASK_HELP);
+  if (values.unseen) throw new Error("--unseen is gone: an agent counts when Toscanini's hooks see it run, and where they do not see this conversation, 'toscanini task done' needs --run <id>, the id of that agent's own run.");
   const root = projectRoot(values.target);
   if (!root) throw new Error("This folder has no Toscanini flow. Run 'toscanini init' in the project.");
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;

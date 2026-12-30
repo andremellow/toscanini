@@ -7,7 +7,7 @@ import { agentsIn } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
-import { byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
+import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
 import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
 import { goodLinks, linkName, refOf, runFrom } from "./runs.mjs";
@@ -91,7 +91,7 @@ function visitsOf(task, now = Date.now()) {
     const joined = task.joined ?? [], working = Object.values(task.running ?? {}).map(({ agent }) => agent);
     const done = joined.filter((id) => task.results[id]).map((id) => ({ agent: id, ...task.results[id] }));
     const last = visit(step.id, done, task.joined ? task.in : [], task.joined ? task.out : [], task.status === "cancelled" ? time(task.finished) : now, task.status);
-    const live = ["open", "waiting"].includes(task.status), whyOf = (id, works) => (live && !works && leftOut(task, id)?.edits ? `${DOING}, ${decided(task, id)}` : task.in?.find(({ agent }) => agent === id)?.why);
+    const live = ["open", "waiting"].includes(task.status), whyOf = (id, works) => (live && id === task.question?.leave ? `${ASKED}${task.question.why}` : live && !works && leftOut(task, id)?.edits ? `${DOING}, ${decided(task, id)}` : task.in?.find(({ agent }) => agent === id)?.why);
     last.agents.push(...joined.filter((id) => !task.results[id]).map((id) => { const works = live && id !== task.question?.leave && working.includes(id), why = whyOf(id, works); return { id, verdict: works ? "working" : "", accepted: false, seen: true, text: "", took: 0, ...(why ? { why: String(why) } : {}) }; }));
     // An earlier version refuses a question it does not know, so one about an agent that cannot run is told by having none.
     if (task.status === "waiting" && !task.question?.leave) Object.assign(last, { question: task.question?.approval ? "approval" : "rejected", ...(task.question?.allow || task.question?.check ? { checked: true } : {}) });
@@ -102,6 +102,8 @@ function visitsOf(task, now = Date.now()) {
 
 /** Why an agent that gave no verdict yet is not who works: the person let the main agent do its work. */
 const DOING = "the main agent does its work";
+/** And of the one the person is asked about, with the reason given. It is a text, so where the texts did not go nobody knows which one it is. */
+const ASKED = "asked to go on without it: ";
 /** With `toscanini task ask` the main agent asks the person in the middle of a step, which stays open in the record. */
 const statusOf = ({ status, asking }) => (status === "open" && asking ? "waiting" : status);
 /** What the page gets of a task that asks this way: its step waits too. What is kept and sent has the step as open, because an earlier
@@ -111,28 +113,34 @@ const asked = (status, visits) => visits.map((visit, at) => (status === "waiting
 const marksOf = (status, visits) => asked(status, visits).filter((visit) => visit.agents.length || visit.waited || ["waiting", "cancelled"].includes(visit.state)).map((visit) => visit.state);
 const named = (links) => links.map((link) => ({ ...link, name: linkName(link) })), LAST_DATE = 8.64e15;
 /** Of a task that is not over: the step it is in, who joined it and gave no verdict yet, where it runs, and when it was last heard of. While
-    the person decides if it goes on without an agent, which one is not known everywhere, so only who surely works is told. The last news
+    the person decides if it goes on without an agent, `about` is that one, empty where it is not known, and nobody else is named beside it. The last news
     are as far as the times in its record go, so it needs no field of its own, and a task from an earlier version has it too. */
 function nowOf({ status, started }, flow, visits, place) {
   if (!["open", "waiting"].includes(status)) return {};
   const last = visits.at(-1), at = flow.steps.findIndex(({ id }) => id === last?.step), called = (id) => String(agentsIn(flow).find((agent) => agent.id === id)?.name ?? id).slice(0, 200);
   const news = Math.min(LAST_DATE, time(started) + visits.reduce((sum, { worked, waited }) => sum + worked + waited, 0));
   const without = last?.state === "waiting" && !last.question;
-  const who = (last?.agents ?? []).filter(({ verdict }) => (without ? verdict === "working" : !["approve", "reject"].includes(verdict))).map(({ id, why = "" }) => (why.startsWith(DOING) ? `the main agent in place of ${called(id)}` : called(id)));
-  return { now: { step: String(flow.steps[at]?.name ?? "").slice(0, 200), number: at + 1, of: flow.steps.length, who, news: new Date(news).toISOString(), place } };
+  const about = (last?.agents ?? []).find(({ why = "" }) => why.startsWith(ASKED));
+  const who = (without ? [] : last?.agents ?? []).filter(({ verdict }) => !["approve", "reject"].includes(verdict)).map(({ id, why = "" }) => (why.startsWith(DOING) ? `the main agent in place of ${called(id)}` : called(id)));
+  return { now: { step: String(flow.steps[at]?.name ?? "").slice(0, 200), number: at + 1, of: flow.steps.length, who, ...(without ? { about: about ? called(about.id) : "" } : {}), news: new Date(news).toISOString(), place } };
 }
+/** Whether the main agent did the work of an agent, which then did not run. Only the texts tell it: without them it is one more verdict that no hook saw. */
+const isMain = ({ why = "" }) => why.startsWith(BY_MAIN);
+const byMainIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter(isMain).map(({ id }) => id)));
 /** How many agents gave a verdict that no hook saw. It is counted each time and never kept, so it is there for old records too, and nothing new goes to the account. */
-const unseenIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter(({ verdict, seen }) => !seen && (verdict === "approve" || verdict === "reject")).map(({ id }) => id))).size;
+const unseenIn = (visits) => new Set(visits.flatMap(({ agents }) => agents.filter((agent) => !agent.seen && !isMain(agent) && ["approve", "reject"].includes(agent.verdict)).map(({ id }) => id))).size;
 /** Whether the person left an agent out. Without the texts nobody knows why one stayed out, but only this makes a task wait in a step where nobody worked
     and that then passes, also for its OK. It is told each time and never kept, too. */
 const withoutIn = (visits) => visits.some(({ state, agents, out, waited }) => out.some(({ why }) => LEFT_OUT.includes(why)) || Boolean(state === "passed" && !agents.length && out.length && waited > 0));
-/** Whether an agent ran itself after the main agent got its work, so nobody knows whose each part is. Only the texts tell it. */
-const mixedIn = (visits) => visits.some(({ agents }) => agents.some(({ why = "" }) => MIXED.some((words) => why.startsWith(words))));
+/** Whether an agent ran itself after the main agent got its work, and nobody knows whose each part is. Only the texts tell it. */
+const mixedIn = (visits) => { const main = byMainIn(visits); return visits.some(({ agents }) => agents.some(({ id, why = "" }) => !main.has(id) && MIXED.some((words) => why.startsWith(words)))); };
+/** What the list says of who worked. */
+const workedIn = (visits) => ({ unseen: unseenIn(visits), byMain: byMainIn(visits).size, without: withoutIn(visits), mixed: mixedIn(visits) });
 const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
-  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), unseen: unseenIn(visits), without: withoutIn(visits), mixed: mixedIn(visits),
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), ...workedIn(visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you"), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
 
 /** Calls `see` for every record there is. One that cannot be read does not hide the others. */
 function eachRecord(projects, see) {
@@ -171,7 +179,7 @@ export function pastTask({ id: project }, id, projects) {
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, links, texts, from, taken, place, ...head }) => ({ id: task, ...head, marks: marksOf(head.status, visits), unseen: unseenIn(visits), without: withoutIn(visits), mixed: mixedIn(visits), ...nowOf(head, flow, visits, place) });
+const fromRun = ({ task, flow, visits, notes, reason, links, texts, from, taken, place, ...head }) => ({ id: task, ...head, marks: marksOf(head.status, visits), ...workedIn(visits), ...nowOf(head, flow, visits, place) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -212,7 +220,8 @@ export function agentsOver(store, project = "") {
   const runs = store.runs().filter(mine).sort((a, b) => time(a.started) - time(b.started));
   for (const { flow, visits } of runs) {
     const known = new Map(agentsIn(flow).map((agent) => [agent.id, agent]));
-    for (const { agents: ran } of visits) for (const { id, verdict, seen, took, tokens } of ran) if (verdict === "approve" || verdict === "reject") {
+    for (const { agents: ran } of visits) for (const one of ran) if (!isMain(one) && (one.verdict === "approve" || one.verdict === "reject")) {
+      const { id, verdict, seen, took, tokens } = one;
       const { name, face, color } = known.get(id), agent = of(name, { face, color });
       agent.ran += 1; if (!seen) agent.unseen += 1; agent.took += took; if (verdict === "reject") agent.rejected += 1; if (tokens) { agent.tokens += tokens; agent.counted += 1; }
     }

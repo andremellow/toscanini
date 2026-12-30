@@ -724,7 +724,7 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
 
 export function planFiles(root, task, files, cwd = root) {
   // The step would start again, and forget who ends while the person decides.
-  if (task.status === "waiting" && task.question.leave) throw new Error(WAITS);
+  if (task.status === "waiting" && task.question.leave) throw new Error(waits(task));
   if (!files.length || files.some((file) => !file.trim())) throw new Error("Name the files or folders you expect to change");
   task.planned = [...new Set([...(task.planned ?? []), ...files.flatMap((file) => typed(root, file, cwd))])];
   // Somebody left out for the files may join now, if the step has not moved on.
@@ -734,10 +734,12 @@ export function planFiles(root, task, files, cwd = root) {
   return move(root, task);
 }
 
-const WAITS = "The task is waiting for the person. Record what they decided first.";
+/** Which question is open, for a command that has to wait for its answer. */
+const waits = (task) => { const { leave: gone, approval, allow } = task.question; return `The task is waiting for the person${gone ? ` to say if it goes on without ${findAgent(task, gone).name}` : approval ? ` to approve ${currentStep(task).name}` : allow ? " to say if Toscanini may run a command" : ""}. Record what they decided first.`; };
+const notNow = (task, id) => `${id || "Nobody"} is not expected now. ${pending(task).length ? `Waiting for: ${pending(task).join(", ")}` : `Run 'toscanini task next${task.session ? ` --session ${task.session}` : ""}' first, and do what it says.`}`;
 /** What the main agent says about the task itself. While the person decides, their answer comes first. */
 function tell(root, task, work) {
-  if (task.status === "waiting" && task.question.leave) throw new Error(WAITS);
+  if (task.status === "waiting" && task.question.leave) throw new Error(waits(task));
   if (task.status === "waiting") throw new Error("The task is waiting for the person. Record what they decided first: with --again this step runs again, and then say this.");
   const said = work();
   return { going: move(root, task), said };
@@ -777,11 +779,14 @@ function checkRun(task, id, run, own) {
 export function declare(root, task, id, verdict, text, { run, own = [] }) {
   if (!["approve", "reject"].includes(verdict)) throw new Error("The verdict is approve or reject");
   if (!text?.trim()) throw new Error("Add the agent's final message");
-  if (!pending(task).includes(id)) throw new Error(`${id} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
+  const waiting = task.status === "waiting";
+  if (waiting && !task.question.leave) throw new Error(waits(task));
+  if (!pending(task).includes(id)) throw new Error(notNow(task, id));
   const flag = task.session ? ` --session ${task.session}` : "", ask = `toscanini task without ${id} "<why>"${flag}`, main = run === undefined && Boolean(leftOut(task, id)?.edits);
   if (!main && leftOut(task, id)?.edits && watched(root, task)) throw new Error(`You do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}, so record it without --run. If ${PREFIX}${id} ran after all, Toscanini reads its verdict by itself when it finishes.`);
+  if (!main && waiting && watched(root, task)) throw new Error(`${waits(task)} Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes.`);
   if (!main && watched(root, task)) throw new Error(`Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes, and it has not seen one yet. Start it. If it cannot run, or it ran and was not seen, ask the person: ${ask}. In Codex the hooks may need to be trusted again, with /hooks.`);
-  if (!main && run === undefined) throw new Error(`Say which run of ${PREFIX}${id} this is, with --run <id>. Start it as a subagent: your coding agent shows an id for it, such as the agentId in Claude Code or the thread in Codex. If it cannot run, ask the person: ${ask}`);
+  if (!main && run === undefined) throw new Error(`Say which run of ${PREFIX}${id} this is, with --run <id>. Start it as a subagent: your coding agent shows an id for it, such as the agentId in Claude Code or the thread in Codex. ${waiting ? waits(task) : `If it cannot run, ask the person: ${ask}`}`);
   if (!main) checkRun(task, id, run, own);
   // As the hooks do, it is asked once more. An agent can have started before it was the one to ask, and then nobody may say that it did not answer.
   const missing = (task.status === "open" || task.question?.leave) && askedOf(task, id).kind === "check" ? owed(task, id, text) : [];
@@ -791,14 +796,14 @@ export function declare(root, task, id, verdict, text, { run, own = [] }) {
     save(root, task);
     throw new Error(`Nothing was recorded. ${findAgent(task, id).name} also has to answer this, just before the verdict:\n\n${missing.join("\n")}\n\nIts brief has the question now. Continue it, tell it to read ${relative(task.id, `briefs/${id}.md`)} again, and record its whole new message. If it still does not answer, record what it said, and it counts as not sure.`);
   }
-  if (!record(root, task, id, { verdict, text, witnessed: false, run, main })) throw new Error(WAITS);
+  if (!record(root, task, id, { verdict, text, witnessed: false, run, main })) throw new Error(waits(task));
 }
 
 /** An agent cannot run, or ran and was not seen. Only the person lets the task go on without it, so it waits for them. */
 export function leaveOut(root, task, id, why) {
-  if (task.status === "waiting") throw new Error(WAITS);
+  if (task.status === "waiting") throw new Error(waits(task));
   if (task.needs) throw new Error(`Run 'toscanini task next${task.session ? ` --session ${task.session}` : ""}' first, and do what it says.`);
-  if (!pending(task).includes(id)) throw new Error(`${id || "Nobody"} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
+  if (!pending(task).includes(id)) throw new Error(notNow(task, id));
   if (leftOut(task, id)) throw new Error(`You already do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}.`);
   const reason = clean(why).replace(/[.\s]+$/, "");
   if (!reason) throw new Error(`Say why ${id} cannot run: toscanini task without ${id} "<why>"`);
@@ -1051,38 +1056,36 @@ function goneWords(task, step) {
   const ids = (task.left ?? []).filter(({ agent, edits }) => !edits && (!step || step.agents.some(({ id }) => id === agent))).map(({ agent }) => agent);
   return ids.length ? `without ${ids.map((id) => nameIn(task, id)).join(", ")}, ${decided(task, ids)}.` : "";
 }
-export const byMain = (task, id) => `written by the main agent, ${heardYes(task, id) ? "as the person decided" : "which says that the person decided it"}`;
-/** Of the agents that gave a verdict, the ones with one that no hook saw. `main`: the main agent did the work itself. */
+export const BY_MAIN = "written by the main agent, ";
+export const byMain = (task, id) => `${BY_MAIN}${heardYes(task, id) ? "as the person decided" : "which says that the person decided it"}`;
+/** Who the task says that ran, and which of them no hook saw. Nobody says that an agent ran where the main agent did its work, so that is `main`, apart. */
 function unproven(task) {
   const all = [...task.history.flatMap((entry) => entry.results), ...Object.entries(task.results).map(([agent, result]) => ({ agent, ...result }))];
-  const named = (of) => [...new Set(all.filter(of).map(({ agent }) => agent))].map((id) => nameIn(task, id));
-  return { all: named(() => true).length, unseen: named((result) => !result.witnessed), hidden: named((result) => !result.witnessed && !result.main), main: named((result) => result.main), heard: all.every((result) => !result.main || heardYes(task, result.agent)) };
-}
-/** The same in a few words. Empty when every agent was seen. */
-function shortProof(task) {
-  const { all, unseen, hidden, main, heard } = unproven(task);
-  return hidden.length ? `${unseen.length} of ${all} agent${all > 1 ? "s have" : " has"} no proof that ${all > 1 ? "they" : "it"} ran: ${unseen.join(", ")}` : main.length ? `the main agent did the work of ${main.join(", ")}, ${heard ? "as the person decided" : "and says that the person decided it"}` : "";
+  const named = (of) => [...new Set(all.filter(of).map(({ agent }) => agent))].map((id) => nameIn(task, id)), main = named((result) => result.main);
+  const ran = named((result) => !result.main), hidden = named((result) => !result.main && !result.witnessed), one = hidden.length === 1, heard = all.every((result) => !result.main || heardYes(task, result.agent));
+  return { hidden, main, one,
+    short: hidden.length ? `${hidden.length} of ${ran.length} agent${ran.length > 1 ? "s" : ""} ${one ? "has no proof that it" : "have no proof that they"} ran: ${hidden.join(", ")}` : "",
+    own: main.length ? `the main agent did the work of ${main.join(", ")}, ${heard ? "as the person decided" : "and says that the person decided it"}` : "" };
 }
 /** What the person must know first about the verdicts of a task, with the reason and what to do. */
 export function proof(task) {
-  const { hidden, main, heard } = unproven(task), short = shortProof(task);
-  if (!short) return "";
-  const own = `The main agent did the work of ${main.join(", ")}, ${heard ? "as the person decided" : "and says that the person decided it"}.`;
-  if (!hidden.length) return `**${own}**`;
-  return `**${short}.** Toscanini's hooks did not see them, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${main.length ? ` ${own}` : ""}`;
+  const { one, short, own } = unproven(task);
+  if (!short) return own && `**${capital(own)}.**`;
+  return `**${short}.** Toscanini's hooks did not see ${one ? "it" : "them"}, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${own && ` ${capital(own)}.`}`;
 }
 const heardWords = (item) => `${String(item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
-const leftLine = (task, item) => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${nameIn(task, item.without)} ran after all. The person had written: ${heardWords(item)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${item.heard ? "The person said" : "The main agent says that the person said"} ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item)}`;
+/** `who` is the person, as who reads it calls them: the report tells of them, and History talks to them. */
+const leftLine = (task, item, who = "the person") => item.go === "ran" ? `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${nameIn(task, item.without)} ran after all. ${capital(who)} had written: ${heardWords(item)}` : `Go on without ${nameIn(task, item.without)}? The reason given: ${item.why}. ${item.heard ? capital(who) : `The main agent says that ${who}`} said ${item.go === "on" ? "yes" : "no, it has to run"}: ${heardWords(item)}`;
 /** What the person decided about agents that could not run, for the report and for History. */
-export const leftLines = (task) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item));
+export const leftLines = (task, who) => task.answers.filter((item) => item.without).map((item) => leftLine(task, item, who));
 
 function next(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
   const step = currentStep(task), where = step && `Step ${task.at + 1} of ${task.flow.steps.length}: ${step.name}`;
   if (task.status === "finished") {
-    const gone = goneWords(task), short = shortProof(task), { main } = unproven(task), given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
+    const gone = goneWords(task), { main, short, own } = unproven(task), first = short || own, given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
     const part = given.length ? ` ${given.every((id) => heardYes(task, id)) ? "The person let the main agent" : "The main agent says that the person let it"} do the work of ${given.map((id) => nameIn(task, id)).join(", ")} too, so part of it can be its own.` : "";
-    const how = short ? `, but ${short}. Tell the person this first.${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
+    const how = first ? `, but ${first}. Tell the person this first.${short && own && ` ${capital(own)}.`}${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
     return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
   }
   if (task.status === "cancelled") return `This task was cancelled: ${task.reason}`;
@@ -1110,8 +1113,8 @@ Tell the person this in simple words, with the reason, ask if the task goes on w
 ${[task.joined.map((id) => spoken(task, { agent: id, ...task.results[id] })).join("\n\n"), stayed ? `This step went on ${stayed}` : ""].filter(Boolean).join("\n\n") || "This step has no agents. It is a stop for the person to look at the work so far."}
 
 ${answered(task)}Show the person this result in simple words${answerLines(task).length ? ", with what was answered and who stays out because of it" : ""}, ask if they approve it, and end your turn. Wait for their reply: a message about something else is not an approval. Then record it:
-- they approve: toscanini task answer "<their words>" --go-on${flag}
-- they want something different: toscanini task answer "<their words>" --again${flag}${earlier ? `\n- they want to go back to an earlier step: toscanini task answer "<their words>" --back <${earlier}>${flag}` : ""}`;
+${task.joined.length ? `- they approve: toscanini task answer "<their words>" --go-on${flag}
+- they want something different: toscanini task answer "<their words>" --again${flag}` : `- they approve${task.at < task.flow.steps.length - 1 ? ", or want something different from here on, which who works next reads in their words" : ""}: toscanini task answer "<their words>" --go-on${flag}`}${earlier ? `\n- they want to go back to an earlier step: toscanini task answer "<their words>" --back <${earlier}>${flag}` : ""}`;
     return `${where}. The task stops here until the person decides.${tired ? ` ${check ? "A check failed" : "It was rejected"} ${ROUNDS} times in this step.` : ""}${check === "start" ? " Something that must be right before this step is not." : ""}
 
 ${findings.map((item) => spoken(task, item)).join("\n\n")}
@@ -1175,7 +1178,11 @@ export function report(task) {
   const name = (id) => nameIn(task, id);
   const type = task.flow.types.find((item) => item.id === task.type)?.name;
   const lines = task.history.map((entry) => {
-    const ran = entry.results.map((result) => `${name(result.agent)} ${result.verdict === "approve" ? "approved" : result.accepted ? "rejected, and the person accepted it" : "rejected"}${result.witnessed ? "" : result.main ? ` (${byMain(task, result.agent)})` : ` (declared, not seen, run ${result.run ?? "not known"})`}`);
+    const ran = entry.results.map((result) => {
+      const verdict = result.verdict === "approve" ? "approved" : "rejected", accepted = result.verdict === "reject" && result.accepted ? ", and the person accepted it" : "";
+      if (result.main) return `the main agent did the work of ${name(result.agent)} (${heardYes(task, result.agent) ? "as the person decided" : "it says that the person decided this"}) and ${verdict} it${accepted}`;
+      return `${name(result.agent)} ${verdict}${accepted}${result.witnessed ? "" : ` (declared, not seen, run ${result.run ?? "not known"})`}`;
+    });
     const out = entry.out.map((item) => `${name(item.agent)} stayed out, ${item.why}`);
     const why = (entry.in ?? []).filter((item) => item.why !== "always" && entry.results.some((result) => result.agent === item.agent)).map((item) => `${name(item.agent)} joined, ${item.why}`);
     return `- ${entry.name}: ${[ran.join(", ") || "nobody joined", ...why, ...out].join("; ")}.${entry.checked && entry.back ? " A check failed." : ""}${entry.back ? ` Went back to ${task.flow.steps.find((step) => step.id === entry.back)?.name}.` : ""}`;

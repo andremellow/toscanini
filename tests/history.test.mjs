@@ -1285,7 +1285,7 @@ test("what the person decided about an agent is in the notes, and nothing new of
   assert.equal(task.status, "finished"); collect(mac.store);
   const kept = mac.store.run(mac.project.id, task.id), plainKeys = (run) => run.visits.flatMap((visit) => [Object.keys(visit), ...visit.agents.map(Object.keys)]).flat();
   const last = shown.visits.at(-1); assert.deepEqual([last.state, last.question, shown.status], ["waiting", undefined, "waiting"]);
-  assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The main agent says that the person said yes: WORDS of Maria[\s\S]*without The reviewer/);
+  assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The main agent says that you said yes: WORDS of Maria[\s\S]*without The reviewer/);
   for (const run of [waiting, kept]) {
     assert.equal(faultIn("run", JSON.stringify(run)), ""); assert.ok(run.visits.every(({ answers }) => !answers.length));
     assert.equal(run.visits[0].agents[0].why, "written by the main agent, which says that the person decided it"); assert.equal(run.visits[0].agents[0].seen, false);
@@ -1311,8 +1311,12 @@ test("who works while the person decides about another one is not told as one th
 test("a task where the person left somebody out says so in the list, also where the texts did not go", async () => {
   const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), { task } = alone(mac, { ago: 60_000 });
   mac.run("Seen", "No"); collect(mac.store); await settled(mac, web); assert.equal(task.status, "finished");
-  for (const { store } of [mac, web]) assert.deepEqual(allTasks(store).tasks.map(({ unseen, without }) => [unseen > 0, without]).sort(), [[false, false], [true, true]]);
-  assert.ok(mac.store.runs().every((run) => !("without" in run)), "it is told each time, and not kept");
+  // Without the texts nobody knows that the main agent did it, and it is one more agent that no hook saw.
+  for (const [{ store }, ...wanted] of [[mac, 0, 1], [web, 1, 0]]) {
+    assert.deepEqual(allTasks(store).tasks.map(({ unseen, byMain, without }) => [unseen, byMain, without]).sort(), [[0, 0, false], [...wanted, true]].sort());
+    assert.deepEqual(agentsOver(store).agents.map(({ name, ran, unseen }) => [name, ran, unseen]).sort(), [["The dev", 2 + wanted[0], wanted[0]], ["The reviewer", 2, 0]]);
+  }
+  assert.ok(mac.store.runs().every((run) => !("without" in run) && !("byMain" in run)), "it is told each time, and not kept");
   // One of two, beside one that worked.
   const beside = askedAs(mac, (task, at, ended) => { Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null }); task.history.push({ step: "review", name: "Review", at: at(91), results: [ended("reviewer", "approve", 20)], in: [], out: [{ agent: "hunter", why: "left out by the person" }] }); });
   assert.equal(beside.without, true);
@@ -1361,6 +1365,27 @@ test("where the agent itself ran after a yes for the main agent, the history say
   collect(mac.store); await settled(mac, other, web);
   for (const { store } of [mac, other, web]) assert.deepEqual(allTasks(store).tasks.map(({ mixed }) => mixed), [true, true], "where the texts are");
   assert.ok(mac.store.runs().every((run) => !("mixed" in run) && faultIn("run", JSON.stringify(run)) === "" && !/person/.test(JSON.stringify(bare("run", run)))));
+});
+
+test("a question about an agent names it, with the reason, only where the texts are", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), task = start(mac.root, { title: "Open", type: "feature" });
+  leaveOut(mac.root, task, "dev", "cannot start"); collect(mac.store); await settled(mac, web);
+  const [here, there] = [mac, web].map(({ store }) => { const { now, visits } = oneTask(store, mac.project.id, allTasks(store).tasks[0].id); return [now.who, now.about, visits.at(-1).agents[0].why]; });
+  assert.deepEqual([here, there], [[[], "The dev", "asked to go on without it: cannot start"], [[], "", undefined]]);
+  // Answered, or for something else, nobody is asked about an agent.
+  assert.equal("about" in oneTask(mac.store, mac.project.id, answer(mac.root, task, "No", { go: "again" }).id).now, false); ask(mac.root, readTask(mac.root, task.id), "Blue?"); assert.equal("about" in allTasks(mac.store).tasks[0].now, false);
+});
+
+test("the work of the main agent is told as its own in the list, also when the agent itself ran later", () => {
+  const mac = computer(createHub(memoryDrive())), of = (more) => { const { id } = askedAs(mac, (task, at, said) => {
+    Object.assign(task, { status: "finished", finished: at(91), at: 2, joined: null, left: [{ agent: "dev", step: "build", why: "x", at: at(5), edits: true }], answers: [{ step: "build", without: "dev", why: "x", words: "yes", go: "on", heard: true, asked: at(4), at: at(5) }] });
+    Object.assign(task.history[0].results[0], { witnessed: false, main: true }); more(task, at, said);
+  }); collect(mac.store); const { unseen, byMain, mixed } = allTasks(mac.store).tasks.find((task) => task.id === id); assert.deepEqual([unseen, byMain, mixed], Object.values((({ unseen, byMain, mixed }) => ({ unseen, byMain, mixed }))(mac.store.runs().length && oneTask(mac.store, mac.project.id, id)))); return [unseen, byMain, mixed]; };
+  const review = (task, at, said, more = {}) => task.history.push({ step: "review", name: "Review", at: at(20), results: [{ ...said("reviewer", "approve", 20), ...more }], in: [], out: [] });
+  assert.deepEqual(of(review), [0, 1, false]);
+  const later = (task, at, said) => { review(task, at, said); task.history.push({ step: "build", name: "Build", at: at(30), results: [said("dev", "approve", 30)], in: [], out: [] }); };
+  assert.deepEqual(of(later), [0, 1, false]); assert.deepEqual(of((task, at, said) => review(task, at, said, { witnessed: false })), [1, 1, false]);
+  assert.deepEqual(agentsOver(mac.store).agents.map(({ name, ran, unseen }) => [name, ran, unseen]), [["The reviewer", 3, 1], ["The dev", 1, 0]]);
 });
 
 test("what the main agent says that the person decided is not told as heard", () => {
@@ -2000,7 +2025,7 @@ test("what runs now names who really works: not who the question is about, and t
   const who = (at) => allTasks(at.store).tasks[0].now.who, last = (at) => { const { visits } = oneTask(at.store, mac.project.id, allTasks(at.store).tasks[0].id), { state, asking, agents } = visits.at(-1); return [state, asking, agents.map(({ why }) => why)]; };
   const both = async (wanted, page) => { collect(mac.store); await settled(mac, other); for (const at of [mac, other]) { assert.deepEqual(who(at), wanted); assert.deepEqual(last(at), page); assert.equal(oneTask(at.store, mac.project.id, allTasks(at.store).tasks[0].id).now.who.join(), wanted.join()); } };
   let task = start(mac.root, { title: "Open", type: "feature" });
-  leaveOut(mac.root, task, "dev", "cannot start"); await both([], ["waiting", undefined, ["always"]]);
+  leaveOut(mac.root, task, "dev", "cannot start"); await both([], ["waiting", undefined, ["asked to go on without it: cannot start"]]); assert.deepEqual([mac, other].map((at) => allTasks(at.store).tasks[0].now.about), ["The dev", "The dev"]);
   task = answer(mac.root, task, "Do it", { go: "on" }); await both(["the main agent in place of The dev"], ["open", undefined, ["the main agent does its work, as the main agent says that the person decided"]]);
   // A question of the main agent itself is another one than whether to go on without an agent.
   ask(mac.root, task, "Blue?"); await both(["the main agent in place of The dev"], ["waiting", true, ["the main agent does its work, as the main agent says that the person decided"]]);
@@ -2010,9 +2035,9 @@ test("what runs now names who really works: not who the question is about, and t
   declare(mac.root, task, "dev", "approve", "Wrote it", {}); task = move(mac.root, task); await both(["The reviewer"], ["open", undefined, ["always"]]);
   leaveOut(mac.root, task, "reviewer", "cannot start"); task = answer(mac.root, task, "No", { go: "again" }); await both(["The reviewer"], ["open", undefined, ["always"]]);
   const numbers = JSON.stringify(bare("run", mac.store.runs()[0])); assert.doesNotMatch(numbers, /main agent|person|asking/);
-  // Who works while the person decides about another one is still there.
+  // Who works while the person decides about another one is not who the question is about.
   const quiet = computer(createHub(memoryDrive())), { project, id } = askedAs(quiet, (task, at) => { Object.assign(task, { status: "waiting", answers: [], question: { step: "review", leave: "hunter", why: "x", findings: [], at: at(31) }, joined: ["reviewer", "hunter"] }); task.running = { a: { agent: "reviewer", at: 1 } }; });
-  assert.deepEqual(oneTask(quiet.store, project, id).now.who, ["The reviewer"]);
+  assert.deepEqual([oneTask(quiet.store, project, id).now.who, oneTask(quiet.store, project, id).now.about], [[], "The hunter"], "nobody is named beside the one in question");
   // A yes that the hooks heard is told as one of the person. Once the task is stopped, nobody does the work anymore, also when the agent was running.
   let sure = start(mac.root, { title: "Heard", type: "feature" }); leaveOut(mac.root, sure, "dev", "cannot start"); hear(mac.root, sure, ["Do it"]); sure = answer(mac.root, sure, "Do it", { go: "on" });
   const heard = () => { const { visits, now } = oneTask(mac.store, mac.project.id, sure.id), { state, agents } = visits.at(-1); return [state, agents.map(({ verdict, why }) => [verdict, why]), now?.who]; };

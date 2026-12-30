@@ -29,10 +29,10 @@ export type Visit = {
   out: { id: string; why: string }[]; answers: { words: string; go: string; heard?: boolean }[];
 };
 /** Where a task that is not over is: the step, its `number` from 1 (0 when it is not known), who joined it and gave no verdict yet, or who does the work in its place, and the date of
-    the last `news`. It has no `place` when nobody knows if it goes on. */
-export type Now = { step: string; number: number; of: number; who: string[]; news: string; place: "here" | "elsewhere" | "cloud" | "unknown" | "" };
-/** `bare`: the title and the texts stayed on the computer that sent it. `unseen`: how many agents have a verdict that no hook saw. `without`: the person left an agent out. `mixed`: an agent ran itself after the main agent got its work. */
-export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; without?: boolean; mixed?: boolean; bare?: boolean; now?: Now };
+    the last `news`. `about`: the agent that the person is asked to go on without, empty when it is not known here. It has no `place` when nobody knows if it goes on. */
+export type Now = { step: string; number: number; of: number; who: string[]; about?: string; news: string; place: "here" | "elsewhere" | "cloud" | "unknown" | "" };
+/** `bare`: the title and the texts stayed on the computer that sent it. `unseen`: how many agents have a verdict that no hook saw. `byMain`: of how many the main agent did the work. `without`: the person left an agent out. `mixed`: an agent ran itself after the main agent got its work. */
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; byMain?: number; without?: boolean; mixed?: boolean; bare?: boolean; now?: Now };
 /** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
     how many checks sent it back, which no agent rejected. */
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string; links: { what: "pr" | "conversation"; name: string; address: string }[]; learn?: "ask" | "done" | "none"; failedChecks?: number };

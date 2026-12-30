@@ -28,11 +28,21 @@ const stoppers = (flow: Flow, visit: Visit) => visit.agents.filter((agent) => ag
 const isMain = ({ why = "" }: { why?: string }) => why.startsWith("written by the main agent, ");
 /** And of one that ran itself after the main agent got its work. */
 const MIXED = "the person let the main agent do its work too", isMixed = ({ why = "" }: { why?: string }) => why.startsWith(MIXED) || why.startsWith("the main agent says that the person let it do this work too");
+/** One that gave no verdict, whose work the main agent does now, and one that the person is asked about. The reason comes after these words. */
+const isDoing = ({ why = "" }: { why?: string }) => why.startsWith("the main agent does its work, "), ASKED = "asked to go on without it: ", isAsked = ({ why = "" }: { why?: string }) => why.startsWith(ASKED);
+const LEFT_OUT = ["left out by the person", "as the main agent says that the person decided"], wasLeft = ({ why }: { why: string }) => LEFT_OUT.includes(why);
+/** These reasons tell of "the person". The page talks to them. Any other reason stays as it came, because an agent may have written it. */
+const YOURS: [RegExp, string][] = [
+  [/^left out by the person$/, "left out, as you decided"], [/^as the main agent says that the person decided$/, "left out, as the main agent says that you decided"],
+  [/^(written by the main agent|the main agent does its work), (as the main agent says that|which says that|as) the person decided/, "$1, $2 you decided"],
+  [/^the person let the main agent do its work too/, "you let the main agent do its work too"], [/^the main agent says that the person let it do this work too/, "the main agent says that you let it do this work too"],
+];
+const yours = (why: string) => YOURS.reduce((text, [from, to]) => text.replace(from, to), why);
 /** What the drawing of the flow shows: the last thing each agent said, every way back, and the part that is lit. */
 export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finished: boolean, missed: string[] = []): Ran {
   const agents: Ran["agents"] = Object.create(null), before: Record<string, string[]> = Object.create(null); // an agent may be called "constructor"
   for (const { agents: ran } of visits) for (const { id, verdict, why } of ran) {
-    const said = before[id] ??= [], word = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : verdict === "working" ? "working" : "not started";
+    const said = before[id] ??= [], word = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : verdict === "working" ? "working" : isDoing({ why }) ? "main agent" : isAsked({ why }) ? "waits for you" : "not started";
     const sign = verdict === "approve" ? "✓" : verdict === "reject" ? "✗" : "", main = sign && isMain({ why });
     // Only what the agent itself said is its own. The word of the main agent comes after it, and hides none of it.
     if (sign && !main) said.push(sign);
@@ -56,20 +66,28 @@ export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finishe
 const whoSaid = ({ heard }: Visit["answers"][number]) => (heard === undefined ? "" : heard ? "you" : "the main agent");
 /** Who gave a verdict. The agent itself said nothing when the main agent did its work. */
 const voice = (flow: Flow, agent: { id: string; why?: string }) => { const name = findAgent(flow, agent.id)?.name ?? agent.id; return isMain(agent) ? `the main agent, who did the work of ${name},` : name; };
+/** A verdict that no hook saw is only what the main agent says. What it did itself is told as its own already. */
+const onWord = (agents: Visit["agents"], text: string) => (agents.some((agent) => !agent.seen && !isMain(agent)) ? `The main agent says that ${text}` : text.replace(/^the main agent/, "The main agent"));
 /** Who decided where the task went after this step, in one sentence. */
 export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finished: boolean) {
-  const name = stepName(flow, visit.step), rejected = visit.state === "passed" ? visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted) : stoppers(flow, visit), against = listed(rejected.map((agent) => voice(flow, agent))).replace(/^the main/, "The main");
+  const name = stepName(flow, visit.step), rejected = visit.state === "passed" ? visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted) : stoppers(flow, visit), against = listed(rejected.map((agent) => voice(flow, agent)));
   const by = visit.answers.at(-1), who = by && capital(whoSaid(by));
-  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? (who ? `${who} asked for ${name} again` : `${name} was asked for again`) : `${who || "It was"} sent${who ? " it" : ""} back to ${stepName(flow, visit.to)}`) : `${visit.checked ? `The check after ${name} failed and` : against || name} sent it back to ${stepName(flow, visit.to)}`;
+  if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? (who ? `${who} asked for ${name} again` : `${name} was asked for again`) : `${who || "It was"} sent${who ? " it" : ""} back to ${stepName(flow, visit.to)}`) : visit.checked ? `The check after ${name} failed and sent it back to ${stepName(flow, visit.to)}` : onWord(rejected, `${against || name} sent it back to ${stepName(flow, visit.to)}`);
   if (visit.state === "waiting" && visit.checked) return `A check in ${name} waits for you`;
   if (visit.state === "waiting" && visit.asking) return `It is in ${name} and waits for your answer`;
-  if (visit.state === "waiting" && !visit.question) return `${name} waits for you to say if it goes on without an agent`;
-  if (visit.state === "waiting") return visit.question === "approval" ? `${name} is done and waits for your OK` : `${against || name} rejected it, and it waits for you`;
+  if (visit.state === "waiting" && !visit.question) return `${name} waits for you to say if it goes on without ${askedAbout(flow, visit) || "an agent"}`;
+  if (visit.state === "waiting") return visit.question === "approval" ? `${name} is done and waits for your OK` : onWord(rejected, `${against || name} rejected it, and it waits for you`);
   if (visit.state === "cancelled") return `It was stopped in ${name}`;
   if (visit.state === "open") return `It is in ${name} now`;
-  const on = next ? `went on to ${stepName(flow, next.step)}` : finished ? "was ready for the PR" : "went on";
-  return by ? `${who ? `${who} said it could go on` : "It was accepted"}, and it ${on}` : against ? `${against} rejected it without stopping it, and it ${on}` : !visit.agents.length ? `Nobody worked in ${name}, and it ${on}` : `${name} approved it, and it ${on}`;
+  const on = next ? `it went on to ${stepName(flow, next.step)}` : finished ? "the task finished" : "it went on";
+  if (by) return `${who ? `${who} said it could go on` : "It was accepted"}, and ${on}`;
+  if (against) return onWord(rejected, `${against} rejected it without stopping it, and ${on}`);
+  const left = visit.out.filter(wasLeft), names = (agents: { id: string }[]) => listed(agents.map(({ id }) => findAgent(flow, id)?.name ?? id));
+  if (!visit.agents.length) return left.length ? `${left.every(({ why }) => why === LEFT_OUT[0]) ? "You" : "The main agent says that you"} left out ${names(left)}, and ${on}` : `Nobody worked in ${name}, and ${on}`;
+  return visit.agents.every(isMain) ? `The main agent did the work of ${names(visit.agents)}, and ${on}` : onWord(visit.agents, `${name} approved it, and ${on}`);
 }
+/** The agent that the person is asked about. Nothing where only the computer that sent the task knows it. */
+const askedAbout = (flow: Flow, visit: Visit) => { const one = visit.agents.find(isAsked); return one && (findAgent(flow, one.id)?.name ?? one.id); };
 
 export const short = (tokens: number) => (tokens < 1000 ? String(tokens) : tokens < 999_500 ? `${Math.round(tokens / 1000)}k` : `${(tokens / 1_000_000).toFixed(1)}M`);
 export type Whole = { id: string; name: string; face: string; color?: string; step: string; ran: number; unseen: number; /** How many of these times the main agent did its work, and it did not run. */ byMain: number; rejected: number; took: number; tokens: number; why: string; /** Why it joined, the last time it ran. */ joined: string };
@@ -77,11 +95,12 @@ const gave = ({ verdict }: Visit["agents"][number]) => verdict === "approve" || 
 /** Every agent of the flow, in its order: how often it ran, how long it took, or why it did not. */
 export function whoRan(flow: Flow, visits: Visit[], status: TaskStatus): Whole[] {
   const last = flow.steps.findIndex((step) => step.id === visits.at(-1)?.step);
+  const live = status === "open" || status === "waiting", now = (id: string) => { const one = live && visits.at(-1)?.agents.find((agent) => agent.id === id && !gave(agent)); return !one ? (live && visits.at(-1)?.out.some((agent) => agent.id === id && !agent.why) ? "stayed out" : "") : one.verdict || (isDoing(one) ? yours(one.why!) : isAsked(one) ? "waits for you" : ""); };
   return flow.steps.flatMap((step, at) => step.agents.map(({ id, name, face, color }) => {
     const mine = visits.flatMap((visit) => visit.agents.filter((agent) => agent.id === id && gave(agent)));
     const sum = (of: (agent: Visit["agents"][number]) => number) => mine.reduce((all, agent) => all + of(agent), 0);
     const out = visits.flatMap((visit) => visit.out.filter((agent) => agent.id === id)).at(-1)?.why ?? "";
-    return { id, name, face, color, step: step.name, ran: mine.length, unseen: mine.filter((agent) => !agent.seen && !isMain(agent)).length, byMain: mine.filter(isMain).length, rejected: mine.filter((agent) => agent.verdict === "reject" && !isMain(agent)).length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), joined: mine.at(-1)?.why ?? "", why: mine.length ? "" : out || ((status === "open" || status === "waiting") && at >= last ? "not yet" : "did not run") };
+    return { id, name, face, color, step: step.name, ran: mine.length, unseen: mine.filter((agent) => !agent.seen && !isMain(agent)).length, byMain: mine.filter(isMain).length, rejected: mine.filter((agent) => agent.verdict === "reject" && !isMain(agent)).length, took: sum(({ took }) => took), tokens: sum(({ tokens = 0 }) => tokens), joined: yours(mine.at(-1)?.why ?? ""), why: mine.length ? "" : now(id) || yours(out) || (live && at >= last ? "not yet" : "did not run") };
   }));
 }
 
@@ -97,9 +116,10 @@ export function noProof(flow: Flow, visits: Visit[], bare: boolean) {
   const unseen = all.filter(({ seen }) => !seen), mains = unseen.filter(isMain), main = named(mains), own = main.length ? `The main agent did the work of ${main.join(", ")}${mains.every(({ why }) => why?.endsWith("as the person decided")) ? ", as you decided." : ". It says that you decided this, and Toscanini did not see your answer."}` : "";
   // What the main agent did is already said.
   const both = all.filter((agent) => isMixed(agent) && !mains.some(({ id }) => id === agent.id)), part = both.length ? `${both.every(({ why }) => why?.startsWith(MIXED)) ? "You let the main agent" : "The main agent says that you let it"} do the work of ${named(both).join(", ")} too, so part of it can be its own.` : "", ends = [own, part].filter(Boolean).join(" ");
-  if (unseen.every(isMain)) return ends;
-  const many = named(all).length > 1;
-  return `${named(unseen).length} of ${named(all).length} agent${many ? "s have" : " has"} no proof that ${many ? "they" : "it"} ran: ${named(unseen).join(", ")}. Toscanini's hooks did not see them, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before you trust the hooks${bare ? ", or when you let the main agent do the work" : ""}. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then /hooks.${ends && ` ${ends}`}`;
+  // Nobody says that an agent ran where the main agent did its work.
+  const ran = named(all.filter((agent) => !isMain(agent))), hidden = named(unseen.filter((agent) => !isMain(agent))), one = hidden.length === 1;
+  if (!hidden.length) return ends;
+  return `${hidden.length} of ${ran.length} agent${ran.length > 1 ? "s" : ""} ${one ? "has no proof that it" : "have no proof that they"} ran: ${hidden.join(", ")}. Toscanini's hooks did not see ${one ? "it" : "them"}, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before you trust the hooks${bare ? ", or when you let the main agent do the work" : ""}. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then /hooks.${ends && ` ${ends}`}`;
 }
 /** Two copies of a folder can have the same task, so its project is part of the address. */
 const keyOf = (task: Pick<PastTask, "project" | "id">) => `${task.project}.${task.id}`;
@@ -129,22 +149,23 @@ export function placeName(place: Now["place"], web: boolean) {
   const computer = web ? "on a computer" : "on another computer";
   return { here: "on this computer", elsewhere: computer, cloud: "in the cloud", unknown: `${computer} or in the cloud`, "": "" }[place];
 }
-/** In the list: what nobody can prove of a task, and what the person let it do. Also of one that runs now. */
-const Unproven = ({ task: { unseen = 0, without, mixed } }: { task: PastTask }) => <>
+/** In the list: what nobody can prove of a task, and what the main agent did in place of an agent. Also of one that runs now. */
+const Unproven = ({ task: { unseen = 0, byMain = 0, without, mixed } }: { task: PastTask }) => <>
   {unseen > 0 && <span className="came-back">no proof that {unseen === 1 ? "1 agent" : `${unseen} agents`} ran</span>}
+  {byMain > 0 && <span className="came-back">the main agent did the work of {byMain === 1 ? "an agent" : `${byMain} agents`}</span>}
   {without && <span className="came-back">an agent was left out</span>}
-  {mixed && <span className="came-back">the main agent could do a part</span>}
+  {mixed && <span className="came-back">the main agent may have done a part</span>}
 </>;
 /** One task in the list. On `top` it says what it does now, and below how it went. */
 export function Row({ item, home, web, top, at, chosen, misses, toDecide, onOpen }: { item: PastTask; home: string; web: boolean; top: boolean; at: number; chosen: boolean; misses: Miss[]; toDecide: number; onOpen: () => void }) {
   const { now } = item, { word, tone } = standing(item, at), backs = item.marks.filter((mark) => mark === "back").length;
-  const way = isLive(item) ? `${word}${now ? `, last news ${ago(now.news)}` : ""}` : item.status === "cancelled" ? word : backs ? `back ${times(backs)}` : item.unseen || item.without || item.mixed ? "" : "straight through";
+  const way = isLive(item) ? `${word}${now ? `, last news ${ago(now.news)}` : ""}` : item.status === "cancelled" ? word : backs ? `back ${times(backs)}` : item.unseen || item.byMain || item.without || item.mixed ? "" : "straight through";
   return (
     <li><button type="button" className={top ? `past now ${tone}` : "past"} data-task={keyOf(item)} aria-pressed={chosen} onClick={onOpen}>
       <strong>{titleOf(item)}</strong>
       {top && now ? <>
         <span className={`status ${tone}`}>{word}</span>
-        {now.number > 0 && <span>Step {now.number} of {now.of}, <b>{now.step}</b>{now.who.length > 0 && `, with ${listed(now.who)}`}</span>}
+        {now.number > 0 && <span>Step {now.number} of {now.of}, <b>{now.step}</b>{now.who.length > 0 && `, with ${listed(now.who)}`}{now.about !== undefined && `. Go on without ${now.about || "an agent"}?`}</span>}
         <span className="quiet">{home}, {placeName(now.place, web)}</span>
         <span className="quiet">started {ago(item.started)}, last news {ago(now.news)}</span>
       </> : <>
@@ -406,14 +427,19 @@ export function Card({ flow, visits, at, finished, shown, picked, onOver, onPick
       onMouseMove={() => onOver(at)} onMouseLeave={() => onOver(null)} onFocus={() => onOver(at)} onBlur={() => onOver(null)} onClick={() => onPick(at)}>
       <span className="line"><strong title={stepName(flow, visit.step)}>{stepName(flow, visit.step)}</strong><span className="quiet">{long(visit.worked)}</span></span>
       {visit.agents.map(({ id, verdict, why }) => { const agent = findAgent(flow, id); return <span key={id} className="ran-agent"><Face face={agent?.face ?? "plain"} color={agent?.color} size={18} /><span title={isMain({ why }) ? `The main agent did the work of ${agent?.name ?? id}` : agent?.name ?? id}>{agent?.name ?? id}</span>
-        {verdict === "approve" ? <span className="verdict good" role="img" aria-label="approved"><Icon name="check" /></span> : verdict === "reject" ? <span className="verdict bad" role="img" aria-label="rejected"><Icon name="close" size={8} /></span> : <span className="quiet">{verdict === "working" ? "working" : ""}</span>}</span>; })}
+        {(isMain({ why }) || isDoing({ why })) && <span className="quiet">main agent</span>}
+        {verdict === "approve" ? <span className="verdict good" role="img" aria-label="approved"><Icon name="check" /></span> : verdict === "reject" ? <span className="verdict bad" role="img" aria-label="rejected"><Icon name="close" size={8} /></span> : verdict === "working" && <span className="quiet">working</span>}</span>; })}
+      {outIn(visit).map(({ id }) => <span key={id} className="ran-agent"><Face face={findAgent(flow, id)?.face ?? "plain"} color="#77777C" size={18} /><span className="quiet" title={findAgent(flow, id)?.name ?? id}>{findAgent(flow, id)?.name ?? id}</span><span className="quiet">left out</span></span>)}
+      {emptyIn(visit) && <span className="ran-agent"><span className="quiet">nobody worked</span></span>}
       {(by || asks) && <span className="you" title={told}>{told}</span>}
     </button>
   );
 }
 
 const GAP = 30, DOWN = 40;
-export const heightOf = (visit: Visit) => 38 + visit.agents.length * 24 + (visit.answers.length || visit.state === "waiting" ? 24 : 0);
+/** Who the person left out of a step has a line on its card, and so has a step where nobody worked, or the card would be empty. */
+const outIn = (visit: Visit) => visit.out.filter(wasLeft), emptyIn = (visit: Visit) => visit.out.length > 0 && !visit.agents.length && !outIn(visit).length;
+export const heightOf = (visit: Visit) => 38 + (visit.agents.length + outIn(visit).length + Number(emptyIn(visit))) * 24 + (visit.answers.length || visit.state === "waiting" ? 24 : 0);
 /** Every step has its column, in the same order as the drawing of the flow, so going back is seen as going back. */
 function Trail(props: TrailProps) {
   const { flow, visits, finished, shown, onOver, onPick } = props;
@@ -462,11 +488,12 @@ export function sameWords(agents: Visit["agents"]) {
 }
 export function Said({ flow, visit, title, bare }: { flow: Flow; visit: Visit; title: string; bare?: boolean }) {
   const spoke = visit.agents.filter((agent) => agent.text).sort((a, b) => Number(b.verdict === "reject") - Number(a.verdict === "reject")), groups = sameWords(spoke), unseen = visit.answers.filter(({ heard }) => heard === false).length;
-  const named = (list: { id: string; why?: string }[]) => list.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${why})`}`).join(", ");
-  const joined = visit.agents.filter((agent) => agent.why);
+  const named = (list: { id: string; why?: string }[]) => list.map(({ id, why }) => `${findAgent(flow, id)?.name ?? id}${why && ` (${yours(why)})`}`).join(", ");
+  const joined = visit.agents.filter((agent) => agent.why && !isAsked(agent)), reason = visit.agents.find(isAsked)?.why?.slice(ASKED.length);
   return (
     <div className="said">
       <h3>{title}</h3>
+      {reason && <p>The reason given: {reason}</p>}
       {visit.answers.map((answer, at) => answer.words && <blockquote key={at}><strong>{capital(whoSaid(answer)) || "Answer"}</strong> {answer.words}</blockquote>)}
       {unseen > 0 && <p className="quiet">Toscanini did not see {unseen < visit.answers.length ? "all of these answers" : "an answer"} from you.</p>}
       {bare && visit.agents.some(({ verdict }) => verdict === "reject") && <p className="quiet">The reason is on the computer that sent this task.</p>}
