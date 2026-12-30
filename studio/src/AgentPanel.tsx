@@ -3,6 +3,7 @@ import { TechPick } from "./AddAgent";
 import { Beside } from "./BeforeAfter";
 import type { State } from "./api";
 import { FacePicker } from "./Face";
+import { instructionWords } from "./labels";
 import { apart, asMember, backTo, eachOnce, findAgent, fileKind, FILE_KINDS, fixerOf, intoNewStep, listed, nudge, patchAgent, patchStep, place, rejectProblem, rejectStep, removeAgent, setWhen, skillsFor, skillsOf, stepsBefore, switchType, techChoices, techName, suggestions, type Agent, type Flow, type Project, type When } from "./model";
 import { SkillsOf } from "./SkillReader";
 import { Memory, RuleList, SkillBox, type TeamActions } from "./Teammate";
@@ -45,7 +46,7 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
     setNaming("");
   };
 
-  const where = project ? `in ${project.name}` : "in this flow";
+  const where = project ? `in ${project.name}` : "in this flow", words = instructionWords({ flow, project, agent, member, skills: skills.length });
 
   return (
     <aside className="panel" style={{ "--panel": `${width}px` } as React.CSSProperties} aria-label={`${agent.name} settings`} onKeyDown={(event) => { if (event.key === "Escape" && !document.querySelector("dialog[open]") && !facing && !deleting) onClose(); }}>
@@ -111,7 +112,15 @@ export function AgentPanel({ team, home, saving, state, flow, project, technolog
           <RuleList rules={agent.rules} onChange={(rules) => set({ rules })} />
         </>}
         {tab === "memory" && member && <Memory member={member} state={state} team={team} here={home} />}
-        {tab === "instructions" && <><h3>What it reads first</h3>{member?.instructions.trim() && <><pre className="theirs">{member.instructions}</pre><p className="quiet">{member.name} brings this everywhere. Edit it in <a href={`#/team/${member.id}`}>Team</a>. What you write below counts only {where}.</p></>}<textarea className="mono tall" aria-label="Instructions" spellCheck={false} value={agent.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="Tell this agent what to do." /><p className="quiet">How it should work, in your words. They come before the skill, and a skill update never touches them.</p></>}
+        {tab === "instructions" && <>
+          <h3>Instructions before starting work</h3>
+          <p className="quiet">{words.reads}</p>
+          {member?.instructions.trim() && <section className="from-team"><h4>In every flow</h4><p className="quiet">{member.name} brings this from the team, to every step. Read only here. <a href={`#/team/${member.id}`}>Edit in Team</a></p><pre className="theirs">{member.instructions}</pre></section>}
+          <h4>{words.title}</h4>
+          <p id="only-here" className="quiet">{words.about}</p>
+          <textarea className="mono tall" aria-label="Instructions" aria-describedby="only-here" spellCheck={false} value={agent.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder={words.example} />
+          {skills.length > 0 && <p className="quiet">A skill update never touches it.</p>}
+        </>}
         {tab === "beside" && <div className="in-order">
           <Beside side="before" of={agent.name} value={agent.before} onChange={(before) => set({ before })} readers={`Only ${agent.name} reads it, before its own instructions.`} fails={`If it fails, ${step?.name ?? "the step"} does not start and the task asks you.`} />
           <Beside side="after" of={agent.name} value={agent.after} onChange={(after) => set({ after })} readers={`Only ${agent.name} reads it, and it is the last thing before it finishes.`} fails={`It runs when everyone in ${step?.name ?? "the step"} is done. ${fixer ? `If it fails, the task goes back to ${fixer.name} and comes through every step after it again.` : "If it fails, the task stops and asks you, because nobody until here edits files."}`} />
