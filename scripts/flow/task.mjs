@@ -5,10 +5,11 @@
 //   .toscanini/runtime/tasks/<id>/report.md   who ran, who stayed out and why
 //   .toscanini/runtime/sessions/<id>.json     which task a session of the coding agent works on
 
-import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
 import { isId, slugify } from "../studio/flow.mjs";
+import { goodLinks, linkAddress, linkName, MOST_LINKS, sameAddress } from "../studio/runs.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
@@ -918,6 +919,24 @@ export function cancel(root, task, reason) {
   log(root, task, "toscanini", "completed", `Cancelled: ${reason}`);
 }
 
+/** Where the person sees what became of a task, open or over: `what` is a pull request (`pr`) or the conversation. Returns what to say, and
+    whether the link is new. */
+export function link(root, task, text, { what = "pr", remove = false } = {}) {
+  const address = linkAddress(text), title = task.title || task.id, links = goodLinks(task.links), known = links.find((one) => sameAddress(one.address, address));
+  // History takes the time of the file as the last news of the task, and a link is none. A little more than a second later says that the file
+  // changed, and never the same, also when a backup of the folder came back in between.
+  const keep = (list) => { const file = fileOf(root, task.id, "task.json"), at = statSync(file).mtimeMs / 1000 + 1 + Math.random(); task.links = list; save(root, task); utimesSync(file, at, at); };
+  if (remove) {
+    if (!known) throw new Error(`"${title}" has no link to ${address}`);
+    keep(links.filter((one) => one !== known));
+    return { said: `Taken out of "${title}".` };
+  }
+  if (known?.what === what) return { said: `Already linked to "${title}".` };
+  if (!known && links.length === MOST_LINKS) throw new Error(`This task has ${MOST_LINKS} links already. Take one out with --remove`);
+  keep(known ? links.map((one) => (one === known ? { what, address } : one)) : [...links, { what, address }]);
+  return { isNew: true, said: `Linked to "${title}": ${linkName({ what, address })}. The person opens it in Studio, in History.` };
+}
+
 export function skip(root, session, reason) {
   if (!reason?.trim()) throw new Error("Write the person's reason to work without the flow");
   if (!session) throw new Error("Say which session this is, with --session");
@@ -1064,7 +1083,7 @@ function next(root, task) {
     const gone = goneWords(task), short = shortProof(task), { main } = unproven(task), given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
     const part = given.length ? ` ${given.every((id) => heardYes(task, id)) ? "The person let the main agent" : "The main agent says that the person let it"} do the work of ${given.map((id) => nameIn(task, id)).join(", ")} too, so part of it can be its own.` : "";
     const how = short ? `, but ${short}. Tell the person this first.${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
-    return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}`;
+    return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
   }
   if (task.status === "cancelled") return `This task was cancelled: ${task.reason}`;
   if (task.status === "waiting") {

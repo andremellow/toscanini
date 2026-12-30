@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type State } from "./api";
-import { dayOf, listed, skillKey, skillLink, skillsInUse, starsOf, techName, topicName, type CatalogSkill, type Skill, type SkillRef } from "./model";
+import { careOf, dayOf, isOurs, listed, skillKey, skillLink, skillsInUse, starsOf, techName, topicName, type CatalogSkill, type Skill, type SkillRef } from "./model";
 import { lookOf, SkillFace, Star } from "./SkillFace";
 import { blocksOf, inline } from "./skillText";
 import { messageOf } from "./ui";
@@ -29,7 +29,7 @@ export function SkillReader({ state, skill, users = true, picking = false, onFol
     ...(known ? [["Technology", listed(known.technologies.map(techName)) || "Any technology"], ...(known.label ? [["For", known.label]] : []), ["Helps with", known.topics.map(topicName).join(", ")]] as [string, string][] : []),
     ...(same ? [["Updated", dayOf(known.updated)]] as [string, string][] : []),
     ...(skill.sha ? [["Version", <code>{skill.sha.slice(0, 7)}</code>]] as [string, React.ReactNode][] : []),
-    ...(same ? [["Checked", dayOf(state.catalog.checked)], ["License", known.license], ["Brings", known.files === 1 ? "One file" : `${count(known.files, "file")}, ${known.scripts ? `with ${count(known.scripts, "script")}` : "no scripts"}`]] as [string, string][] : []),
+    ...(same ? [["Checked", dayOf(known.checked ?? state.catalog.checked)], ["License", known.license], ["Brings", known.files === 1 ? "One file" : `${count(known.files, "file")}, ${known.scripts ? `with ${count(known.scripts, "script")}` : "no scripts"}`]] as [string, string][] : []),
   ];
   return (
     <article className="skill-view">
@@ -44,9 +44,9 @@ export function SkillReader({ state, skill, users = true, picking = false, onFol
           <div className="facts-box">
             {facts.length > 0 && <dl>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
             {same && known.scripts > 0 && <p className="caution">It brings {count(known.scripts, "script")} your agent may run. Read before you accept.</p>}
-            {known && !same && <p className="caution">This is not the version of the community list. We did not read this one.</p>}
+            {known && !same && <p className="caution">This is not the version of the community list.{!isOurs(skill, known) && " We did not read this one."}</p>}
             {known?.note && <p className="good-to-know"><strong>Good to know.</strong> {known.note}</p>}
-            <p className="quiet">{known ? "Toscanini does not maintain it and did not try it. Read it before you use it." : skill.source === "toscanini" ? "It comes with Toscanini." : "It is not in the community list. Read it before you use it."}</p>
+            <p className="quiet">{careOf(skill, known)}</p>
             {link && <a className="outline" href={link} target="_blank" rel="noreferrer">Open on GitHub</a>}
           </div>
         </aside>

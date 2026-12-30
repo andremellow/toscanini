@@ -1,6 +1,6 @@
 ---
 name: toscanini
-description: Sets up Toscanini in a project, changes which flow a project uses, or updates it. Use when the person asks to start, initialize, install, update or remove Toscanini, or asks which Toscanini flow a project follows. Use it too when a review of a pull request, or the person, finds a problem in work that went through a Toscanini flow, and when the person asks what to learn from a task of a flow. Also use it, in any project, when the person asks to find, compare or suggest a skill for an agent. Not for doing other tasks in a project that already has it.
+description: Sets up Toscanini in a project, changes which flow a project uses, or updates it. Use when the person asks to start, initialize, install, update or remove Toscanini, or asks which Toscanini flow a project follows, or to link a task of a flow to its pull request or conversation. Use it too when a review of a pull request, or the person, finds a problem in work that went through a Toscanini flow, and when the person asks what to learn from a task of a flow. Also use it, in any project, when the person asks to find, compare or suggest a skill for an agent. Not for doing other tasks in a project that already has it.
 ---
 
 # Toscanini
@@ -15,6 +15,7 @@ If the `toscanini` command is not found, use `~/.toscanini/bin/toscanini`.
 - **After it:** tell them to start a new conversation in the project. In Codex, they must open the project once and trust it, then run `/hooks` and trust the Toscanini hooks. Only a conversation in the project's folder, with these hooks running, proves that each agent ran.
 - **See or change flows:** `toscanini studio` opens the visual editor.
 - **Bring changes from Studio into the project now:** `toscanini update`. Every new task also does it.
+- **Link a task to its pull request or conversation:** `toscanini task link <address> --task <id>`, with `--conversation` for a conversation. The ids are in `toscanini history`. The person opens the link in Studio, in History. Use only an address that you were given or that you opened yourself.
 - **Check it:** `toscanini doctor`. **Take it out:** `toscanini remove`, only when the person asks.
 
 ## Suggest a skill for an agent

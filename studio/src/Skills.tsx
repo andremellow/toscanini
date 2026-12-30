@@ -25,7 +25,7 @@ export function Skills({ state, id, go }: { state: State; id: string; go: (hash:
         {id && !skill && <p className="well">{/^github(:|%3A)/i.test(id) ? "This skill came from a repository and is not kept here. Choose Any repository and find it again." : "This skill is not here anymore, or it has another version now. Look for it by name."}</p>}
         <div className="title"><div><h1>Skills</h1><p className="lead">For any language, framework or service, especially one you have never used. Read a skill before you use it.</p></div><a className="outline" href={SUBMIT} target="_blank" rel="noreferrer">Submit yours</a></div>
         <SkillPicker state={state} chosen={skill} page onChoose={(next) => { setSeen((now) => [next, ...now.filter((other) => skillKey(other) !== skillKey(next))]); left.current = { key: skillKey(next), scroll: scrollY }; go(`#/skills/${encodeURIComponent(skillKey(next))}`); }} />
-        <p className="quiet foot-note">We choose what goes on the community list. For each skill we read its instructions and every script it brings, in the exact version we link to. We did not run them, and we do not maintain them.</p>
+        <p className="quiet foot-note">We choose what goes on the community list. For each skill we read its instructions and every script it brings, in the exact version we link to. We did not run them, and we maintain only the ones by Toscanini.</p>
       </section>
     </main>
   );

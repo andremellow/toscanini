@@ -414,7 +414,7 @@ test("a big repository on GitHub comes a few files at a time, and stops when it 
 
 test("the community list and the ready-made flows only have complete skills, at a fixed version", () => {
   const data = (name) => JSON.parse(readFileSync(new URL(`../studio/data/${name}`, import.meta.url), "utf8"));
-  const { skills } = data("catalog.json"), flows = [data("small-team-flow.json"), data("default-flow.json"), ...data("community-flows.json").map(({ flow }) => flow)].map(cleanFlow), recommended = data("recommended.json"), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
+  const { checked, skills } = data("catalog.json"), flows = [data("small-team-flow.json"), data("default-flow.json"), ...data("community-flows.json").map(({ flow }) => flow)].map(cleanFlow), recommended = data("recommended.json"), model = readFileSync(new URL("../studio/src/model.ts", import.meta.url), "utf8");
   const known = (name) => [...model.match(new RegExp(`const ${name}: Record<string, string> = \\{([\\s\\S]*?)\\n\\};`))[1].matchAll(/([a-z]+|"[a-z-]+"): "/g)].map(([, id]) => id.replaceAll('"', ""));
   const technologies = known("TECHNOLOGIES"), topics = known("TOPICS");
   assert.equal(new Set(skills.map(({ id }) => id)).size, skills.length);
@@ -422,7 +422,8 @@ test("the community list and the ready-made flows only have complete skills, at 
     assert.equal(skill.id, `catalog:${skill.repo}${skill.path && `/${skill.path}`}`);
     assert.match(skill.sha, /^[0-9a-f]{40}$/, skill.id);
     assert.ok(skill.title && skill.about && skill.by && skill.license && skill.topics.length, skill.id);
-    assert.match(skill.updated, /^20\d\d-\d\d-\d\d$/, skill.id);
+    for (const day of [skill.updated, skill.checked ?? checked]) assert.match(day, /^20\d\d-\d\d-\d\d$/, skill.id);
+    assert.ok(skill.updated <= (skill.checked ?? checked), `${skill.id} changed after it was checked`);
     assert.ok(skill.files > skill.scripts && skill.inRepo >= 1, skill.id);
     assert.deepEqual([skill.technologies.filter((id) => !technologies.includes(id)), skill.topics.filter((id) => !topics.includes(id))], [[], []], skill.id);
   }

@@ -10,6 +10,7 @@ import { request as plainRequest } from "node:http";
 import { request as safeRequest } from "node:https";
 import { isIP } from "node:net";
 import { basename, join } from "node:path";
+import { Duplex } from "node:stream";
 import { connect as secured } from "node:tls";
 import { fingerprint } from "../studio/computers.mjs";
 import { slugify } from "../studio/flow.mjs";
@@ -86,21 +87,31 @@ function lineThrough(proxy, host, port, signal) {
   });
 }
 
+/** The encrypted way over a line, for one request. Node 24 gives up on a request whose socket already has something to read, as if it was left
+    from another one, and here that is only the server saying hello. A stream that is no socket is not looked at. */
+function encrypted(line, host) {
+  const socket = secured({ socket: line, host, ...(isIP(host) ? {} : { servername: host }) });
+  return Duplex.from({ readable: socket, writable: socket });
+}
+
 /** Sends JSON and answers `{ status, body }`. Goes nowhere else when the server says so, and checks its certificate as usual. */
 export async function post(url, headers, value, { signal, env = process.env } = {}) {
   const { protocol, hostname, port, pathname } = new URL(url), host = bareHost(hostname), text = JSON.stringify(value), proxy = proxyFor(url, env);
   const line = proxy && await lineThrough(proxy, hostname, port || 443, signal);
   try {
     return await new Promise((done, fail) => {
-      const through = line ? { createConnection: () => secured({ socket: line, host, ...(isIP(host) ? {} : { servername: host }) }) } : { agent: false, lookup: lookupWith(signal) };
+      let answer;
+      const through = line ? { createConnection: () => encrypted(line, host) } : { agent: false, lookup: lookupWith(signal) };
       const sent = (protocol === "https:" ? safeRequest : plainRequest)({ host, port: port || (protocol === "https:" ? 443 : 80), path: pathname, method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text), ...headers }, signal, ...through }, async (response) => {
+        answer = response;
         try {
           let body = "";
           for await (const part of response.setEncoding("utf8")) if ((body += part).length > LONGEST) throw new Error("The answer is too long");
           done({ status: response.statusCode, body });
         } catch (error) { fail(error); }
       });
-      sent.on("error", fail); sent.end(text);
+      // Over a line, the end of the connection is an error of the request too, also when the whole answer was read before.
+      sent.on("error", (error) => { if (!answer?.complete) fail(error); }); sent.end(text);
     });
   } finally { line?.destroy(); }
 }
