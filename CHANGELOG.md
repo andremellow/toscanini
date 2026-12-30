@@ -27,6 +27,7 @@
 - On a small window, a click on a task in the list of History goes to it. Before, only a phone did.
 - With Node 24, the history of a task in the cloud arrives also through a proxy. Before, it sometimes did not, and the note said that the address could not be reached.
 - A command no longer stops with "database is locked" when it starts at the same moment as another one, or while Studio opens or closes.
+- The Instructions tab of an agent says what each text is for. What a teammate brings from the team, to every flow, is under "In every flow", as text that you only read there, with a link to edit it in Team. Below it is the text only for that agent in that step, under a title with the name of the step, for example "Only in Review, in this flow".
 
 ## 0.11.0
 
