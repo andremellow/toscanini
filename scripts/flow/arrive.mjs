@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { saysOf } from "../studio/flow.mjs";
 import { allFlows, flowMark, flowsMark, NotFound, runningIn } from "../studio/store.mjs";
 import { git, mainFolder } from "./common.mjs";
-import { applied, compare, FLOW, lastApplied, readFlow, remember, TYPES } from "./project.mjs";
+import { applied, compare, FLOW, lastApplied, readFlow, remember, TYPES, unusedIn } from "./project.mjs";
 import { stateOf, studioConfig, studioProject } from "./studio.mjs";
 
 /** The home of this Studio. A server can have another one than the command line. */
@@ -94,20 +94,23 @@ export function takeArrived(store, root, { rev } = {}) {
 }
 
 /** When the files with the flows of a folder last changed. Empty without a main flow. */
-function stampOf(root) {
-  const [main, more] = [FLOW, TYPES].map((path) => { try { const { mtimeMs, size } = statSync(join(root, path)); return `${mtimeMs} ${size}`; } catch { return ""; } });
-  return main && `${main} ${more}`;
+function stampOf(root, files = [FLOW, TYPES]) {
+  const [main, ...more] = files.map((path) => { try { const { mtimeMs, size } = statSync(join(root, path)); return `${mtimeMs} ${size}`; } catch { return ""; } });
+  return main && [main, ...more].join(" ");
 }
 const read = new Map();
-/** The name of the main flow in a repository, the mark of all its flows, and all it says of the project, read again when its files change. Null without one that can be used. */
+/** The name of the main flow in a repository, the mark of all its flows, what in it does not count, and all it says of the project, read again when its files change. Null without one that can be used. */
 function flowIn(root) {
   try {
-    const stamp = stampOf(root);
+    // lock.json says what a person did not write.
+    const stamp = stampOf(root, [FLOW, TYPES, ".toscanini/flows/lock.json"]);
     if (!stamp) return null;
-    if (read.get(root)?.stamp !== stamp) { let found = null; try { const config = readFlow(root); found = { name: config.flow.name, mark: flowsMark(config), config }; } catch { /* the next task says what is wrong */ } read.set(root, { stamp, found }); }
+    if (read.get(root)?.stamp !== stamp) { let found = null; try { const config = readFlow(root); found = { name: config.flow.name, mark: flowsMark(config), config, unused: [] }; found.unused = unusedIn(root, config); } catch { /* the next task says what is wrong, also with a lock.json that cannot be used */ } read.set(root, { stamp, found }); }
     return read.get(root).found;
   } catch { return null; }
 }
+/** What a person wrote in the files of a project and does not count, one sentence for each reason. */
+export const unusedAt = (root) => flowIn(root)?.unused ?? [];
 /** The projects where the repository runs other flows than the ones Studio has, and nobody chose yet, each with the flow of Studio that says the
     same. The main one is `name`, `flow` and `flowRev`, and in `flows` are the ones for some types of work, with the names of these types. And what the choice would replace in the project as it is now, `rev`. */
 export function repositories(store) {

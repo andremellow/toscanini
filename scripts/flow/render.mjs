@@ -6,7 +6,7 @@ import { calledAs } from "./common.mjs";
 
 export const START = "<!-- toscanini:flow:start -->";
 export const END = "<!-- toscanini:flow:end -->";
-const line = (value) => String(value).replace(/\s+/g, " ").trim();
+export const line = (value) => String(value).replace(/\s+/g, " ").trim();
 const names = (items) => items.map((item) => `\`${item}\``).join(", ");
 
 function skillLines(agent, technologies, skills) {

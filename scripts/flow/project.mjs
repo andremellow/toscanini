@@ -19,7 +19,7 @@ import { tidyOthers } from "../studio/changes.mjs";
 import { cleanFlow, cleanTests, isId, markOfFlow } from "../studio/flow.mjs";
 import { calledAs, digest, git, inside, isHere, json, locked, mainFolder, readJson, real, toscaniniHome, version, write } from "./common.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
-import { agentText, claudeAgent, codexAgent, END, flowText, policy, START } from "./render.mjs";
+import { agentText, claudeAgent, codexAgent, END, flowText, line, policy, START } from "./render.mjs";
 import { collectSkills } from "./skills.mjs";
 
 export const TOOLS = ["claude", "codex"];
@@ -27,6 +27,8 @@ export const FLOW = ".toscanini/flow.json", TYPES = ".toscanini/flows/types.json
 const MAIN = { flow: FLOW, lock: ".toscanini/lock.json", skills: ".toscanini/skills" }, MORE = { flow: TYPES, lock: ".toscanini/flows/lock.json", skills: ".toscanini/flows/skills" };
 const SETS = [MAIN, MORE], LOCK = MAIN.lock;
 export const RUNTIME = ".toscanini/runtime";
+/** The types.json that a person changed, as it was the last time an update took something out of it. */
+export const COPY = `${RUNTIME}/types.json`;
 /** Everything Toscanini writes while a task runs, checked before the first of it is written. */
 export function checkRuntime(root) {
   for (const name of ["tasks", "sessions", "events.jsonl", "lessons.json", "history.json"]) inside(root, `${RUNTIME}/${name}`);
@@ -72,6 +74,33 @@ export function readFlow(root) {
   }) : config;
 }
 const mainOf = ({ others, ...main }) => main;
+const markOfOther = (other) => digest(JSON.stringify(other));
+/** What a person wrote in types.json and does not count with this main flow, and why, one sentence for each reason. The rules are the ones of
+    tidyOthers. What Toscanini wrote there is only named when something written before it took its type. */
+export function unusedIn(root, config = readFlow(root)) {
+  const now = read(root, TYPES), lock = readLock(root, MORE), flows = readJson(inside(root, TYPES))?.flows;
+  if (!now || digest(now) === lock?.files[TYPES] || !Array.isArray(flows)) return [];
+  const { flow: main, types: on } = config, mark = markOfFlow(main), given = new Map(), called = (id, all) => all.find((type) => type.id === id)?.name;
+  return flows.flatMap((other) => {
+    const flow = cleanFlow(other.flow), name = `"${line(flow.name)}"`, same = markOfFlow(flow) === mark, own = Array.isArray(lock?.entries) && lock.entries.includes(markOfOther(other)), reasons = new Map();
+    if (!other.types.length) return [`${name} does not count: it has no type of work.`];
+    for (const id of new Set(other.types)) {
+      let type = called(id, main.types), why = "";
+      if (!type) { const known = called(id, flow.types); type = known ? `${known} ("${id}")` : `"${id}"`; why = own ? "" : `the main flow, "${line(main.name)}", has no such type of work`; }
+      else if (on && !on.includes(id)) why = own ? "" : "turned off in this project";
+      else if (given.has(id)) why = `already given to ${given.get(id)}, earlier in the file`;
+      else { given.set(id, name); if (same && !own) why = "it says the same as the main flow"; }
+      if (why) reasons.set(why, [...(reasons.get(why) ?? []), line(type)]);
+    }
+    return [...reasons].map(([why, types]) => `${name} does not count for ${types.join(", ")}: ${why}.`);
+  });
+}
+/** The same as one text for the person, or an empty one. With `out`, an update takes it out of the file. */
+export function unusedText(unused, out = false) {
+  if (!unused.length) return "";
+  return out ? `A part of ${TYPES}, changed by hand, does not count, so it goes out of the file. ${unused.join(" ")} A copy of the whole file, as it was, goes to ${COPY}.`
+    : `${TYPES} was changed by hand, and a part of it does not count. ${unused.join(" ")} Correct it there, or run 'toscanini update', which takes that part out and keeps a copy of the file.`;
+}
 /** The flows of each set, with their types of work by name, and the `slot` that tells their agents from the ones of the main flow. */
 const flowsIn = (set, config) => (set === MAIN ? [{ slot: "", flow: config.flow, types: typesOf(config) }] : (config.others ?? []).map(({ types, flow }) => ({ slot: types[0], flow, types: config.flow.types.filter(({ id }) => types.includes(id)) })));
 const stepsFile = (slot) => (slot ? `.toscanini/flows/${slot}.md` : ".toscanini/flow.md");
@@ -253,7 +282,7 @@ export async function plan(root, wanted, { tools, projects, fetcher, force = fal
       }
     }
     const next = compareFiles(root, wanted, { byHand: set === MORE && config !== wanted, set, lock, owned, files, kept, needs, force }), written = Object.entries(next.hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b));
-    const text = set === MAIN || flows.length || written.length ? json({ schemaVersion: 1, toscanini: version, tools: using, digest: set === MAIN ? flowDigest(mainOf(config)) : digest(JSON.stringify(config.others ?? [])), skills: saved, files: Object.fromEntries(written) }) : "";
+    const text = set === MAIN || flows.length || written.length ? json({ schemaVersion: 1, toscanini: version, tools: using, digest: set === MAIN ? flowDigest(mainOf(config)) : digest(JSON.stringify(config.others ?? [])), ...(set === MORE ? { entries: next.conflicts.includes(TYPES) ? before?.entries : (config.others ?? []).map(markOfOther) } : {}), skills: saved, files: Object.fromEntries(written) }) : "";
     const last = (read(root, set.lock)?.toString("utf8") ?? "") === text ? [] : [{ path: set.lock, action: text ? "update" : "remove", ...(text ? { content: text } : {}) }];
     done.push({ changes: next.changes, last, conflicts: next.conflicts, problems, needs, owned });
   }
@@ -264,8 +293,11 @@ export async function plan(root, wanted, { tools, projects, fetcher, force = fal
     else if (now ? !now.equals(next) : next.length) changes.push({ path, action: !next.length ? "remove" : now ? "update" : "create", content: next });
   }
   changes.push(...done.flatMap(({ last = [] }) => last));
+  // The copy is written first, so nothing goes out of the file without it.
+  const unused = (() => { try { return unusedIn(root, config); } catch { return []; } })(), out = unused.length > 0 && changes.some(({ path }) => path === TYPES);
+  if (out) changes.unshift({ path: COPY, action: read(root, COPY) ? "update" : "create", content: read(root, TYPES) });
   // The same skill in both sets has the same problem.
-  return { changes, conflicts: done.flatMap(({ conflicts }) => conflicts), problems: [...new Set(done.flatMap(({ problems }) => problems))], tools: using, config, wanted, collected, held, needs: done.flatMap(({ needs }) => needs), uses: [...done.flatMap(({ owned }) => Object.keys(owned)), ...Object.keys(parts).filter((path) => parts[path].length)] };
+  return { changes, conflicts: done.flatMap(({ conflicts }) => conflicts), problems: [...new Set(done.flatMap(({ problems }) => problems))], unused: unusedText(unused, out), tools: using, config, wanted, collected, held, needs: done.flatMap(({ needs }) => needs), uses: [...done.flatMap(({ owned }) => Object.keys(owned)), ...Object.keys(parts).filter((path) => parts[path].length)] };
 }
 /** What changes in the files of one set to have what is in `owned`, and the hash of each one for its lock.json. A file that a person changed stays, and
     `byHand` says that the one with the flows is one of them. */
@@ -405,6 +437,7 @@ export function check(root) {
     if (!now) problems.push(`${path} is missing`);
     else if (digest(now) !== hash) problems.push(`${path} was changed by hand`);
   }
+  problems.push(...unusedIn(root).map((text) => `${TYPES}: ${text}`));
   const parts = shared(root, lock.tools, readFlow(root));
   for (const [path, content] of Object.entries(parts)) if ((read(root, path)?.toString("utf8") ?? "") !== content) problems.push(`Toscanini's part of ${path} is missing or was changed`);
   const out = ignored(root, [...Object.keys(files), ...Object.keys(parts), LOCK, ...(more ? [MORE.lock] : [])]);

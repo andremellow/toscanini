@@ -9,7 +9,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { digest as hash, idFrom, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
-import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
+import { apply, check, COPY, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, typesOn, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
@@ -53,10 +53,10 @@ function toolsFrom(value) {
 
 /** Of a skill only SKILL.md is named, and with `force` also each file that is replaced or removed: a person may have changed it.
     Without `force` in the options, the command does not have it for these files, so it is not offered. */
-function show({ changes, conflicts, problems = [] }, { force } = {}) {
+function show({ changes, conflicts, problems = [], unused }, { force } = {}) {
   for (const { action, path } of changes) if (!/^\.toscanini\/(flows\/)?skills\//.test(path) || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
   for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === false ? "; --force replaces it" : ""})`);
-  for (const problem of problems) console.log(`\nNote: ${problem}`);
+  for (const note of [...problems, ...(unused ? [unused] : [])]) console.log(`\nNote: ${note}`);
 }
 
 const syncNow = (store, timeout = 4000) => { const sync = store.sync({ connect: connectWith(toscaniniHome(), { timeout }) }); sync.touch(); return sync.now().then(() => sync.status(), (error) => ({ ...sync.status(), problem: error.message })); };
@@ -192,7 +192,7 @@ export async function initCommand(args) {
     installShim();
     // The web, and the other computers, know about it from now on.
     await syncNow(store);
-    const out = ignored(root, next.changes.map((change) => change.path));
+    const out = ignored(root, next.changes.map((change) => change.path).filter((path) => path !== COPY));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
     console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);
     // A person in a terminal has nothing to do: the first task asks their coding agent.
@@ -246,8 +246,8 @@ export async function updateCommand(root, { dryRun, from, force }) {
 /** What the coding agent says about the project, or the question for it when there is no answer yet. */
 export async function testsCommand(root, texts, own = "toscanini tests") {
   if (!texts.length) return console.log(question(readFlow(root), own));
-  const { kept, replaced } = await keepTests(root, texts), { tests } = readFlow(root);
-  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
+  const { kept, replaced, unused } = await keepTests(root, texts), { tests } = readFlow(root);
+  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}${unused ? `\n\nNote: ${unused} Tell the person.` : ""}`);
 }
 
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow

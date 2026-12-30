@@ -11,7 +11,7 @@ import { alike, arrive, typeNames } from "./arrive.mjs";
 import { inside, json, mainFolder, packageRoot, readJson, toscaniniHome, version, write } from "./common.mjs";
 import { keyFor } from "./key.mjs";
 import { learned, parseAnswers } from "./tests.mjs";
-import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember, skillsCopied, typesOf } from "./project.mjs";
+import { applied, apply, checkRuntime, compare, flowDigest, lastApplied, leftovers, plan, projectConfig, putFlow, readFlow, readLock, remember, skillsCopied, typesOf, unusedIn, unusedText } from "./project.mjs";
 import { folder, technologiesOf } from "./join.mjs";
 import { skillName, skillRefs } from "./skills.mjs";
 
@@ -139,12 +139,12 @@ export async function keepTests(root, texts) {
       said = learned(apart ? flow : project, answers);
       const config = { ...flow, areas: said.areas, tests: said.tests };
       putFlow(root, config); here = true;
-      if (!project) { await bring(root, config, store, null); said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
+      if (!project) { said.unused = (await bring(root, config, store, null)).unused; said.kept.push("this project is not in Studio on this computer, so the answer is only in its files"); return; }
       const own = apart ? learned(project, answers) : null, { areas, tests } = own ?? said, saved = store.saveProject(project.id, { ...project, areas, tests }, project.rev, true), studio = studioConfig(store, saved);
       there = true;
       if (own) said.replaced.push(...own.replaced.filter((text) => !said.replaced.includes(text)).map((text) => `in Studio, ${text}`));
       // With only another teammate in it, the repository's stays.
-      await bring(root, state === "studio" ? studio : config, store, studio);
+      said.unused = (await bring(root, state === "studio" ? studio : config, store, studio)).unused;
       if (apart) remember(root, { ...last, studio: flowDigest(studio) });
       await store.sync({ connect: connectWith(toscaniniHome(), { timeout: 4000 }) }).now().catch(() => {});
     });
@@ -157,8 +157,16 @@ export async function keepTests(root, texts) {
   return said;
 }
 
-/** Before a task: take the flow from Studio if it changed there, and show there the one that only the repository has. A problem here never stops the work. */
+/** Before a task: take the flow from Studio if it changed there, and show there the one that only the repository has, and say what in the
+    repository does not count. A problem here never stops the work. */
 export async function freshen(root) {
+  const said = await freshened(root);
+  // A file that cannot be read has its own error, in the task.
+  let left = ""; try { left = unusedText(unusedIn(root)); } catch {}
+  return left && !said.includes(left) ? `${said}${tellUnused(left)}` : said;
+}
+const tellUnused = (text) => `Note: ${text} Tell the person.\n\n`;
+async function freshened(root) {
   try {
     return await withStudio(async (store) => {
       if (studioProject(store, root)) try { collect(store); } catch { /* what ran before is not worth stopping for */ }
@@ -204,5 +212,5 @@ async function freshenNow(store, root, found, arrived) {
     gone.length ? `These skills are not used here anymore and were removed: ${gone.join(", ")}.` : "",
     ...next.problems,
   ].filter(Boolean).join(" ");
-  return (said && `${said}\n\n`) + note;
+  return (said && `${said}\n\n`) + note + (next.unused && tellUnused(next.unused));
 }

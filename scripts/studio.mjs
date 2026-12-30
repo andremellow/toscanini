@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { arrive, lookout, repositories, useRepository } from "./flow/arrive.mjs";
+import { arrive, lookout, repositories, unusedAt, useRepository } from "./flow/arrive.mjs";
 import { mapAgents } from "./studio/changes.mjs";
 import { cleanFlow, isId } from "./studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask } from "./studio/history.mjs";
@@ -66,7 +66,7 @@ export function createStudio({ home, userHome, fetcher, lan = false, web = null,
       },
       "GET /api/news": ({ query }) => sync.upTo(query.has("seq") ? Number(query.get("seq")) : Infinity),
       "GET /api/listen": async () => ({ pass: await sync.pass() }),
-      "GET /api/activity": () => { const other = repositories(store); return Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => [project.id, { ...activity(project.path), ...(other[project.id] ? { repository: other[project.id] } : {}) }])); },
+      "GET /api/activity": () => { const other = repositories(store); return Object.fromEntries(store.projects().items.filter(hasFolder).map((project) => { const unused = unusedAt(project.path); return [project.id, { ...activity(project.path), ...(other[project.id] ? { repository: other[project.id] } : {}), ...(unused.length ? { unused } : {}) }]; })); },
       "GET /api/history": async () => { await filled(); return allTasks(store); },
       "GET /api/eval": async ({ query }) => { await filled(); if (!web) collect(store); return agentsOver(store, query.get("project") ?? ""); },
       "GET /api/history/:id": async ({ id, query }) => {
