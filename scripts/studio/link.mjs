@@ -81,7 +81,7 @@ async function agreed(question) {
   try { return /^y(es)?$/i.test((await talk.question(`${question} [y/N] `)).trim()); } finally { talk.close(); }
 }
 export const syncOf = (store, home, options) => store.sync({ connect: connectWith(home, options) });
-export const WHAT_GOES = "What goes to your account from the history of your tasks: verdicts, times, tokens, the names of the flow and its agents, and how many problems got through. Titles and what you and the agents wrote stay on this computer.";
+export const WHAT_GOES = "What goes to your account from the history of your tasks: verdicts, times, tokens, the names of the flow and its agents, and how many problems got through. Titles, links and what you and the agents wrote stay on this computer.";
 const RISK = "Agents quote real things when they find a problem, such as the name or the email of a customer. Code and what looks like a password, an email or a document number is taken out first, but a name cannot be recognized.";
 /** The texts of the history go only after a person says so, in a terminal or in Studio. An agent cannot do it for them. */
 export async function chooseTexts(store, on, home, { ask: question = agreed, project, ...options } = {}) {
@@ -92,14 +92,14 @@ export async function chooseTexts(store, on, home, { ask: question = agreed, pro
   // All may have ended on the web, and this computer did not hear it yet.
   if (on && project && sync.status().texts) await sync.now().catch(() => {});
   if (on && project && sync.status().texts) { console.log(`The texts of all projects already go to your account, ${project.name} too. To choose one by one, first run: toscanini history texts off`); return; }
-  if (on && !await question(`${RISK}\nSend titles and texts${of} too, also of the tasks that already ran here?`)) { console.log("Nothing changed. Only a person can turn this on, in a terminal or in Studio, in History."); return; }
+  if (on && !await question(`${RISK}\nSend titles, links and texts${of} too, also of the tasks that already ran here?`)) { console.log("Nothing changed. Only a person can turn this on, in a terminal or in Studio, in History."); return; }
   // What the person said on the web before this is heard first, so it does not count as said after it.
   if (on) await sync.now().catch(() => {});
   sync.texts(on, project?.id);
   await sync.now().catch(() => {});
   const { problem, texts, textsOf } = sync.status();
   if (on && !texts && !textsOf.includes(project?.id)) throw new Error("The texts were taken out of your account on the web, so nothing goes. Run this again to send them");
-  console.log(`${on ? `Titles and texts${of} go to your account from now on. To stop, and take them out of there: toscanini history texts off${only}` : `Titles and texts of what runs here${project ? ` in ${project.name}` : ""} stay on this computer${problem ? "" : ", and are not in your account"}.`}${problem ? `\nNote: your account does not know it yet: ${problem}. It is told when Studio can reach it.` : ""}`);
+  console.log(`${on ? `Titles, links and texts${of} go to your account from now on. To stop, and take them out of there: toscanini history texts off${only}` : `Titles, links and texts of what runs here${project ? ` in ${project.name}` : ""} stay on this computer${problem ? "" : ", and are not in your account"}.`}${problem ? `\nNote: your account does not know it yet: ${problem}. It is told when Studio can reach it.` : ""}`);
 }
 /** The first time both sides come together. What was with another account only goes when the person says so. */
 export async function bringTogether(store, home, email, { ask: question = agreed, ...options } = {}) {
@@ -125,7 +125,7 @@ export async function loginCommand(withStudio, { home, ask: question = agreed, o
   const result = await withStudio(async (store) => {
     // Asked before the texts go. No is the answer of whoever only presses Enter, and a yes from another login does not count.
     console.log(`\n${WHAT_GOES}`);
-    const yes = await question(`${RISK}\nSend titles and texts too?`), result = await bringTogether(store, home, email, { ask: question, ...options });
+    const yes = await question(`${RISK}\nSend titles, links and texts too?`), result = await bringTogether(store, home, email, { ask: question, ...options });
     if (result) { const sync = syncOf(store, home, options); sync.texts(yes); if (yes) await sync.now().catch(() => {}); }
     return result;
   });

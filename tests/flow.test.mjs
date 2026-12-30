@@ -3666,3 +3666,103 @@ test("a task in a conversation that was not seen starting warns that the agents 
   here.env.CODEX_THREAD_ID = "codex-thread";
   assert.doesNotMatch(start(), /Warning/, "Codex");
 });
+
+/** A flow with one agent, which a session goes through at once. `links` are the ones in the record of a task. */
+function linking() {
+  const here = started(small([step("build", [agent("dev", { edits: true })])])), dirs = (root = here.root) => readdirSync(join(root, ".toscanini/runtime/tasks"));
+  const start = (title, session = "s1") => { const said = here.ok("task", "start", title, "--type", "feature", "--session", session); return { said, id: said.match(/tasks\/([^/]+)\/briefs/)[1] }; };
+  const end = () => { here.says("dev", "Done.\nVERDICT: APPROVE"); return here.ok("task", "next", "--session", "s1"); };
+  const file = (id) => join(here.root, ".toscanini/runtime/tasks", id, "task.json"), task = (id) => JSON.parse(read(file(id))), links = (id) => task(id).links?.map(({ what, address }) => `${what} ${address}`) ?? [];
+  const link = (...args) => here.run(["task", "link", ...args]);
+  return { ...here, dirs, start, end, file, task, links, link };
+}
+const PULL = "https://github.com/a/b/pull/47";
+
+test("task start asks for the address of the conversation, and the end of the task for the one of the pull request", () => {
+  const here = linking(), { said, id } = here.start("One");
+  assert.ok(said.endsWith(`\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${id} <address>. If you do not know one, go on. Never invent it.\n`), said);
+  const asks = `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${id} <address of the pull request>`;
+  const done = here.end(); assert.match(done, /The task is finished/); assert.ok(done.includes(asks), done);
+  here.ok("task", "link", PULL, "--conversation", "--session", "s1"); assert.ok(here.ok("task", "next", "--session", "s1").includes(asks), "a conversation is not a pull request");
+  here.ok("task", "link", PULL, "--session", "s1"); assert.ok(!here.ok("task", "next", "--session", "s1").includes(asks), "it has one");
+  // A task that was stopped has nothing to link by itself.
+  const two = here.start("Two"); assert.doesNotMatch(here.ok("task", "cancel", "No", "--session", "s1"), /task link/); assert.notEqual(two.id, id);
+  assert.match(here.ok("task", "--help"), /toscanini task link <address> \[--conversation\] \[--remove\] \[--task <id>\]/);
+});
+
+test("the rules of a project say to link the pull request, and an update brings that step once", () => {
+  const here = started(), step5 = "\n5. When the work of a task goes to a pull request, run `toscanini task link <its address>`. If it gives an error, tell the person and go on.\n", rules = () => read(here.root, "AGENTS.md");
+  assert.ok(rules().includes(step5));
+  // As a version before this one wrote it.
+  const now = rules(), before = now.replace(step5, "\n"), lock = readLock(here.root), part = (text) => text.match(/<!-- toscanini:flow:start -->[\s\S]*<!-- toscanini:flow:end -->/)[0];
+  assert.notEqual(before, now); here.put("AGENTS.md", before);
+  here.put(".toscanini/lock.json", JSON.stringify({ ...lock, files: { ...lock.files, "AGENTS.md": lock.files["AGENTS.md"] === digest(part(now)) ? digest(part(before)) : lock.files["AGENTS.md"] } }));
+  assert.match(here.ok("update"), /update\s+AGENTS\.md/); assert.equal(rules(), now);
+  assert.match(here.ok("update"), /up to date/); assert.equal(rules(), now);
+});
+
+test("task link keeps the pull request and the conversation in the record of the task, open or over", () => {
+  const here = linking(), { id } = here.start("Login"), said = (...args) => { const out = here.link(...args); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  const chat = "https://claude.ai/code/session_01QRX8JDBWPZin4AWt1tcq8k";
+  assert.equal(said(chat, "--conversation", "--session", "s1"), 'Linked to "Login": Conversation. The person opens it in Studio, in History.\n');
+  assert.match(here.ok("task", "status", "--session", "s1"), /Login: open/); here.end(); assert.equal(here.task(id).status, "finished");
+  assert.equal(said(PULL, "--session", "s1"), 'Linked to "Login": Pull request 47. The person opens it in Studio, in History.\n');
+  assert.deepEqual(here.links(id), [`conversation ${chat}`, `pr ${PULL}`]);
+  const { mtimeMs } = lstatSync(here.file(id)), text = read(here.file(id));
+  assert.equal(said(PULL, "--session", "s1"), 'Already linked to "Login".\n'); assert.deepEqual([lstatSync(here.file(id)).mtimeMs, read(here.file(id))], [mtimeMs, text]);
+  // Said with the wrong kind, and then right.
+  assert.match(said(PULL, "--conversation", "--session", "s1"), /^Linked/); assert.deepEqual(here.links(id), [`conversation ${chat}`, `conversation ${PULL}`]); said(PULL, "--session", "s1");
+  assert.equal(said(PULL, "--remove", "--session", "s1"), 'Taken out of "Login".\n'); assert.deepEqual(here.links(id), [`conversation ${chat}`]);
+  assert.match(here.link(PULL, "--remove", "--session", "s1").stderr, /"Login" has no link to https:\/\/github\.com\/a\/b\/pull\/47/);
+  said(PULL, "--session", "s1"); assert.deepEqual(here.links(id), [`conversation ${chat}`, `pr ${PULL}`]);
+
+  // The next task of the conversation is another one, and it goes on the same with its links.
+  const two = here.start("Payments").id; assert.match(said("https://x.y/merge_requests/12/", "--session", "s1"), /^Linked to "Payments": Pull request 12\./);
+  assert.match(said("https://x.y/pull/47/files", "--task", id), /^Linked to "Login": Pull request\. /); assert.deepEqual([here.links(id).length, here.links(two)], [3, ["pr https://x.y/merge_requests/12/"]]);
+  here.end(); assert.deepEqual([here.task(two).status, here.links(two)], ["finished", ["pr https://x.y/merge_requests/12/"]]);
+  const three = here.start("Stopped").id; said(PULL, "--session", "s1"); here.ok("task", "cancel", "No", "--session", "s1"); assert.deepEqual([here.task(three).status, here.links(three)], ["cancelled", [`pr ${PULL}`]]);
+});
+
+test("task link finds a task in another working copy and by its id without a title, and says when there is none", () => {
+  const here = linking(), tree = join(here.top, "tree"), { id } = here.start("Login"), short = `${id.slice(0, 15)}-r-${createHash("sha256").update(id).digest("hex").slice(0, 4)}`; here.git("worktree", "add", "-q", tree);
+  const out = here.run(["task", "link", PULL, "--task", short], { cwd: tree }); assert.equal(out.status, 0, out.stderr); assert.match(out.stdout, /^Linked to "Login"/);
+  assert.deepEqual(here.links(id), [`pr ${PULL}`]); assert.ok(!existsSync(join(tree, ".toscanini/runtime/tasks", id)));
+  assert.match(here.link(PULL, "--task", "20200101-000000-other").stderr, /There is no record of a task 20200101-000000-other here/);
+  assert.match(here.link(PULL).stderr, /Say which task, with --task <id>/); assert.match(here.link(PULL, "--session", "nobody").stderr, /Say which task/);
+  assert.match(here.link(PULL, "--task", "../../x").stderr, /There is no record/);
+});
+
+test("a link is only an address that starts with https, without a password or a secret, and a task has ten at most", () => {
+  const here = linking(), { id } = here.start("Login"), text = read(here.file(id));
+  for (const address of ["http://x.y/1", "javascript:alert(1)", "the pull request", "", "//x.y/1", "data:text/html,x"]) { const out = here.link(address, "--session", "s1"); assert.deepEqual([out.status, /A link needs an address that starts with https:\/\//.test(out.stderr)], [1, true], address); }
+  assert.match(here.link("--session", "s1").stderr, /Say one address/); assert.match(here.link(PULL, PULL, "--session", "s1").stderr, /Say one address/);
+  assert.match(here.link(`https://x.y/${"a".repeat(500)}`, "--session", "s1").stderr, /480 characters/);
+  assert.equal(read(here.file(id)), text);
+  assert.equal(here.link("https://me:pass@x.y/1?token=abc123456&view=2", "--session", "s1").status, 0); assert.deepEqual(here.links(id), ["pr https://x.y/1?token=secret&view=2"]);
+  assert.equal(here.link("https://x.y/it's", "--session", "s1").status, 0); assert.deepEqual(here.links(id)[1], "pr https://x.y/it%27s");
+  for (let at = 3; at <= 10; at += 1) assert.equal(here.link(`https://x.y/${at}`, "--session", "s1").status, 0);
+  assert.match(here.link("https://x.y/11", "--session", "s1").stderr, /This task has 10 links already\. Take one out with --remove/); assert.equal(here.links(id).length, 10);
+  assert.match(here.link("https://x.y/3", "--session", "s1").stdout, /^Already/, "also when it is full"); assert.equal(here.link("https://x.y/3", "--remove", "--session", "s1").status, 0);
+  assert.equal(here.link("https://x.y/11", "--session", "s1").status, 0); assert.equal(here.links(id).at(-1), "pr https://x.y/11");
+});
+
+test("the same pull request with and without a / at its end is one link, and a full task can still say what a link is", () => {
+  const here = linking(), { id } = here.start("Login"), say = (...args) => here.link(...args, "--session", "s1");
+  say(PULL); assert.match(say(`${PULL}/`).stdout, /^Already linked/); assert.deepEqual(here.links(id), [`pr ${PULL}`]);
+  assert.match(say(`${PULL}#c1`).stdout, /^Linked/, "a comment is another place"); assert.equal(say(`${PULL}/`, "--remove").status, 0); assert.deepEqual(here.links(id), [`pr ${PULL}#c1`]);
+  for (let at = 2; at <= 10; at += 1) say(`https://x.y/${at}`);
+  assert.equal(here.links(id).length, 10); assert.match(say("https://x.y/5", "--conversation").stdout, /^Linked to "Login": Conversation/); assert.deepEqual([here.links(id).length, here.links(id)[4]], [10, "conversation https://x.y/5"]);
+});
+
+test("task link says when Studio on this computer does not have the project, so nobody can open the link there", () => {
+  const here = linking(), note = /\n\nNote: Toscanini Studio on this computer does not have this project yet, so the person cannot open the link there\. It waits in the record of the task until they add the project, with 'toscanini init'\.\n$/; here.start("Login");
+  const say = (address, ...args) => { const out = here.link(address, ...args, "--session", "s1"); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  assert.doesNotMatch(say(PULL), /Note/); here.studio((store) => store.removeProject(store.projects().items[0].id));
+  assert.match(say("https://x.y/2"), note); assert.doesNotMatch(say("https://x.y/2"), /Note/); assert.doesNotMatch(say("https://x.y/2", "--remove"), /Note/);
+});
+
+test("the Toscanini skill tells how to link a task when the person asks", () => {
+  const skill = readFileSync(new URL("../templates/flow/SKILL.md", import.meta.url), "utf8");
+  assert.match(skill, /^description: .*link a task of a flow to its pull request or conversation/m);
+  assert.match(skill, /`toscanini task link <address> --task <id>`, with `--conversation` for a conversation\. The ids are in `toscanini history`\..*Use only an address that you were given or that you opened yourself\./);
+});

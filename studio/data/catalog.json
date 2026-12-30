@@ -277,6 +277,30 @@
    "note": "Needs openspec 2.5.0 or later and a project set up with it. It only advises, so say in the agent's instructions when to reject."
   },
   {
+   "id": "catalog:andremellow/toscanini/community/spec-kit",
+   "source": "catalog",
+   "repo": "andremellow/toscanini",
+   "path": "community/spec-kit",
+   "sha": "16b6453293ded28648852321dc0da4a888f4de54",
+   "title": "Spec Kit",
+   "about": "Works with the project's own GitHub Spec Kit and its speckit commands in one step: the spec, the plan, or checking that the code meets the spec.",
+   "by": "Toscanini",
+   "technologies": [],
+   "topics": [
+    "planning",
+    "review"
+   ],
+   "stars": null,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Spec Kit",
+   "updated": "2026-12-30",
+   "checked": "2026-12-30",
+   "files": 1,
+   "inRepo": 17,
+   "note": "Needs Spec Kit in the project. If it is missing, the agent stops and gives you the commands."
+  },
+  {
    "id": "catalog:mattpocock/skills/skills/engineering/to-spec",
    "source": "catalog",
    "repo": "mattpocock/skills",
@@ -407,7 +431,7 @@
    "path": "skills/engineering/tdd",
    "sha": "a4351dd7ce7ab86cc94a183efb05abaccbae2470",
    "title": "Test-driven development, by Matt Pocock",
-   "about": "Writes one failing test at a time, through the public interface, then the code that passes it.",
+   "about": "TDD: writes one failing test at a time, through the public interface, then the code that passes it.",
    "by": "Matt Pocock",
    "technologies": [],
    "topics": [
@@ -489,7 +513,7 @@
    "path": "skills/test-driven-development",
    "sha": "522986dabe61efd8bee711a6ffe30df679cf6195",
    "title": "Test-driven development, by Superpowers",
-   "about": "Strict red, green, refactor: no production code without a test that failed first.",
+   "about": "Strict TDD: red, green, refactor. No production code without a test that failed first.",
    "by": "Jesse Vincent",
    "technologies": [],
    "topics": [
@@ -502,6 +526,28 @@
    "updated": "2026-12-11",
    "files": 2,
    "inRepo": 15
+  },
+  {
+   "id": "catalog:addyosmani/agent-skills/skills/test-driven-development",
+   "source": "catalog",
+   "repo": "addyosmani/agent-skills",
+   "path": "skills/test-driven-development",
+   "sha": "702dac3bb2282d8c88c003acb15070e21331cd08",
+   "title": "Test-driven development, by Addy Osmani",
+   "about": "TDD: finds how the project runs its tests, writes one that fails, then the least code that makes it pass.",
+   "by": "Addy Osmani",
+   "technologies": [],
+   "topics": [
+    "testing",
+    "build"
+   ],
+   "stars": 127020,
+   "license": "MIT",
+   "scripts": 0,
+   "updated": "2026-12-22",
+   "checked": "2026-12-30",
+   "files": 2,
+   "inRepo": 26
   },
   {
    "id": "catalog:obra/superpowers/skills/systematic-debugging",
@@ -1205,6 +1251,52 @@
    "note": "Needs the playwright-cli command."
   },
   {
+   "id": "catalog:cypress-io/ai-toolkit/skills/cypress-author",
+   "source": "catalog",
+   "repo": "cypress-io/ai-toolkit",
+   "path": "skills/cypress-author",
+   "sha": "daf599bdfb9cfd4d5fd1ac1fadf7ebac5530b213",
+   "title": "Cypress author",
+   "about": "Writes, updates and repairs Cypress journeys and component tests, in the style the project already has.",
+   "by": "Cypress",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 46,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Cypress",
+   "updated": "2026-12-18",
+   "checked": "2026-12-30",
+   "files": 9,
+   "inRepo": 6,
+   "note": "Does not run the test unless asked, so ask for it in the agent's instructions. Ends its answers with a thank you from Cypress."
+  },
+  {
+   "id": "catalog:petrkindlmann/qa-skills/skills/api-testing",
+   "source": "catalog",
+   "repo": "petrkindlmann/qa-skills",
+   "path": "skills/api-testing",
+   "sha": "8dc687df5fe2507a76600999e46a823b2198fcc7",
+   "title": "API testing",
+   "about": "Tests a real REST or GraphQL API as its user would: whole flows, logins, errors, retries and the shape of each answer.",
+   "by": "Petr Kindlmann",
+   "technologies": [],
+   "topics": [
+    "testing"
+   ],
+   "stars": 254,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "APIs",
+   "updated": "2026-12-24",
+   "checked": "2026-12-30",
+   "files": 5,
+   "inRepo": 50,
+   "note": "Its code is TypeScript, with Playwright or Supertest. In another language, tell the agent which tool the project uses."
+  },
+  {
    "id": "catalog:vercel-labs/agent-browser/skill-data/dogfood",
    "source": "catalog",
    "repo": "vercel-labs/agent-browser",
@@ -1280,6 +1372,34 @@
    "files": 1,
    "inRepo": 4,
    "note": "Needs the agent-device command and a simulator or phone."
+  },
+  {
+   "id": "catalog:petrkindlmann/qa-skills/skills/mobile-testing",
+   "source": "catalog",
+   "repo": "petrkindlmann/qa-skills",
+   "path": "skills/mobile-testing",
+   "sha": "8dc687df5fe2507a76600999e46a823b2198fcc7",
+   "title": "Mobile testing",
+   "about": "Picks between Appium, Detox, Maestro and Patrol for the app, and writes journeys with gestures, permissions and offline.",
+   "by": "Petr Kindlmann",
+   "technologies": [
+    "react-native",
+    "swift",
+    "kotlin",
+    "flutter"
+   ],
+   "topics": [
+    "testing"
+   ],
+   "stars": 254,
+   "license": "MIT",
+   "scripts": 0,
+   "label": "Appium, Detox, Maestro",
+   "updated": "2026-12-24",
+   "checked": "2026-12-30",
+   "files": 5,
+   "inRepo": 50,
+   "note": "Needs the chosen tool and a simulator or phone. Shows an installer for Maestro that runs from the internet."
   },
   {
    "id": "catalog:addyosmani/web-quality-skills/skills/core-web-vitals",
@@ -1482,6 +1602,30 @@
    "files": 2,
    "inRepo": 3,
    "note": "Needs the cloud command and a paid service. Tells the agent it may send short feedback notes to Laravel."
+  },
+  {
+   "id": "catalog:Jeffallan/claude-skills/plugin/skills/php-pro",
+   "source": "catalog",
+   "repo": "Jeffallan/claude-skills",
+   "path": "plugin/skills/php-pro",
+   "sha": "2a775921812cc1621a104c29adc2a72d0d243b9d",
+   "title": "Modern PHP",
+   "about": "Writes strictly typed PHP 8.3 or later, with PSR standards, PHPStan and tests.",
+   "by": "Jeff Allan",
+   "technologies": [
+    "php"
+   ],
+   "topics": [
+    "build"
+   ],
+   "stars": 12000,
+   "license": "MIT",
+   "scripts": 0,
+   "updated": "2026-12-20",
+   "checked": "2026-12-30",
+   "files": 6,
+   "inRepo": 71,
+   "note": "Its examples lean on Laravel and Symfony, and it asks for PHPStan level 9. For a Laravel project, prefer Laravel best practices."
   },
   {
    "id": "catalog:vercel-labs/agent-skills/skills/react-best-practices",
@@ -1954,6 +2098,30 @@
    "inRepo": 1
   },
   {
+   "id": "catalog:Jeffallan/claude-skills/plugin/skills/kotlin-specialist",
+   "source": "catalog",
+   "repo": "Jeffallan/claude-skills",
+   "path": "plugin/skills/kotlin-specialist",
+   "sha": "2a775921812cc1621a104c29adc2a72d0d243b9d",
+   "title": "Kotlin specialist",
+   "about": "Writes idiomatic Kotlin: coroutines, Flow, null safety, Compose, Multiplatform and Ktor.",
+   "by": "Jeff Allan",
+   "technologies": [
+    "kotlin"
+   ],
+   "topics": [
+    "build"
+   ],
+   "stars": 12000,
+   "license": "MIT",
+   "scripts": 0,
+   "updated": "2026-12-20",
+   "checked": "2026-12-30",
+   "files": 6,
+   "inRepo": 71,
+   "note": "Asks for detekt and ktlint. If the project does not use them, say so in the agent's instructions."
+  },
+  {
    "id": "catalog:android/skills/testing/testing-setup",
    "source": "catalog",
    "repo": "android/skills",
@@ -1974,6 +2142,32 @@
    "updated": "2026-12-24",
    "files": 5,
    "inRepo": 46
+  },
+  {
+   "id": "catalog:android/skills/devtools/android-cli",
+   "source": "catalog",
+   "repo": "android/skills",
+   "path": "devtools/android-cli",
+   "sha": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+   "title": "Android CLI and Journeys",
+   "about": "Runs Google's Journeys, tests written in plain sentences, on an Android device or emulator. Also creates and runs apps.",
+   "by": "Android",
+   "technologies": [
+    "kotlin"
+   ],
+   "topics": [
+    "testing",
+    "build"
+   ],
+   "stars": 10200,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "label": "Android Journeys",
+   "updated": "2026-12-24",
+   "checked": "2026-12-30",
+   "files": 1,
+   "inRepo": 46,
+   "note": "If the android command is missing, it tells the agent to install it from Google with a script from the internet. Install it yourself first."
   },
   {
    "id": "catalog:android/skills/jetpack-compose/jetpack-compose-performance",
@@ -2132,6 +2326,31 @@
    "updated": "2026-12-23",
    "files": 1,
    "inRepo": 45
+  },
+  {
+   "id": "catalog:vintasoftware/django-ai-plugins/skills/django-expert",
+   "source": "catalog",
+   "repo": "vintasoftware/django-ai-plugins",
+   "path": "skills/django-expert",
+   "sha": "b8af2688d994747666e6a793d441365807d6772f",
+   "title": "Django expert",
+   "about": "Builds Django models, views and REST APIs, with fast queries, safe defaults and tests.",
+   "by": "Vinta Software",
+   "technologies": [
+    "django",
+    "python"
+   ],
+   "topics": [
+    "build",
+    "database"
+   ],
+   "stars": 172,
+   "license": "MIT",
+   "scripts": 0,
+   "updated": "2026-07-23",
+   "checked": "2026-12-30",
+   "files": 10,
+   "inRepo": 10
   },
   {
    "id": "catalog:decebals/claude-code-java/skills/spring-boot-patterns",
@@ -2390,6 +2609,55 @@
    "files": 4,
    "inRepo": 9,
    "note": "Tells the agent to add a link to the author's blog to its first answer."
+  },
+  {
+   "id": "catalog:lucianghinda/superpowers-ruby/skills/ruby",
+   "source": "catalog",
+   "repo": "lucianghinda/superpowers-ruby",
+   "path": "skills/ruby",
+   "sha": "1824de0d63c9a153467f84aa7c27f285dc922217",
+   "title": "Ruby",
+   "about": "Idiomatic Ruby 3 without Rails: errors, pattern matching, value objects and fast code.",
+   "by": "Lucian Ghinda",
+   "technologies": [
+    "ruby"
+   ],
+   "topics": [
+    "build",
+    "review"
+   ],
+   "stars": null,
+   "license": "MIT",
+   "scripts": 0,
+   "updated": "2026-11-12",
+   "checked": "2026-12-30",
+   "files": 6,
+   "inRepo": 35,
+   "note": "Refers to other skills from the same author, for Rails and for tests."
+  },
+  {
+   "id": "catalog:georgeguimaraes/elixir-agent-tools/plugins/elixir-dev/skills/elixir",
+   "source": "catalog",
+   "repo": "georgeguimaraes/elixir-agent-tools",
+   "path": "plugins/elixir-dev/skills/elixir",
+   "sha": "e944fed864979db53f119ebb2e7ea63080fa7635",
+   "title": "Elixir",
+   "about": "Short rules for idiomatic Elixir, and for when a process is really needed. Ends with the project's own checks.",
+   "by": "George Guimarães",
+   "technologies": [
+    "elixir"
+   ],
+   "topics": [
+    "build"
+   ],
+   "stars": 193,
+   "license": "Apache-2.0",
+   "scripts": 0,
+   "updated": "2026-12-25",
+   "checked": "2026-12-30",
+   "files": 1,
+   "inRepo": 5,
+   "note": "Leaves Phoenix, Ecto and OTP to other skills of the same author."
   },
   {
    "id": "catalog:stripe/ai/skills/stripe-best-practices",

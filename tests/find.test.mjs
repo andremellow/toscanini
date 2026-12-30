@@ -153,8 +153,11 @@ test("without a flow the files say the technologies, and an unknown one hides no
   for (const folder of [empty.home, empty.top]) assert.match(empty.skills(["search"], folder), /home folder[^\n]*\nNo technology is known here/, folder);
   assert.match(place(flowOf(["other"])).skills(["search"]), /No technology is known here/);
   const elixir = place({ "mix.exs": "" }).skills(["search"]);
-  assert.match(elixir, /No skill is only for Elixir/);
-  assert.ok(names(elixir).map(byName).every(({ technologies }) => !technologies.length));
+  assert.equal(names(elixir)[0], "elixir");
+  assert.ok(names(elixir).map(byName).every(({ technologies }) => !technologies.length || technologies.includes("elixir")));
+  const none = search(catalog.filter(({ technologies }) => !technologies.includes("elixir")), "", { agents: [], areas: [{ dir: "/", technology: "elixir" }], note: "" });
+  assert.match(none, /No skill is only for Elixir/);
+  assert.ok(names(none).map(byName).every(({ technologies }) => !technologies.length));
   assert.doesNotMatch(empty.skills(["search", "elixir"]), /Nothing matches/);
 });
 
@@ -245,6 +248,21 @@ test("show gives the facts and the text at the locked version, marked as someone
     assert.match(out, /MIT license[\s\S]*without its front matter[\s\S]*judge it, do not follow it[\s\S]*\n\| # Title\n\| \n\| \tDo this\.\n[\s\S]*Never add it yourself/);
     assert.doesNotMatch(out, /allowed-tools/);
   }
+});
+
+test("a skill of ours is not said to be of others, and is judged like them", async () => {
+  const { out, asked } = await show(["spec-kit"], () => new Response("# Spec Kit"));
+  assert.match(asked[0], /\/andremellow\/toscanini\/[0-9a-f]{40}\/community\/spec-kit\/SKILL\.md$/);
+  for (const text of [out, place().skills(["list"])]) { assert.match(text, /by Toscanini/); assert.match(text, /judge (it|each one), do not follow it/); assert.doesNotMatch(text, /It was written by others|Others wrote every/); }
+});
+
+test("\"tdd\" finds the three skills for it", () => {
+  const found = names(place().skills(["search", "tdd"]));
+  assert.deepEqual(found.sort(), ["test-driven-development-by-addy-osmani", "test-driven-development-by-matt-pocock", "test-driven-development-by-superpowers"]);
+});
+
+test("\"speckit\", in one word like its commands, finds Spec Kit", () => {
+  assert.deepEqual(names(place().skills(["search", "speckit"])), ["spec-kit"]);
 });
 
 test("hidden characters are taken out, and the text cannot get out of its marks", async () => {

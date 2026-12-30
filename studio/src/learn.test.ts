@@ -1,14 +1,15 @@
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import starter from "../data/default-flow.json";
-import type { Decision, PastTaskDetail, State, Suggestion, Visit } from "./api";
+import type { Decision, PastTask, PastTaskDetail, State, Suggestion, Visit } from "./api";
 import { applyChanges, asMember, clashes, diff, dressProject, findAgent, follow, patchAgent, removeAgent, type Flow, type Member, type Project, type SavedFlow } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 /** There is no browser here. `given` is what the server would have answered, for the states that start as null or as an empty list, in their
-    order. `play` keeps the state of one component between its drawings, so a test can press its buttons. */
-const given = { nulls: [] as unknown[], lists: [] as unknown[] }, play = { on: false, at: 0, kept: [] as unknown[] };
+    order. `play` keeps the state of one component between its drawings, so a test can press its buttons. `due` has the effects of the last
+    drawing that must run, and `asked` counts how often the component asked to be drawn again. */
+const given = { nulls: [] as unknown[], lists: [] as unknown[] }, play = { on: false, at: 0, kept: [] as unknown[], due: [] as (() => void)[], asked: 0 };
 vi.mock("react", async (original) => {
   const real = await original<typeof import("react")>();
   const kept = (first: unknown) => { const at = play.at++; if (!(at in play.kept)) play.kept[at] = first; return at; };
@@ -16,20 +17,26 @@ vi.mock("react", async (original) => {
     ...real,
     useSyncExternalStore: (hear: () => () => void, read: () => unknown) => real.useSyncExternalStore(hear, read, read),
     useRef: (first: unknown) => { if (!play.on) return real.useRef(first); const at = kept({ current: first }); return play.kept[at]; },
+    useEffect: (run: () => void | (() => void), needs: unknown[]) => {
+      if (!play.on) return real.useEffect(run, needs);
+      const at = kept(null), last = play.kept[at] as { needs: unknown[]; stop: void | (() => void) } | null;
+      if (last && needs.every((need, one) => Object.is(need, last.needs[one]))) return;
+      play.due.push(() => { last?.stop?.(); play.kept[at] = { needs, stop: run() }; });
+    },
     useState: (first: unknown) => {
-      if (play.on) { const at = kept(typeof first === "function" ? first() : first); return [play.kept[at], (next: unknown) => { play.kept[at] = typeof next === "function" ? next(play.kept[at]) : next; }]; }
+      if (play.on) { const at = kept(typeof first === "function" ? first() : first); return [play.kept[at], (next: unknown) => { play.asked += 1; play.kept[at] = typeof next === "function" ? next(play.kept[at]) : next; }]; }
       const seed = first === null ? given.nulls : Array.isArray(first) && !first.length ? given.lists : [];
       return real.useState(seed.length ? seed.shift() : first);
     },
   };
 });
 const { createLook, decided, decideInOrder, Learn, learner, One, ToDecide, whatToLearn } = await import("./Learn");
-const { History } = await import("./History");
-beforeEach(() => { Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [] }); });
+const { History, Row } = await import("./History");
+beforeEach(() => { Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [], due: [], asked: 0 }); });
 
 const flow = starter as unknown as Flow, NONE = { agents: {}, added: [] };
 const visit = (verdict: "approve" | "reject"): Visit => ({ step: "review", state: "passed", worked: 0, waited: 0, out: [], answers: [], agents: [{ id: "code-review", verdict, accepted: false, seen: true, text: "", took: 0 }] });
-const detail = (more: Partial<PastTaskDetail> = {}): PastTaskDetail => ({ id: "t-1", project: "shop", title: "Login", type: "", status: "finished", started: "2026-12-28", finished: "2026-12-28", marks: [], flow, visits: [visit("reject")], notes: [], reason: "", learn: "ask", ...more });
+const detail = (more: Partial<PastTaskDetail> = {}): PastTaskDetail => ({ id: "t-1", project: "shop", title: "Login", type: "", status: "finished", started: "2026-12-28", finished: "2026-12-28", marks: [], flow, visits: [visit("reject")], notes: [], reason: "", links: [], learn: "ask", ...more });
 const item = (id: string, more: Partial<Suggestion> = {}): Suggestion => ({ id, project: "shop", task: "t-1", title: "Login", agent: "code-review", name: "Code review", face: "cat", color: "#112233", text: `Lesson ${id}`, why: "It happened", at: "2026-12-28", state: "waiting", used: "", now: null, problem: false, ...more });
 const project = (more: Partial<Project> = {}): Project => ({ id: "shop", rev: 1, name: "Shop", path: "", areas: [], types: null, flow: "f", base: flow, changes: NONE, ...more });
 const state = (more: Partial<State> = {}) => ({ projects: [project()], flows: [] as SavedFlow[], members: [] as Member[], sync: { on: false, changed: 0, problem: "", retry: false }, ...more }) as State;
@@ -132,7 +139,7 @@ describe("what to learn from a task", () => {
     expect(draw(team)).toMatch(/Code review now Ana Lesson a/);
   });
   it("says that the words of a problem go with its texts, before they are accepted", () => {
-    const draw = (more: Partial<Suggestion>) => text(renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", more)] }))), said = /also part of the texts of the problem that got through\. They go to your account only when you turned on titles and texts/;
+    const draw = (more: Partial<Suggestion>) => text(renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", more)] }))), said = /also part of the texts of the problem that got through\. They go to your account only when you turned on titles, links and texts/;
     expect(draw({ problem: true })).toMatch(said);
     expect(draw({})).not.toMatch(said); expect(draw({ problem: true, state: "discarded" })).not.toMatch(said);
   });
@@ -244,5 +251,86 @@ describe("in History", () => {
     const refused = after(async () => { throw new Error("409"); }).catch(({ message }) => message); await new Promise((done) => setTimeout(done)); answers[3]("fresh"); expect(await refused).toBe("409");
     const first = look(), second = look(); answers[5]("new"); await second; answers[4]("old"); await first; expect(shown).toEqual(["used", "fresh", "new"]);
     const last = look(); answers[6]("x"); await last; expect(failed).toEqual(["x"]);
+  });
+});
+
+describe("what runs now, in History", () => {
+  const at = Date.parse("2026-12-29T20:00:00.000Z"), MINUTE = 60_000, ago = (minutes: number) => new Date(at - minutes * MINUTE).toISOString();
+  // As the server sends them: the newest start first. What runs started before the one that is over.
+  const over: PastTask = { id: "over", project: "shop", title: "Logout", type: "", status: "finished", started: ago(30), finished: ago(10), marks: ["passed"] };
+  const runs = (id: string, title: string, news: number, more: Partial<PastTask> = {}): PastTask => ({ id, project: "shop", title, type: "", status: "open", started: ago(120), finished: null, marks: ["open"], now: { step: "Build", number: 3, of: 6, who: ["Developer"], news: ago(news), place: "elsewhere" }, ...more });
+  const login = runs("login", "Login", 4), search = runs("search", "Search", 1), ended: PastTask = { ...login, status: "finished", finished: ago(0), now: undefined };
+  const props = (task = "eval", web = false, go: (hash: string) => void = () => {}) => ({ state: state({ web }), project: "all", task, go, reload: async () => {}, decide: onDecide });
+  const draw = (tasks: PastTask[], web = false) => { Object.assign(given, { nulls: [tasks], lists: [] }); return renderToStaticMarkup(createElement(History, props("eval", web))); };
+  const headings = (html: string) => [...html.matchAll(/<h2 id="(\w+)">([^<]+)<\/h2><ul aria-labelledby="(\w+)">(.*?)<\/ul>/g)].map(([, id, words, by, list]) => [id, words, by, [...list.matchAll(/data-task="([^"]+)"/g)].map(([, task]) => task)]);
+  beforeEach(() => { vi.useFakeTimers({ now: at }); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); });
+
+  it("has its own list over the others, and each task is only in one of them", () => {
+    expect(headings(draw([over, login, search]))).toEqual([["running", "Running now", "running", ["shop.search", "shop.login"]], ["earlier", "Earlier", "earlier", ["shop.over"]]]);
+    expect(headings(draw([login]))).toEqual([["running", "Running now", "running", ["shop.login"]]]); expect(draw([login])).not.toContain("Earlier");
+    const quiet = draw([over]); expect(quiet).toContain('data-task="shop.over"'); expect(quiet).not.toMatch(/Running now|Earlier|aria-labelledby/);
+  });
+  it("says there how each one is, its step and its place as this side sees it", () => {
+    const top = (web: boolean) => text(draw([over, login], web).match(/<ul aria-labelledby="running">.*?<\/ul>/)?.[0] ?? "");
+    expect(top(false)).toBe(" Login Working Step 3 of 6, Build , with Developer Shop, on another computer started 2 h ago, last news 4 min ago ");
+    expect(top(true)).toContain("Shop, on a computer started");
+  });
+
+  /** The page as it lives in a browser: it asks the server, its effects run after each drawing, and it is drawn again. */
+  function live(tasks: PastTask[], task: string, web = false) {
+    const server = { tasks }, went: string[] = [], page = { hidden: false, body: {}, activeElement: {} as unknown }, opened: string[] = [];
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ tasks: server.tasks, misses: [], shared: 0, suggestions: [] }) }));
+    vi.stubGlobal("document", page); vi.stubGlobal("location", { replace: (hash: string) => went.push(hash) });
+    const view = props(task, web, (hash) => opened.push(hash));
+    const redraw = () => {
+      const parts: { type: unknown; props: Record<string, any> }[] = [], walk = (node: ReactNode) => { if (Array.isArray(node)) node.forEach(walk); else if (isValidElement<Record<string, any>>(node)) { parts.push(node); walk(node.props.children); } };
+      play.on = true; play.at = 0; try { walk(History(view)); } finally { play.on = false; }
+      return { parts, main: parts[0].props, aside: parts.find(({ type }) => type === "aside")!.props, rows: parts.filter(({ type }) => type === Row).map(({ props }) => props) };
+    };
+    const settle = () => { for (const run of play.due.splice(0)) run(); };
+    return { server, went, opened, page, redraw, settle, start: async () => { redraw(); settle(); await vi.advanceTimersByTimeAsync(0); return redraw(); } };
+  }
+  it("opens what runs, also when another task started later, and without one the newest", async () => {
+    const some = live([over, login, search], ""); await some.start(); some.settle(); expect(some.went).toEqual(["#/history/all/shop.search"]);
+    Object.assign(play, { at: 0, kept: [], due: [] });
+    const none = live([over, ended], ""); await none.start(); none.settle(); expect(none.went).toEqual(["#/history/all/shop.over"]);
+  });
+  it("gets old by itself once a minute where nothing arrives, and only while something runs", async () => {
+    const web = live([over, runs("login", "Login", 60)], "eval", true); await web.start(); web.settle();
+    const before = play.asked; await vi.advanceTimersByTimeAsync(MINUTE - 1); expect(play.asked).toBe(before);
+    await vi.advanceTimersByTimeAsync(1); expect(play.asked).toBe(before + 1);
+    expect(text(renderToStaticMarkup(createElement(Row, web.redraw().rows[0] as Parameters<typeof Row>[0])))).toContain("No recent news");
+    // The next drawing is not a new clock, so the minutes go on.
+    web.settle(); await vi.advanceTimersByTimeAsync(MINUTE); expect(play.asked).toBe(before + 2);
+    // It ended, and the web hears of it: `changed` moves.
+    play.kept[0] = [over, ended]; web.redraw(); web.settle(); expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps the keyboard on a task that ends, and takes it from nowhere else", async () => {
+    const focused = async (act: (page: ReturnType<typeof live>["page"], aside: Record<string, any>) => void) => {
+      Object.assign(play, { at: 0, kept: [], due: [] });
+      const one = live([over, login, search], "eval"), { main, aside } = await one.start(), found: unknown[] = []; one.settle();
+      main.ref.current = { querySelector: (which: string) => ({ focus: (how: unknown) => found.push([which, how]) }) };
+      aside.onFocus({ target: { dataset: { task: "shop.login" } } }); act(one.page, aside);
+      // The next answer, five seconds later, says that it is over.
+      one.server.tasks = [over, ended, search]; await vi.advanceTimersByTimeAsync(5000); const { rows } = one.redraw(); one.settle();
+      expect(rows.map(({ item, top }) => [item.id, top])).toEqual([["search", true], ["over", false], ["login", false]]);
+      return found;
+    };
+    // The button is gone, so the keyboard is nowhere.
+    expect(await focused((page) => { page.activeElement = page.body; })).toEqual([['[data-task="shop.login"]', { preventScroll: true }]]);
+    expect(await focused(() => {})).toEqual([]);
+    expect(await focused((page, aside) => { aside.onBlur(); page.activeElement = page.body; })).toEqual([]);
+    expect(await focused((page, aside) => { aside.onFocus({ target: { dataset: {} } }); page.activeElement = page.body; })).toEqual([]);
+  });
+  it("goes to what was opened when it is under the list, and stays when it is beside it", async () => {
+    const one = live([over, login], "eval"), { main, rows, parts } = await one.start(), scrolled: unknown[] = [];
+    const overAll = parts.find(({ props }) => props.className === "past over-all")!.props;
+    const press = async (act: () => void, top: number) => {
+      scrolled.length = 0; main.ref.current = { children: [{ getBoundingClientRect: () => ({ bottom: 900 }) }, { getBoundingClientRect: () => ({ top }), scrollIntoView: (how: unknown) => scrolled.push(how) }] };
+      act(); await vi.advanceTimersByTimeAsync(50); return [...scrolled];
+    };
+    for (const act of [rows[0].onOpen, rows[1].onOpen, overAll.onClick]) { expect(await press(act, 900)).toEqual([{ block: "start" }]); expect(await press(act, 80)).toEqual([]); }
+    expect(one.opened).toEqual(["#/history/all/shop.login", "#/history/all/shop.login", "#/history/all/shop.over", "#/history/all/shop.over"]);
   });
 });

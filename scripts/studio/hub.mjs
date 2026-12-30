@@ -192,6 +192,7 @@ export function createHub(drive, { mostThings = MOST_THINGS, mostBytes = MOST_BY
             if (!saved) list = list.filter((other) => other !== entry);
           }
           if (words[at]) continue;
+          // Its length tells that a key made it, as a computer uses a shorter one (`ranIn` in store.mjs).
           const id = saved ? entry.id : `${kind}-${randomBytes(6).toString("hex")}`, item = counting.put({ kind, id, body: saved ? withMark(saved.body, body) : body }, saved), to = thing(account, { kind, id });
           if (!item) { words[at] = "later"; continue; }
           const next = { kind, name, id, seq: item.seq, date };

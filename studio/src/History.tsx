@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Decision, type Suggestion, type AgentOver, type Miss, type PastTask, type PastTaskDetail, type State, type TaskStatus, type Visit } from "./api";
+import { api, type Decision, type Suggestion, type AgentOver, type Miss, type Now, type PastTask, type PastTaskDetail, type State, type TaskStatus, type Visit } from "./api";
 import { Canvas, type Ran } from "./Canvas";
 import { createLook, Learn, ToDecide } from "./Learn";
 import { findAgent, listed, type Flow } from "./model";
 import { ago } from "./Projects";
 import { Face, Icon, messageOf, Problem, pageScale, usePhone } from "./ui";
 
-const STATUS: Record<TaskStatus, string> = { open: "Open", waiting: "Waiting for you", finished: "Finished", cancelled: "Cancelled" };
 const nothing = () => {}, capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const long = (ms: number) => { const seconds = Math.round(ms / 1000), minutes = Math.round(seconds / 60); return seconds < 60 ? `${seconds} s` : minutes < 60 ? `${minutes} min` : minutes < 2880 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}` : `${Math.round(minutes / 1440)} days`; };
 const times = (count: number) => (count === 1 ? "once" : count === 2 ? "twice" : `${count} times`);
@@ -17,7 +16,7 @@ const ELSEWHERE = "are on the computer that sent this";
 const stepName = (flow: Flow, id?: string) => flow.steps.find((step) => step.id === id)?.name ?? "a step that is gone";
 
 /** The times something happened. A step where nobody ran is only passed by. */
-export const stops = (visits: Visit[]) => visits.filter((visit) => visit.agents.length || visit.answers.length || visit.question || visit.waited || visit.state === "open" || visit.state === "cancelled");
+export const stops = (visits: Visit[]) => visits.filter((visit) => visit.agents.length || visit.answers.length || visit.waited || visit.state === "open" || visit.state === "waiting" || visit.state === "cancelled");
 /** The task moves to the right. Each time it goes back, a new row starts under the last one. */
 export function placeVisits(flow: Flow, visits: Visit[]) {
   let row = 0;
@@ -55,6 +54,7 @@ export function outcome(flow: Flow, visit: Visit, next: Visit | undefined, finis
   const by = visit.answers.at(-1), who = by && capital(whoSaid(by));
   if (visit.state === "back") return by && by.go !== "on" ? (visit.to === visit.step ? (who ? `${who} asked for ${name} again` : `${name} was asked for again`) : `${who || "It was"} sent${who ? " it" : ""} back to ${stepName(flow, visit.to)}`) : `${visit.checked ? `The check after ${name} failed and` : against || name} sent it back to ${stepName(flow, visit.to)}`;
   if (visit.state === "waiting" && visit.checked) return `A check in ${name} waits for you`;
+  if (visit.state === "waiting" && !visit.question) return `It is in ${name} and waits for your answer`;
   if (visit.state === "waiting") return visit.question === "approval" ? `${name} is done and waits for your OK` : `${against || name} rejected it, and it waits for you`;
   if (visit.state === "cancelled") return `It was stopped in ${name}`;
   if (visit.state === "open") return `It is in ${name} now`;
@@ -83,6 +83,47 @@ export function findTask<T extends Pick<PastTask, "project" | "id">>(tasks: T[],
   const began = (key: string) => key.match(/^(.+\.\d{8}-\d{6})-/)?.[1], start = began(address), alike = start ? tasks.filter((task) => began(keyOf(task)) === start) : [];
   return tasks.find((task) => keyOf(task) === address) ?? (alike.length === 1 ? alike[0] : undefined);
 }
+const HOUR = 3_600_000;
+/** Not over, with news in the last 24 hours, and in a place where it can go on. */
+const runsNow = ({ status, now }: Pick<PastTask, "status" | "now">, at: number) => isLive({ status }) && !!now?.place && at - Date.parse(now.news) <= 24 * HOUR;
+/** The list in two: what runs now, with the newest news first, and the others in the order they came. */
+export function apart(tasks: PastTask[], at: number) {
+  const newsOf = (task: PastTask) => Date.parse(task.now!.news);
+  return { running: tasks.filter((task) => runsNow(task, at)).sort((a, b) => newsOf(b) - newsOf(a)), earlier: tasks.filter((task) => !runsNow(task, at)) };
+}
+/** How a task is, in the words and the color it has everywhere. */
+export function standing(task: Pick<PastTask, "status" | "now">, at: number): { word: string; tone: string } {
+  const { status, now } = task;
+  if (!isLive(task)) return status === "finished" ? { word: "Finished", tone: "finished" } : { word: "Cancelled", tone: "cancelled" };
+  const runs = runsNow(task, at);
+  if (status === "waiting") return { word: "Waiting for you", tone: runs ? "waiting" : "still" };
+  return !runs ? { word: "Not finished", tone: "still" } : at - Date.parse(now!.news) > HOUR ? { word: "No recent news", tone: "still" } : { word: "Working", tone: "open" };
+}
+/** On the web there is no "this computer", so no other one either. */
+export function placeName(place: Now["place"], web: boolean) {
+  const computer = web ? "on a computer" : "on another computer";
+  return { here: "on this computer", elsewhere: computer, cloud: "in the cloud", unknown: `${computer} or in the cloud`, "": "" }[place];
+}
+/** One task in the list. On `top` it says what it does now, and below how it went. */
+export function Row({ item, home, web, top, at, chosen, misses, toDecide, onOpen }: { item: PastTask; home: string; web: boolean; top: boolean; at: number; chosen: boolean; misses: Miss[]; toDecide: number; onOpen: () => void }) {
+  const { now } = item, { word, tone } = standing(item, at), backs = item.marks.filter((mark) => mark === "back").length;
+  return (
+    <li><button type="button" className={top ? `past now ${tone}` : "past"} data-task={keyOf(item)} aria-pressed={chosen} onClick={onOpen}>
+      <strong>{titleOf(item)}</strong>
+      {top && now ? <>
+        <span className={`status ${tone}`}>{word}</span>
+        {now.number > 0 && <span>Step {now.number} of {now.of}, <b>{now.step}</b>{now.who.length > 0 && `, with ${listed(now.who)}`}</span>}
+        <span className="quiet">{home}, {placeName(now.place, web)}</span>
+        <span className="quiet">started {ago(item.started)}, last news {ago(now.news)}</span>
+      </> : <>
+        <span className="quiet">{home}, {ago(item.started)}</span>
+        <span className="marks"><span aria-hidden="true">{item.marks.map((mark, at) => <i key={at} className={mark} />)}</span><span className={backs && !isLive(item) ? "came-back" : "quiet"}>{isLive(item) ? `${word}${now ? `, last news ${ago(now.news)}` : ""}` : item.status === "cancelled" ? word : backs ? `back ${times(backs)}` : "straight through"}</span></span>
+      </>}
+      {misses.map((miss) => <span key={miss.id} className="got-through"><b>{miss.level}</b> got through</span>)}
+      {toDecide > 0 && <span className="to-decide">{toDecide} to decide</span>}
+    </button></li>
+  );
+}
 export function History({ state, project, task, go, reload, decide }: { state: State; project: string; task: string; go: (hash: string) => void; reload: () => Promise<void>; decide: (id: string, decision: Decision) => Promise<void> }) {
   const [tasks, setTasks] = useState<PastTask[] | null>(null);
   const [misses, setMisses] = useState<Miss[]>([]);
@@ -100,29 +141,32 @@ export function History({ state, project, task, go, reload, decide }: { state: S
     const timer = setInterval(again, 5000);
     return () => clearInterval(timer);
   }, [web, changed]);
-  const all = !project || project === "all", mine = (tasks ?? []).filter((item) => all || item.project === project), open = findTask(mine, task), newest = mine[0] && keyOf(mine[0]);
+  const all = !project || project === "all", mine = (tasks ?? []).filter((item) => all || item.project === project), open = findTask(mine, task), at = Date.now(), { running, earlier } = apart(mine, at), first = running[0] ?? mine[0], newest = first && keyOf(first);
   const through = misses.filter((miss) => all || miss.project === project), of = (item: PastTask) => misses.filter((miss) => miss.run === item.id && miss.project === item.project), overview = task === "eval";
   const mineToo = suggestions.filter((item) => all || item.project === project), learn = { state, onDecide: choose }, toDecide = (item: PastTask) => suggestions.filter((one) => one.state === "waiting" && one.task === item.id && one.project === item.project).length;
+  const page = useRef<HTMLElement>(null);
+  // What runs gets old while nothing arrives, as on the web, so it is drawn again.
+  const [, draw] = useState(0), runs = running.length > 0;
+  useEffect(() => { if (!runs) return; const timer = setInterval(() => draw((turn) => turn + 1), 60_000); return () => clearInterval(timer); }, [runs]);
+  // A task that ends moves down the list, to another button. The keyboard goes with it. React tells no blur of a button that is gone.
+  const held = useRef(""), order = running.map(keyOf).join(" ");
+  useEffect(() => { if (held.current && document.activeElement === document.body) page.current?.querySelector<HTMLElement>(`[data-task="${held.current}"]`)?.focus({ preventScroll: true }); }, [order]);
   // The task on screen goes in the address, so one that starts later does not take its place.
   useEffect(() => { if (!task && newest) location.replace(`#/history/${project || "all"}/${newest}`); }, [task, newest, project]);
-  // On a phone what was chosen is under the whole list, so the page goes there.
-  const phone = usePhone(), page = useRef<HTMLElement>(null), show = () => { if (phone) setTimeout(() => page.current?.querySelector(":scope > section")?.scrollIntoView({ block: "start" }), 50); };
+  // On a small screen what was chosen is under the whole list, so the page goes there.
+  const show = () => setTimeout(() => { const [list, opened] = page.current?.children ?? []; if (opened && opened.getBoundingClientRect().top >= list.getBoundingClientRect().bottom) opened.scrollIntoView({ block: "start" }); }, 50);
+  const row = (item: PastTask, top: boolean) => <Row key={keyOf(item)} item={item} home={state.projects.find((other) => other.id === item.project)?.name ?? ""} web={!!web} top={top} at={at} chosen={item === open} misses={of(item)} toDecide={toDecide(item)} onOpen={() => { go(`#/history/${all ? "all" : project}/${keyOf(item)}`); show(); }} />;
   return (
     <main className="page history" ref={page}>
-      <aside>
+      <aside onFocus={({ target }) => { held.current = target.dataset.task ?? ""; }} onBlur={() => { held.current = ""; }}>
         <h1>History</h1>
         <select aria-label="Which project" value={all ? "all" : project} onChange={(event) => go(`#/history/${event.target.value}`)}><option value="all">All projects</option>{state.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         <Problem>{problem}</Problem>
+        {runs && <><h2 id="running">Running now</h2><ul aria-labelledby="running">{running.map((item) => row(item, true))}</ul></>}
         <Texts key={all ? "all" : project} state={state} project={all ? "" : project} shared={shared} done={async () => { await after(async () => {}); await reload(); }} />
         {(!!mine.length || mineToo.some((item) => item.state === "waiting")) && <a className="past over-all" href={`#/history/${all ? "all" : project}/eval`} onClick={show} aria-current={overview ? "page" : undefined}><strong>Eval</strong><span className={through.length ? "came-back" : "quiet"}>{through.length ? `${through.length} got through` : "nothing got through"}</span></a>}
-        <ul>{mine.map((item) => { const backs = item.marks.filter((mark) => mark === "back").length; return (
-          <li key={keyOf(item)}><button type="button" className="past" aria-pressed={item === open} onClick={() => { go(`#/history/${all ? "all" : project}/${keyOf(item)}`); show(); }}>
-            <strong>{titleOf(item)}</strong>
-            <span className="quiet">{state.projects.find((other) => other.id === item.project)?.name}, {ago(item.started)}</span>
-            <span className="marks"><span aria-hidden="true">{item.marks.map((mark, at) => <i key={at} className={mark} />)}</span><span className={backs ? "came-back" : "quiet"}>{item.status !== "finished" ? STATUS[item.status] : backs ? `back ${times(backs)}` : "straight through"}</span></span>
-            {of(item).map((miss) => <span key={miss.id} className="got-through"><b>{miss.level}</b> got through</span>)}
-            {toDecide(item) > 0 && <span className="to-decide">{toDecide(item)} to decide</span>}
-          </button></li>); })}</ul>
+        {runs && !!earlier.length && <h2 id="earlier">Earlier</h2>}
+        {!!earlier.length && <ul aria-labelledby={runs ? "earlier" : undefined}>{earlier.map((item) => row(item, false))}</ul>}
         {tasks && !mine.length && <Empty state={state} />}
       </aside>
       {overview ? <Eval project={all ? "" : project} misses={through} poll={!web} changed={changed} learn={<ToDecide key={project} {...learn} all={mineToo} tasks={mine} />} /> : open ? <Past key={keyOf(open)} task={open} misses={of(open)} poll={!web} changed={changed} state={state} learn={(detail) => <Learn {...learn} detail={detail} all={suggestions} />} /> : <section>{task && tasks && <p className="quiet">This task is not kept anymore. Choose another one.</p>}</section>}
@@ -143,25 +187,25 @@ export function Empty({ state: { web, sync } }: { state: Pick<State, "web" | "sy
 /** For whoever was connected before Toscanini asked. */
 export function TextsNotice({ state: { web, sync }, choose }: { state: Pick<State, "web" | "sync">; choose: (on: boolean) => void }) {
   if (web || !sync.on || sync.told) return null;
-  return <div className="bar" role="status"><span>The history of your tasks goes to your account: verdicts, times, tokens, and the names of the flow and its agents. Titles and what you and the agents wrote stay on this computer. {RISK} In History you can choose only one project.</span><button type="button" className="outline" onClick={() => choose(false)}>Keep the texts here</button><button type="button" className="outline" onClick={() => choose(true)}>Send them too</button></div>;
+  return <div className="bar" role="status"><span>The history of your tasks goes to your account: verdicts, times, tokens, and the names of the flow and its agents. Titles, links and what you and the agents wrote stay on this computer. {RISK} In History you can choose only one project.</span><button type="button" className="outline" onClick={() => choose(false)}>Keep the texts here</button><button type="button" className="outline" onClick={() => choose(true)}>Send them too</button></div>;
 }
-/** Whether titles and texts go to the account, of the project chosen above or, without one, of all. Only the person says so, on the computer
+/** Whether titles, links and texts go to the account, of the project chosen above or, without one, of all. Only the person says so, on the computer
     where the tasks run. On the web they can be taken out, and that is for all. */
 export function Texts({ state: { web, sync, projects }, project, shared, done }: { state: Pick<State, "web" | "sync" | "projects">; project: string; shared: number; done: () => Promise<void> }) {
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), head = useRef<HTMLElement>(null), gone = web && !shared;
   const one = projects.find(({ id }) => id === project), chosen = projects.filter(({ id }) => sync.textsOf?.includes(id)), own = one ? chosen.includes(one) : !!sync.texts;
   // Nothing is disabled while it saves, so the keyboard stays where it was.
   const say = async (on: boolean) => { if (busy) return; setBusy(true); setProblem(""); try { await api.texts(on, web ? undefined : one?.id); await done(); if (web) head.current?.focus(); } catch (error) { setProblem(messageOf(error)); } setBusy(false); };
-  if (!web && !sync.on) return <p className="quiet">Kept on this computer. With toscanini login, verdicts, times and tokens also go to the web and to your other computers. Titles and texts stay here until you say so.</p>;
+  if (!web && !sync.on) return <p className="quiet">Kept on this computer. With toscanini login, verdicts, times and tokens also go to the web and to your other computers. Titles, links and texts stay here until you say so.</p>;
   // A project that is gone must not get the switch for all.
   if (!web && project && !one) return null;
   const some = one ? one.name : chosen.length > 2 ? `${chosen.length} projects` : listed(chosen.map(({ name }) => name));
   return (
     <details className="texts">
       <summary ref={head}>{web ? (gone ? "Texts are not in your account" : "Some texts are in your account") : sync.texts ? `Texts ${one ? "of all projects " : ""}go to your account` : one ? own ? `Texts of ${some} go to your account` : `Texts of what runs here in ${some} stay on this computer` : some ? `Texts of ${some} go to your account` : "Texts of what runs here stay on this computer"}</summary>
-      {!web && (one && sync.texts ? <p>To choose one by one, turn this off in All projects first.</p> : <label className="switch"><input type="checkbox" role="switch" aria-busy={busy} checked={own} onChange={(event) => say(event.target.checked)} />{`Send titles and texts of ${one ? one.name : "all projects"} too`}</label>)}
+      {!web && (one && sync.texts ? <p>To choose one by one, turn this off in All projects first.</p> : <label className="switch"><input type="checkbox" role="switch" aria-busy={busy} checked={own} onChange={(event) => say(event.target.checked)} />{`Send titles, links and texts of ${one ? one.name : "all projects"} too`}</label>)}
       <span className="quiet" role="status">{busy && "Saving…"}</span>
-      <p className="quiet">{!web ? `Verdicts, times and tokens always go. ${RISK}` : gone ? "Verdicts, times and tokens come from your computers. Titles and texts stay there until you turn them on in History, in the Studio of that computer, for one project or for all." : "You turned them on in the Studio of a computer, for one project or for all. If you take them out, it is for every project: your computers stop sending them too, and keep their own."}</p>
+      <p className="quiet">{!web ? `Verdicts, times and tokens always go. ${RISK}` : gone ? "Verdicts, times and tokens come from your computers. Titles, links and texts stay there until you turn them on in History, in the Studio of that computer, for one project or for all." : "You turned them on in the Studio of a computer, for one project or for all. If you take them out, it is for every project: your computers stop sending them too, and keep their own."}</p>
       {web && !gone && <button type="button" className="outline" aria-busy={busy} onClick={() => say(false)}>Take the texts out of my account</button>}
       <Problem>{problem}</Problem>
     </details>
@@ -175,7 +219,7 @@ export function FlowName({ name, flows }: { name: string; flows: { name: string 
 }
 /** For a task without its texts: where they are, and how to read them here. */
 export function Elsewhere({ where }: { where: string }) {
-  return <p className="quiet elsewhere">{`The title and what everyone wrote are on the computer that sent this task: where it ran, or where it was added after it ran in the cloud. To read them here, open History in the Studio of that computer, choose ${where || "its project"}, and turn on its texts.`}</p>;
+  return <p className="quiet elsewhere">{`The title, the links and what everyone wrote are on the computer that sent this task: where it ran, or where it was added after it ran in the cloud. To read them here, open History in the Studio of that computer, choose ${where || "its project"}, and turn on its texts.`}</p>;
 }
 
 function Past({ task, state, misses, poll, changed, learn }: { task: PastTask; state: State; misses: Miss[]; poll: boolean; changed: number; learn: (detail: PastTaskDetail) => React.ReactNode }) {
@@ -199,10 +243,11 @@ const bring = (words: HTMLElement | null) => words?.scrollIntoView({ behavior: m
 export function Opened({ detail, state, misses, live, learn }: { detail: PastTaskDetail; state: Pick<State, "projects" | "flows">; misses: Miss[]; live: boolean; learn?: (detail: PastTaskDetail) => React.ReactNode }) {
   const [chosen, setChosen] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const [ran] = useState(live);
   const phone = usePhone(), drawing = useRef<HTMLDivElement>(null), said = useRef<HTMLDivElement>(null), where = state.projects.find(({ id }) => id === detail.project)?.name ?? "";
   const list = stops(detail.visits), first = list.findIndex((visit) => visit.state === "back");
-  // The first return is what most people come to see. Without one, it opens on the last step.
-  const picked = Math.min(chosen ?? (first < 0 ? list.length - 1 : first), list.length - 1), shown = over ?? picked;
+  // The first return is what most people come to see. Without one, it opens on the last step. So does a task that runs, and it stays there when it ends.
+  const picked = Math.min(chosen ?? (ran || first < 0 ? list.length - 1 : first), list.length - 1), shown = over ?? picked;
   // A long flow does not fit, so the drawing follows the part that is lit.
   useEffect(() => {
     const box = drawing.current, lit = [...(box?.querySelectorAll(".touched, .way") ?? [])].map((part) => part.getBoundingClientRect());
@@ -215,12 +260,13 @@ export function Opened({ detail, state, misses, live, learn }: { detail: PastTas
   const waited = visits.reduce((sum, visit) => sum + visit.waited, 0), total = (detail.finished ? Date.parse(detail.finished) : Date.now()) - Date.parse(detail.started);
   const caught = visits.reduce((sum, visit) => sum + visit.agents.filter((agent) => agent.verdict === "reject").length, 0), missed = misses.flatMap((miss) => miss.agents.map(({ id }) => id));
   const verdicts = visits.flatMap((visit) => visit.agents).filter((agent) => agent.verdict === "approve" || agent.verdict === "reject"), unseen = verdicts.filter((agent) => !agent.seen).length;
-  const visit = visits[picked];
+  const visit = visits[picked], { word, tone } = standing(detail, Date.now());
   const pick = { shown, picked, onOver: setOver, onPick: (at: number) => { setChosen(at); setTimeout(() => bring(said.current), 50); } };
   return (
     <section>
       <h2>{titleOf(detail)}</h2>
-      <p className="facts"><span className={`status ${detail.status}`}>{STATUS[detail.status]}</span>{detail.type && <span>{detail.type}</span>}<span>{where}</span><FlowName name={flow.name} flows={state.flows} /><span>{long(total)}{waited >= 60_000 && `, ${long(waited)} of them waiting for you`}</span><span className={backs ? "came-back" : ""}>{backs ? `came back ${times(backs)}` : "no rework"}</span><span>{caught === 1 ? "1 rejection" : `${caught} rejections`}{!!detail.failedChecks && ` and ${detail.failedChecks === 1 ? "1 failed check" : `${detail.failedChecks} failed checks`}`} before the PR</span>{misses.length > 0 && <span className="came-back">{misses.length} got through</span>}</p>
+      {detail.links.length > 0 && <p className="links">{detail.links.map(({ name, address }) => <a key={address} href={address} target="_blank" rel="noreferrer" title={address}>{name}<Icon name="out" size={9} /></a>)}</p>}
+      <p className="facts"><span className={`status ${tone}`}>{word}</span>{detail.type && <span>{detail.type}</span>}<span>{where}</span><FlowName name={flow.name} flows={state.flows} /><span>{long(total)}{waited >= 60_000 && `, ${long(waited)} of them waiting for you`}</span><span className={backs ? "came-back" : ""}>{backs ? `came back ${times(backs)}` : "no rework"}</span><span>{caught === 1 ? "1 rejection" : `${caught} rejections`}{!!detail.failedChecks && ` and ${detail.failedChecks === 1 ? "1 failed check" : `${detail.failedChecks} failed checks`}`} before the PR</span>{misses.length > 0 && <span className="came-back">{misses.length} got through</span>}</p>
       {misses.map((miss) => <Through key={miss.id} miss={miss} look={(id) => findAgent(flow, id)} />)}
       {detail.bare && <Elsewhere where={where} />}
       {detail.reason && <p className="quiet">Why it was stopped: {detail.reason}</p>}
@@ -305,7 +351,7 @@ type TrailProps = { flow: Flow; visits: Visit[]; finished: boolean; shown: numbe
 
 export function Card({ flow, visits, at, finished, shown, picked, onOver, onPick, style }: TrailProps & { at: number; style?: React.CSSProperties }) {
   const visit = visits[at], by = visit.answers.at(-1), who = by && whoSaid(by).replace("the ", "");
-  const pill = !by || visit.question ? "waits for you" : by.go === "on" ? (who ? `${who} said OK` : "accepted") : by.go === "again" ? `${who} asked again`.trim() : who ? `${who} sent it back` : "sent back", told = `${pill}${visit.waited >= 1000 ? `, ${long(visit.waited)}` : ""}`;
+  const pill = !by || visit.state === "waiting" ? "waits for you" : by.go === "on" ? (who ? `${who} said OK` : "accepted") : by.go === "again" ? `${who} asked again`.trim() : who ? `${who} sent it back` : "sent back", told = `${pill}${visit.waited >= 1000 ? `, ${long(visit.waited)}` : ""}`;
   // Only a mouse that moves points at a step. After a click the page may move, and another step stops under a still one.
   return (
     <button type="button" className={["visit", visit.state === "back" && "sent-back", shown === at && "shown"].filter(Boolean).join(" ")} style={style} aria-pressed={picked === at} aria-description={outcome(flow, visit, visits[at + 1], finished)}
@@ -313,12 +359,12 @@ export function Card({ flow, visits, at, finished, shown, picked, onOver, onPick
       <span className="line"><strong title={stepName(flow, visit.step)}>{stepName(flow, visit.step)}</strong><span className="quiet">{long(visit.worked)}</span></span>
       {visit.agents.map(({ id, verdict }) => { const agent = findAgent(flow, id); return <span key={id} className="ran-agent"><Face face={agent?.face ?? "plain"} color={agent?.color} size={18} /><span title={agent?.name ?? id}>{agent?.name ?? id}</span>
         {verdict === "approve" ? <span className="verdict good" role="img" aria-label="approved"><Icon name="check" /></span> : verdict === "reject" ? <span className="verdict bad" role="img" aria-label="rejected"><Icon name="close" size={8} /></span> : <span className="quiet">{verdict === "working" ? "working" : ""}</span>}</span>; })}
-      {(by || visit.question) && <span className="you" title={told}>{told}</span>}
+      {(by || visit.state === "waiting") && <span className="you" title={told}>{told}</span>}
     </button>
   );
 }
 
-const GAP = 30, DOWN = 40, heightOf = (visit: Visit) => 38 + visit.agents.length * 24 + (visit.answers.length || visit.question ? 24 : 0);
+const GAP = 30, DOWN = 40, heightOf = (visit: Visit) => 38 + visit.agents.length * 24 + (visit.answers.length || visit.state === "waiting" ? 24 : 0);
 /** Every step has its column, in the same order as the drawing of the flow, so going back is seen as going back. */
 function Trail(props: TrailProps) {
   const { flow, visits, finished, shown, onOver, onPick } = props;
