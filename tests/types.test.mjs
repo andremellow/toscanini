@@ -848,6 +848,78 @@ test("types 10, 29: init with a main flow that does not have the type says that 
   assert.equal(runsIn(here, here.root)["bug-fix"], "Bug hunt: Only here.");
 });
 
+/** A flow of Studio changed only in this project, for Bug fix, and main flows without that type and with it. */
+function waits(types = ["bug-fix"]) {
+  const here = hunting(MAIN, HUNT, ...types);
+  here.studio((store) => { store.createFlow(typed(flowOf("Third", "Third way."), TYPES.slice(0, 2))); store.createFlow(typed(flowOf("Fourth", "Fourth way."))); const project = store.projectAt(here.root); project.others[0].changes = { agents: { dev: { instructions: "Only here." } }, added: [] }; store.saveProject(project.id, project, project.rev); });
+  here.ok(here.root, "update");
+  return here;
+}
+test("types 10, 29: a type turned off while the changes for another one wait does not lose them, and the files say only the types of the main flow", () => {
+  const here = waits(), root = here.root, types = () => JSON.parse(read(root, ".toscanini/flow.json")).types;
+  here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, types: ["feature", "bug-fix"] }, project.rev); });
+  here.ok(root, "init", "--flow", "Third", "--yes"); assert.deepEqual(types(), ["feature"]); settled(here, root);
+  // A page that makes the list from the types of the main flow.
+  here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, types: ["feature", "small-fix"] }, project.rev); });
+  here.ok(root, "update"); assert.deepEqual(types(), ["feature", "small-fix"]);
+  here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, types: ["feature"] }, project.rev); });
+  assert.match(here.ok(root, "update"), /flow\.json/); assert.deepEqual(types(), ["feature"]); settled(here, root); saved(here);
+  // Another developer says the same types, and the choice of the repository leaves nothing to choose.
+  here.studio((store) => { const project = store.projectAt(root); store.saveProject(project.id, { ...project, types: null }, project.rev); }); here.ok(root, "update"); saved(here);
+  commit(here, root, (config) => { config.types = ["feature"]; return config; });
+  here.ok(root, "update", "--from", "project"); assert.deepEqual(types(), ["feature"]); settled(here, root);
+  assert.equal(here.project(root).others.length, 1);
+  assert.match(here.ok(root, "init", "--flow", "Fourth", "--yes"), /Flow: Fourth\nFor Bug fix: Bug hunt\n/);
+  assert.deepEqual([runsIn(here, root), types()], [{ feature: "Fourth: Fourth way.", "bug-fix": "Bug hunt: Only here." }, ["feature", "bug-fix"]]);
+  settled(here, root);
+});
+
+test("types 10, 29: init with the flow that waits as the main one names the types it waited for", () => {
+  const here = waits(["bug-fix", "production-bug"]);
+  here.ok(here.root, "init", "--flow", "Third", "--yes");
+  const said = here.ok(here.root, "init", "--flow", "Bug hunt", "--yes");
+  assert.match(said, /Note: "shop" has changes of its own in the flow it uses for Bug fix, Production bug, "Bug hunt"\. It becomes the main flow without them, and they are gone from Studio after this\./);
+  assert.deepEqual([here.project(here.root).others, runsIn(here, here.root)["bug-fix"]], [[], "Bug hunt: Hunt it."]); settled(here, here.root);
+});
+
+test("types 3, 10: a list changed by hand stays in every update, also when the main flow lost the types it names", () => {
+  for (const [name, left, says] of [["all its types", 2, []], ["one of its flows", 3, [["Bug hunt", "bug-fix"]]]]) {
+    const here = hunting(MAIN, HUNT, "bug-fix"); here.studio((store) => store.createFlow(typed(flowOf("Other", "Other way."))));
+    choose(here, here.root, [["Bug hunt", "bug-fix"], ["Other", "production-bug"]]); here.ok(here.root, "update");
+    const path = join(here.root, ".toscanini/flows/types.json"), byHand = read(path).replace("Other way.", "By hand.").replace("Hunt it.", "By hand too.");
+    writeFileSync(path, byHand); rewrite(here, "Mine", (flow) => ({ ...flow, types: TYPES.slice(0, left) }));
+    assert.match(here.ok(here.root, "update", "--from", "studio"), /kept {3}\.toscanini\/flows\/types\.json \(changed by hand/, name);
+    for (let turn = 0; turn < 3; turn += 1) { here.ok(here.root, "update"); here.task(here.root); assert.ok(existsSync(path), name); assert.equal(read(path), byHand, name); assert.deepEqual(others(here.root), says, name); }
+    here.ok(here.root, "update", "--from", "studio", "--force");
+    if (left === 2) assert.deepEqual(second(here.root), []); else assert.doesNotMatch(read(path), /By hand/);
+    settled(here, here.root);
+  }
+});
+
+test("types 5: remove names what stays when the record was lost after a list was changed by hand", () => {
+  for (const lost of [false, true]) {
+    const here = hunting(MAIN, HUNT, "bug-fix"), path = join(here.root, ".toscanini/flows/types.json"), byHand = read(path).replace("Hunt it.", "By hand.");
+    writeFileSync(path, byHand); rmSync(join(here.root, ".toscanini/flows/lock.json"));
+    if (lost) rewrite(here, "Mine", (flow) => ({ ...flow, types: TYPES.slice(0, 2) }));
+    here.ok(here.root, "update", "--from", "studio"); here.ok(here.root, "update"); assert.equal(read(path), byHand);
+    const said = here.ok(here.root, "remove"), left = second(here.root);
+    assert.ok(left.includes(".claude/agents/toscanini-bug-fix--dev.md") && left.includes(".codex/agents/toscanini-bug-fix--dev.toml"));
+    assert.equal(left.includes(".toscanini/flows/types.json"), lost);
+    for (const file of left) assert.ok(said.includes(file), `${file} stays, and is named`);
+    assert.match(said, /Note: these files of the other flows stay, because lock\.json does not say who wrote them/);
+  }
+});
+
+test("types 21: a task that waits for the person keeps the files and the skills of its agents, as an open one", () => {
+  const here = hunting(MAIN, withSkill(HUNT, skill)), { start, says, task, record } = talking(here, "a"), kept = [".claude/agents/toscanini-bug-fix--dev.md", ".claude/agents/toscanini-bug-fix--rev.md", ".toscanini/flows/skills/spec-driven-development/SKILL.md"];
+  start("bug-fix"); says("toscanini-bug-fix--dev"); task("next"); says("toscanini-bug-fix--rev", "VERDICT: REJECT"); task("next");
+  assert.equal(record().status, "waiting");
+  choose(here, here.root, []); here.ok(here.root, "update"); here.ok(here.root, "update");
+  for (const path of kept) assert.ok(existsSync(join(here.root, path)), path);
+  task("cancel", "Enough"); here.ok(here.root, "update");
+  assert.deepEqual(second(here.root), []);
+});
+
 test("types 25: a flow that came is not written over while the project uses it for a type, or another copy of the repository runs it", () => {
   const given = projectConfig({ flow: HUNT }).flow, words = (here) => here.studio((store) => store.flows([]).items.filter(({ name }) => name === "Bug hunt").map((flow) => flow.steps[0].agents[0].instructions).sort());
   const adds = () => { const here = known(MAIN); commit(here, here.root, (config) => ({ ...config, others: [{ types: ["bug-fix"], flow: given }] })); return here; };

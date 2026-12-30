@@ -217,12 +217,19 @@ function taken(root, last = lastApplied(root)) {
 function says(root, config) {
   try { return flowDigest(readFlow(root)) === flowDigest(config); } catch { return false; }
 }
+/** A person changed types.json, and it names flows or types that do not count now, for example because the main flow lost them. What the project
+    runs does not say all that is in it, so nobody may take it for a text that Toscanini wrote. */
+function saysMore(root, hash = readLock(root, MORE)?.files[TYPES]) {
+  const now = read(root, TYPES), count = (flows = []) => flows.flatMap(({ types }) => types).length;
+  if (!now || digest(now) === hash) return false;
+  try { return count(readJson(inside(root, TYPES)).flows) > count(readFlow(root).others); } catch { return true; }
+}
 
 /** The flows as they will be in the project. A types.json that a person changed stays without `force`, and it decides what runs, so the agents and
     the rest are written for what it says. */
 function withKept(root, config, force) {
   const now = read(root, TYPES), hash = readLock(root, MORE)?.files[TYPES];
-  if (force || !now || digest(now) === hash || says(root, config) || taken(root)) return config;
+  if (force || !now || digest(now) === hash || (!saysMore(root) && (says(root, config) || taken(root)))) return config;
   try { return projectConfig({ ...config, others: readJson(inside(root, TYPES)).flows }); } catch { return config; }
 }
 
@@ -253,7 +260,8 @@ export async function plan(root, wanted, { tools, projects, fetcher, force = fal
       }
     }
     const next = compareFiles(root, wanted, { byHand: set === MORE && config !== wanted, set, lock, owned, files, kept, needs, force }), written = Object.entries(next.hashes).filter(([, hash]) => hash).sort(([a], [b]) => a.localeCompare(b));
-    const text = set === MAIN || flows.length || written.length ? json({ schemaVersion: 1, toscanini: version, tools: using, digest: set === MAIN ? flowDigest(mainOf(config)) : digest(JSON.stringify(config.others ?? [])), skills: saved, files: Object.fromEntries(written) }) : "";
+    // A types.json that stays keeps a record beside it, or 'remove' would ask for one that an update does not write.
+    const text = set === MAIN || flows.length || written.length || next.conflicts.length ? json({ schemaVersion: 1, toscanini: version, tools: using, digest: set === MAIN ? flowDigest(mainOf(config)) : digest(JSON.stringify(config.others ?? [])), skills: saved, files: Object.fromEntries(written) }) : "";
     const last = (read(root, set.lock)?.toString("utf8") ?? "") === text ? [] : [{ path: set.lock, action: text ? "update" : "remove", ...(text ? { content: text } : {}) }];
     done.push({ changes: next.changes, last, conflicts: next.conflicts, problems, needs, owned });
   }
@@ -271,7 +279,7 @@ export async function plan(root, wanted, { tools, projects, fetcher, force = fal
     `byHand` says that the one with the flows is one of them. */
 function compareFiles(root, config, { byHand, set, lock, owned, files, kept, needs, force }) {
   let changes = [], conflicts = [];
-  const hashes = {}, known = (path) => path === set.flow && (says(root, config) || taken(root));
+  const hashes = {}, known = (path) => path === set.flow && !(set === MORE && saysMore(root)) && (says(root, config) || taken(root));
   for (const [path, content] of Object.entries(owned)) {
     const now = read(root, path), next = Buffer.from(content);
     hashes[path] = digest(next);
@@ -384,12 +392,15 @@ export function removal(root) {
     // Of a linked folder only the link goes, so what was changed there stays anyway.
     if (digest(now) === hash || linkedFolder(root, path)) changes.push({ path, action: "remove" }); else conflicts.push(path);
   }
+  // After lock.json was lost, some files of the other flows can be in no record. They stay, and the person has to know.
+  const unsure = (more ? [".toscanini/flows", ...more.tools.map((tool) => dirname(agentFile(tool, "")))] : []).flatMap((dir) => { const full = inside(root, dir); return existsSync(full) ? readdirSync(full).map((name) => `${dir}/${name}`) : []; })
+    .filter((path) => /^\.toscanini\/flows\/[^/]+\.(md|json)$|\/toscanini-[^/]+--[^/]+$/.test(path) && path !== MORE.lock && !Object.hasOwn({ ...lock.files, ...more?.files }, path));
   for (const [path, content] of Object.entries(shared(root, lock.tools, null))) {
     const now = read(root, path);
     if (now && !now.equals(Buffer.from(content))) changes.push({ path, action: content ? "update" : "remove", content });
   }
   for (const set of more ? SETS : [MAIN]) changes.push({ path: set.lock, action: "remove" });
-  return { changes, conflicts };
+  return { changes, conflicts, problems: unsure.length ? [`these files of the other flows stay, because lock.json does not say who wrote them. Delete them if they are not yours: ${unsure.join(", ")}`] : [] };
 }
 
 export function check(root) {
