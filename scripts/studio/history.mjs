@@ -9,7 +9,7 @@ import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { readTask, usable } from "../flow/task.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { refOf, runFrom } from "./runs.mjs";
+import { goodLinks, linkName, refOf, runFrom } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
@@ -93,12 +93,26 @@ function visitsOf(task, now = Date.now()) {
   return visits;
 }
 
-const marksOf = (visits) => visits.filter((visit) => visit.agents.length || visit.waited || visit.state === "cancelled").map((visit) => visit.state);
+/** With `toscanini task ask` the main agent asks the person in the middle of a step, which stays open in the record. */
+const statusOf = ({ status, asking }) => (status === "open" && asking ? "waiting" : status);
+/** What the page gets of a task that asks this way: its step waits too. What is kept and sent has the step as open, because an earlier
+    version says that somebody rejected a step that waits, unless it was for an OK. */
+const asked = (status, visits) => visits.map((visit, at) => (status === "waiting" && visit.state === "open" && at === visits.length - 1 ? { ...visit, state: "waiting" } : visit));
+const marksOf = (status, visits) => asked(status, visits).filter((visit) => visit.agents.length || visit.waited || ["waiting", "cancelled"].includes(visit.state)).map((visit) => visit.state);
+const named = (links) => links.map((link) => ({ ...link, name: linkName(link) })), LAST_DATE = 8.64e15;
+/** Of a task that is not over: the step it is in, who joined it and gave no verdict yet, where it runs, and when it was last heard of. That
+    is as far as the times in its record go, so it needs no field of its own, and a task from an earlier version has it too. */
+function nowOf({ status, started }, flow, visits, place) {
+  if (!["open", "waiting"].includes(status)) return {};
+  const last = visits.at(-1), at = flow.steps.findIndex(({ id }) => id === last?.step), called = (id) => String(agentsIn(flow).find((agent) => agent.id === id)?.name ?? id).slice(0, 200);
+  const news = Math.min(LAST_DATE, time(started) + visits.reduce((sum, { worked, waited }) => sum + worked + waited, 0));
+  return { now: { step: String(flow.steps[at]?.name ?? "").slice(0, 200), number: at + 1, of: flow.steps.length, who: (last?.agents ?? []).filter(({ verdict }) => !["approve", "reject"].includes(verdict)).map(({ id }) => called(id)), news: new Date(news).toISOString(), place } };
+}
 const headOf = (project, task, visits) => ({
-  id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: task.status,
-  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(visits),
+  id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
+  started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: (task.notes ?? []).map(String), reason: String(task.reason ?? "") }; };
+const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: (task.notes ?? []).map(String), reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
 
 /** Calls `see` for every record there is. One that cannot be read does not hide the others. */
 function eachRecord(projects, see) {
@@ -118,7 +132,8 @@ export function history(projects) {
     if (read.get(key)?.mtimeMs !== mtimeMs) {
       read.set(key, { mtimeMs, head: null }); // one that cannot be read is not tried again until it changes
       const task = readRecord(root, id);
-      if (task) read.get(key).head = headOf(project, task, visitsOf(task));
+      // The record is as it was at its last change, however long ago that is.
+      if (task) { const visits = visitsOf(task, mtimeMs); read.get(key).head = { ...headOf(project, task, visits), ...nowOf(task, task.flow, visits, "here") }; }
     }
     if (read.get(key).head) tasks.push(read.get(key).head);
   });
@@ -130,13 +145,13 @@ export function pastTask({ id: project }, id, projects) {
   for (const { folder: root, project: owner } of rootsOf(projects)) {
     if (owner !== project || !existsSync(join(root, TASKS, String(id)))) continue;
     const task = readRecord(root, id);
-    if (task) return { ...detailOf(project, task), learn: learnState(task), failedChecks: failedChecks(task) };
+    if (task) return { ...detailOf(project, task), ...nowOf(task, task.flow, visitsOf(task, statSync(join(root, TASKS, id, "task.json")).mtimeMs), "here"), learn: learnState(task), failedChecks: failedChecks(task) };
   }
   return null;
 }
 
 const placed = (store) => store.projects().items.filter(({ path }) => path);
-const fromRun = ({ task, flow, visits, notes, reason, texts, from, taken, ...head }) => ({ id: task, ...head, marks: marksOf(visits) });
+const fromRun = ({ task, flow, visits, notes, reason, links, texts, from, taken, place, ...head }) => ({ id: task, ...head, marks: marksOf(head.status, visits), ...nowOf(head, flow, visits, place) });
 
 /** Keeps in Studio what changed in the records since the last time. Says whether anything did. */
 export function collect(store) {
@@ -158,16 +173,17 @@ export function collect(store) {
     with their texts. */
 export function allTasks(store) {
   const projects = store.projects().items, here = history(projects.filter(({ path }) => path)), keyOf = (project, id) => `${project} ${refOf(id)}`;
-  const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.runs(), misses = store.misses().filter(({ project }) => alive.has(project));
+  const known = new Set(here.map(({ project, id }) => keyOf(project, id))), alive = new Set(projects.map(({ id }) => id)), runs = store.placedRuns(), misses = store.misses().filter(({ project }) => alive.has(project));
   const tasks = [...here, ...runs.map(fromRun).filter(({ project, id }) => alive.has(project) && !known.has(keyOf(project, id)))].sort(newestFirst), byKey = new Map(tasks.map((task) => [keyOf(task.project, task.id), task]));
   return { tasks, misses: misses.map(({ texts, from, taken, ...miss }) => ({ ...miss, run: byKey.get(keyOf(miss.project, miss.run))?.id ?? miss.run })), shared: [...runs, ...misses].filter(({ texts }) => texts).length,
     suggestions: store.suggestions().filter(({ project }) => alive.has(project)).map((item) => { const task = byKey.get(keyOf(item.project, item.task)); return { ...item, task: task?.id ?? item.task, title: task && !task.bare ? task.title : "" }; }) };
 }
 export function oneTask(store, project, id) {
   const projects = placed(store), own = projects.find((item) => item.id === project), here = own && isId(id) && pastTask(own, id, projects);
-  if (here) return here;
   const run = store.run(project, id);
-  return run && { ...fromRun(run), flow: run.flow, visits: run.visits, notes: run.notes, reason: run.reason };
+  // Studio may know a link that the record here does not have, as after a backup.
+  if (here) return { ...here, visits: asked(here.status, here.visits), links: run?.links ? named(run.links) : here.links };
+  return run && { ...fromRun(run), flow: run.flow, visits: asked(run.status, run.visits), notes: run.notes, reason: run.reason, links: named(run.links ?? []) };
 }
 /** What each agent did in all the tasks together. The same agent has another id in another flow, so its name tells who it is. */
 export function agentsOver(store, project = "") {

@@ -262,7 +262,7 @@ test("a link connects one computer to one account, once, and the person can see 
   for (const id of ["user_1", "user_2"]) { Object.assign(user, { id, email: `${id}@example.com`, email_verified: true }); people.push(await session()); }
   const [mine, other] = people, secret = "k".repeat(43), id = fingerprint(secret), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE };
   const say = (path, cookie, headers = form) => new Promise((done) => { const text = `id=${id}&name=Mac`; call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text }).then(done); });
-  assert.equal((await call("GET", `/auth/link?id=${id}&name=Mac`, { cookie: mine })).status, 200);
+  const asks = await call("GET", `/auth/link?id=${id}&name=Mac`, { cookie: mine }); assert.equal(asks.status, 200); assert.match(asks.text, /Titles, links and texts stay on that computer until you turn them on there/);
   const here = async () => { const answer = await call("GET", "/auth/computer", { headers: { authorization: `Bearer ${secret}` } }); return answer.status === 200 ? JSON.parse(answer.text).account : answer.status; };
   assert.equal(await here(), 401, "opening the page connects nothing");
   assert.equal((await say("/auth/link", mine)).status, 200);
@@ -594,7 +594,7 @@ const withKeys = async (hub, ...names) => { await hub.exchange("user_1", 0, [{ k
 test("a person makes a key for one project in Account, sees it once, and it can be cancelled there", async () => {
   const { page, offered, say, make, lineIn, project, drive, enter, send, cookie } = await cloud();
   assert.match(await page(), new RegExp(`<option value="${project.id}">Shop</option>`));
-  const key = await make();
+  const key = await make(); assert.match(key.text, /verdicts, times and tokens, without titles, links or texts\./);
   assert.equal(key.line, `shop:${key.secret}`);
   assert.match(key.text, /studio\.example/);
   assert.match(await page(), /Only adds to the history of Shop/);
