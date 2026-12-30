@@ -30,7 +30,8 @@ async function studio(options = {}) {
   const { port } = server.address();
   const call = (method, path, body, headers = {}) => new Promise((done, fail) => {
     const text = body ? JSON.stringify(body) : "";
-    const sent = request({ port, host: "127.0.0.1", method, path, headers: { host: `localhost:${port}`, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}), ...headers } }, (response) => {
+    // A connection of its own: one kept open is closed by the server after five seconds, which a busy computer can take between two calls.
+    const sent = request({ agent: false, port, host: "127.0.0.1", method, path, headers: { host: `localhost:${port}`, ...(body ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}), ...headers } }, (response) => {
       let answer = "";
       response.on("data", (chunk) => (answer += chunk)).on("end", () => done({ status: response.statusCode, body: answer.startsWith("{") ? JSON.parse(answer) : answer }));
     });
