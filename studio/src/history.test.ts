@@ -2,7 +2,7 @@ import { createElement, isValidElement, useState, type ReactElement, type ReactN
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import starter from "../data/default-flow.json";
-import type { PastTask, PastTaskDetail, State, Visit } from "./api";
+import type { Miss, PastTask, PastTaskDetail, State, Visit } from "./api";
 import { findAgent, type Flow, type Project } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -409,6 +409,13 @@ describe("what runs now", () => {
     const pill = (status: PastTask["status"], news = MINUTE) => renderToStaticMarkup(createElement(Opened, page(status, { now: task("a", status, news).now }))).match(/<p class="facts"><span class="status ([^"]+)">([^<]+)</)?.slice(1);
     expect([pill("open"), pill("open", 2 * HOUR), pill("open", 25 * HOUR), pill("waiting"), pill("waiting", 25 * HOUR), pill("finished"), pill("cancelled")]).toEqual([
       ["open", "Working"], ["still", "No recent news"], ["still", "Not finished"], ["waiting", "Waiting for you"], ["still", "Waiting for you"], ["finished", "Finished"], ["cancelled", "Cancelled"]]);
+  });
+  it("says at the top of its page what was stopped, and what got through", () => {
+    const facts = (more: Partial<PastTaskDetail>, misses: object[] = []) => words(renderToStaticMarkup(createElement(Opened, { ...page("finished", more), misses: misses as Miss[] })).match(/<p class="facts">.*?<\/p>/)![0]);
+    expect(facts({})).toMatch(/Finished Bug fix .*came back once 1 rejection before the PR$/);
+    expect(facts({ failedChecks: 1 })).toMatch(/1 rejection and 1 failed check before the PR$/); expect(facts({ failedChecks: 2 })).toContain("and 2 failed checks before");
+    const miss = { id: "m", run: "a", project: "shop", task: "Task a", title: "Two windows", level: "P2", by: "Codex", link: "", at: ago(0), why: "", agents: [], learned: [] };
+    expect(facts({}, [miss, { ...miss, id: "n" }])).toMatch(/before the PR 2 got through$/);
   });
   it("stays on the step on screen when the task ends meanwhile", () => {
     // The first drawing is the one of a task that runs. The second one comes after the server said that it is over.

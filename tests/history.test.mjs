@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { keyFor, proxyFor, repositoryName } from "../scripts/flow/key.mjs";
-import { answer, ask, cancel, declare, leaveOut, link, move, readTask, record, start } from "../scripts/flow/task.mjs";
+import { answer, ask, cancel, declare, hear, leaveOut, link, move, readTask, record, start } from "../scripts/flow/task.mjs";
 import { createStudio } from "../scripts/studio.mjs";
 import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
@@ -556,7 +556,7 @@ test("what a check found shows in History, and no command, instruction or output
   try {
     process.env.TOSCANINI_HOME = home;
     let task = start(root, { title: "Login", type: "feature" });
-    assert.ok(task.question.allow);
+    assert.ok(task.question.allow); assert.deepEqual(oneTask(store, project.id, task.id).now.who, ["The dev"], "who starts after the answer");
     const go = () => { for (let n = 0; n < 400 && task.needs === "checks" && task.status === "open"; n += 1) { spawnSync("sleep", ["0.05"]); task = move(root, readTask(root, task.id)); } };
     task.question.at = new Date(Date.now() - 60_000).toISOString(); task.started = new Date(Date.now() - 61_000).toISOString();
     task = answer(root, task, "yes", { go: "on" }); go();
@@ -2013,6 +2013,11 @@ test("what runs now names who really works: not who the question is about, and t
   // Who works while the person decides about another one is still there.
   const quiet = computer(createHub(memoryDrive())), { project, id } = askedAs(quiet, (task, at) => { Object.assign(task, { status: "waiting", answers: [], question: { step: "review", leave: "hunter", why: "x", findings: [], at: at(31) }, joined: ["reviewer", "hunter"] }); task.running = { a: { agent: "reviewer", at: 1 } }; });
   assert.deepEqual(oneTask(quiet.store, project, id).now.who, ["The reviewer"]);
+  // A yes that the hooks heard is told as one of the person. Once the task is stopped, nobody does the work anymore, also when the agent was running.
+  let sure = start(mac.root, { title: "Heard", type: "feature" }); leaveOut(mac.root, sure, "dev", "cannot start"); hear(mac.root, sure, ["Do it"]); sure = answer(mac.root, sure, "Do it", { go: "on" });
+  const heard = () => { const { visits, now } = oneTask(mac.store, mac.project.id, sure.id), { state, agents } = visits.at(-1); return [state, agents.map(({ verdict, why }) => [verdict, why]), now?.who]; };
+  assert.deepEqual(heard(), ["open", [["", "the main agent does its work, as the person decided"]], ["the main agent in place of The dev"]]);
+  sure.running = { a: { agent: "dev", at: 1 } }; cancel(mac.root, sure, "No"); assert.deepEqual(heard(), ["cancelled", [["", "always"]], undefined]);
 });
 
 test("what a task waits for reaches the other computers at once, also when it was waiting for something else a moment before", async () => {
@@ -2025,6 +2030,25 @@ test("what a task waits for reaches the other computers at once, also when it wa
   task = answer(mac.root, task, "Go on", { go: "on" }); assert.deepEqual([task.status, await asks()], ["waiting", ["waiting", undefined, "approval"]]);
   // The same question, which only takes longer, goes once a minute as before.
   const before = await number(hub), file = mac.file(task.id); utimesSync(file, new Date(), new Date(Date.now() + 5000)); assert.equal(collect(mac.store), false); await settled(mac); assert.equal(await number(hub), before);
+});
+
+test("the OK of the next step, and a check that fails after the person accepted a rejection, reach the other computers at once", async () => {
+  /** Two computers, and what the other one says that the task waits for. */
+  const pair = (flow) => { const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub); writeFileSync(join(mac.root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: cleanFlow(flow), areas: [], types: null })); return { mac, asks: async () => { collect(mac.store); await settled(mac, other); const { visits } = oneTask(other.store, mac.project.id, allTasks(other.store).tasks[0].id), { step, state, question, checked } = visits.at(-1); return [step, state, question, checked]; } }; };
+  const steps = pair({ ...FLOW, steps: FLOW.steps.map((step) => ({ ...step, approval: true })) }); let task = start(steps.mac.root, { title: "Steps", type: "feature" });
+  steps.mac.say(task, "dev", "approve"); task = move(steps.mac.root, task); assert.deepEqual(await steps.asks(), ["build", "waiting", "approval", undefined]);
+  task = answer(steps.mac.root, task, "Fine", { go: "on" }); steps.mac.say(task, "reviewer", "approve"); task = move(steps.mac.root, task); assert.deepEqual(await steps.asks(), ["review", "waiting", "approval", undefined]);
+
+  // No step before it changes code, so a check that fails waits for the person too.
+  const { mac, asks } = pair({ ...FLOW, steps: [{ ...FLOW.steps[1], after: { check: "node -e 'process.exit(fs.existsSync(`broken`) ? 1 : 0)'" }, agents: [agent("reviewer", { onReject: "ask" })] }] }), old = process.env.TOSCANINI_HOME;
+  const go = () => { for (let n = 0; n < 400 && task.needs === "checks" && task.status === "open"; n += 1) { spawnSync("sleep", ["0.05"]); task = move(mac.root, readTask(mac.root, task.id)); } };
+  try {
+    // The person let it run in a task before this one, where it passed.
+    process.env.TOSCANINI_HOME = mac.home; task = start(mac.root, { title: "First", type: "feature" }); mac.say(task, "reviewer", "approve"); task = move(mac.root, task);
+    assert.ok(task.question.allow); task = answer(mac.root, task, "Run it", { go: "on" }); go(); assert.equal(task.status, "finished"); forgetFolder(mac); task = start(mac.root, { title: "Check", type: "feature" });
+    writeFileSync(join(mac.root, "broken"), ""); mac.say(task, "reviewer", "reject", "No"); task = move(mac.root, task); assert.deepEqual(await asks(), ["review", "waiting", "rejected", undefined]);
+    task = answer(mac.root, task, "Go on", { go: "on" }); go(); assert.equal(task.question?.check, "end"); assert.deepEqual(await asks(), ["review", "waiting", "rejected", true]);
+  } finally { if (old === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = old; }
 });
 
 test("a question reaches the other computers also when the version before on the same computer read the record first", async () => {
