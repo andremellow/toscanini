@@ -347,6 +347,20 @@ test("the name of the next secret is not taken as the value of the one before", 
   for (const text of ["DB_PASSWORD:\n", "a_KEY=\n\n\n\n", "secrets: --password ", "token: `", "token|", "authorization: ", 'authorization:""', "x:".repeat(20) + "token: "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
 });
 
+test("a whole cookie or authorization is hidden, also when its own name is the name of a secret", () => {
+  const clean = (text) => { const left = withoutSecrets(text); assert.doesNotMatch(left, /PRIVATE/, JSON.stringify(text)); assert.match(left, /\[secret\]/); assert.doesNotMatch(plain(text), /PRIVATE/, JSON.stringify(text)); };
+  const texts = ["Cookie: my_key:sid=PRIVATE1; b=PRIVATE2", "Authorization:\n\n\n\nDB_PASSWORD:Bearer PRIVATEabcd1"];
+  for (const name of ["auth_token_cookie", "SESSION_TOKEN_COOKIE", "my-secret-cookie", "**Token-Cookie**"]) for (const mark of [": ", ":", ":\n", ":\n\n\n\n"]) texts.push(`${name}${mark}sid=PRIVATE1; csrf=PRIVATE2`);
+  for (const name of ["token-authorization", "api-key-authorization"]) for (const mark of [": ", "="]) for (const scheme of ["Token", "Digest", "Negotiate", "ApiKey", "api-key", "Custom"]) texts.push(`${name}${mark}${scheme} PRIVATEabcd1`);
+  for (const text of texts) for (const before of ["", "Secrets:\n  ", "DB_PASSWORD:\n\n\n\n"]) clean(before + text);
+  // The rules before these ones already find them, and have to go on doing it.
+  for (const text of ['Cookie: DB_PASSWORD="hunter2PRIVATE"', 'Cookie: a=1; DB_PASSWORD="hunter2PRIVATE"', "The password is PRIVATE-key=abcd1234", "Secrets:\n  spring.datasource.password: PRIVATE1"]) clean(text);
+  // What is on the next line is no part of the cookie.
+  assert.equal(withoutSecrets("auth_token_cookie: a=abcd1234; b=abcd5678\nThe login works"), "auth_token_cookie: [secret]\nThe login works");
+  for (const text of ["cookie:", "cookie: [secret]", "cookie: x", "token_cookie: a=abcd1; ", "authorization: [secret] ", "authorization=[secret]\t", "token-authorization: Custom abcd1 "]) { const long = text.repeat(200_000 / text.length), began = performance.now(); withoutSecrets(long); const took = performance.now() - began; assert.ok(took < 1000, `${JSON.stringify(text)}: ${took} ms`); }
+  for (const text of ["cookie:", "authorization:", "authorization: [secret]"]) for (const blank of [" ", "\n", "\t"]) { const began = performance.now(); withoutSecrets(text + blank.repeat(200_000)); const took = performance.now() - began; assert.ok(took < 1000, `${text} and blanks: ${took} ms`); }
+});
+
 test("a secret far after its name in an ordinary answer does not leave this computer", async () => {
   const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), [build, review] = FLOW.steps, text = "Yes. The login of the test shop, DB_PASSWORD:\n\n  hunter2PRIVATE"; useFlow(mac, cleanFlow({ ...FLOW, steps: [{ ...build, approval: true }, review] }));
   let task = start(mac.root, { title: "Approved", type: "feature" }); mac.say(task, "dev", "approve"); task = move(mac.root, task); hear(mac.root, task, [text]); task = answer(mac.root, task, "Yes.", { go: "on" });

@@ -48,6 +48,9 @@ const SECRETS = [
   [/((?<!\S)(?:-u|--user)\s+["']?[^\s:"']{1,100}:)[^\s"']{1,200}/g, "$1[secret]"],
   [/(\/\/[^\s/:@]{0,100}:)[^\s/@]{1,200}(?=@)/g, "$1[secret]"],
   [/(\b(?:password|passwd|passphrase|passcode|senha)\s+)(?=[^\s"'`,]*\d)[^\s"'`,]{5,200}/gi, "$1[secret]"],
+  // The first rule can take one word of a cookie or an authorization before the two rules for them see it. What it left goes here.
+  [/((?:set-)?cookie["'`*]{0,3}\s*:["'`*]{0,3}\s*)[^\s=]{0,100}?\[secret\][^\n"'`]*/gi, "$1[secret]"],
+  [/(\bauthorization["'`*]{0,3}\s*[:=]["'`*]{0,3}\s*)\[secret\][ \t]+[^\s"'`,]{4,}/gi, "$1[secret]"],
   afterName(),
   // Data of people, as far as it has a form. A name has none.
   [/(?<![\w.+-])[\w.+-]{1,64}@[a-z0-9-]{1,60}(?:\.[a-z0-9-]{1,60}){0,5}\.[a-z]{2,20}(?![\w-])/gi, "[email]"],
