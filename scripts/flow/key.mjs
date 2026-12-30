@@ -100,15 +100,18 @@ export async function post(url, headers, value, { signal, env = process.env } = 
   const line = proxy && await lineThrough(proxy, hostname, port || 443, signal);
   try {
     return await new Promise((done, fail) => {
+      let answer;
       const through = line ? { createConnection: () => encrypted(line, host) } : { agent: false, lookup: lookupWith(signal) };
       const sent = (protocol === "https:" ? safeRequest : plainRequest)({ host, port: port || (protocol === "https:" ? 443 : 80), path: pathname, method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text), ...headers }, signal, ...through }, async (response) => {
+        answer = response;
         try {
           let body = "";
           for await (const part of response.setEncoding("utf8")) if ((body += part).length > LONGEST) throw new Error("The answer is too long");
           done({ status: response.statusCode, body });
         } catch (error) { fail(error); }
       });
-      sent.on("error", fail); sent.end(text);
+      // Over a line, the end of the connection is an error of the request too, also when the whole answer was read before.
+      sent.on("error", (error) => { if (!answer?.complete) fail(error); }); sent.end(text);
     });
   } finally { line?.destroy(); }
 }

@@ -1403,31 +1403,62 @@ test("the proxy of the machine is used, unless the address is one that goes dire
   for (const [list, direct] of [["*", true], ["studio.example", true], [".example", true], ["*.example", true], ["a.b, Studio.Example:443", true], ["studio.example:8443", false], ["dio.example", false], ["other.example", false], ["10.0.0.0/8,::1", false], ["", false]]) for (const name of ["NO_PROXY", "no_proxy"]) assert.equal(via({ HTTPS_PROXY: "http://p:1", [name]: list }), direct ? null : "p:1", list);
 });
 
-test("through the proxy of the machine the history arrives, and the certificate is checked", { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" }, async () => {
-  const folder = temporary("tls"), file = (name) => join(folder, name);
-  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=studio.test", "-addext", "subjectAltName=DNS:studio.test", "-keyout", file("key.pem"), "-out", file("cert.pem")]); assert.equal(made.status, 0, String(made.stderr));
-  const site = await online(["Shop"], { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }), key = await site.key("Shop"), lines = [];
+const TLS = { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" };
+/** Studio on the web behind a proxy, with a certificate for `name`. In `env`, what a machine needs to get there, and in `lines` what the proxy was asked. */
+async function behind(name = "studio.test") {
+  const folder = temporary("tls"), file = (named) => join(folder, named), lines = [];
+  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", `/CN=${name}`, "-addext", `subjectAltName=DNS:${name}`, "-keyout", file("key.pem"), "-out", file("cert.pem")]); assert.equal(made.status, 0, String(made.stderr));
+  const site = await online(["Shop"], { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) });
   const proxy = createServer().on("connect", (request, socket) => { lines.push([request.url, request.headers["proxy-authorization"]]); const line = connectTo(site.port, "127.0.0.1", () => { socket.write("HTTP/1.1 200 OK\r\n\r\n"); line.pipe(socket).pipe(line); }); for (const end of [line, socket]) end.on("error", () => { line.destroy(); socket.destroy(); }); });
   await new Promise((done) => proxy.listen(0, "127.0.0.1", done)); closing.push(() => { proxy.closeAllConnections(); proxy.close(); });
-  const HTTPS_PROXY = `http://ana:p%40ss@127.0.0.1:${proxy.address().port}`, NODE_EXTRA_CA_CERTS = file("cert.pem");
-  const go = async (env) => { const { task } = machine(site.url, key, { env }); await task("start", "One", "--type", "feature"); return task("next"); };
-  assert.doesNotMatch(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS }), /Note:/);
+  return { site, key: await site.key("Shop"), lines, folder, env: { HTTPS_PROXY: `http://ana:p%40ss@127.0.0.1:${proxy.address().port}`, NODE_EXTRA_CA_CERTS: file("cert.pem") } };
+}
+
+test("through the proxy of the machine the history arrives, and the certificate is checked", TLS, async () => {
+  const { site, key, lines, env } = await behind();
+  const go = async (more) => { const { task } = machine(site.url, key, { env: { ...env, ...more } }); await task("start", "One", "--type", "feature"); return task("next"); };
+  assert.doesNotMatch(await go(), /Note:/);
   assert.deepEqual([(await site.things()).length, lines], [1, [[`studio.test:${site.port}`, `Basic ${Buffer.from("ana:p@ss").toString("base64")}`]]]);
-  assert.match(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS: "" }), /studio\.test:\d+ could not be reached/);
+  assert.match(await go({ NODE_EXTRA_CA_CERTS: "" }), /studio\.test:\d+ could not be reached/);
   assert.equal((await site.things()).length, 1);
-  const { length } = lines; assert.match(await go({ HTTPS_PROXY, NODE_EXTRA_CA_CERTS, NO_PROXY: "studio.test" }), /could not be reached/); assert.equal(lines.length, length, "it went direct");
+  const { length } = lines; assert.match(await go({ NO_PROXY: "studio.test" }), /could not be reached/); assert.equal(lines.length, length, "it went direct");
 });
 
-test("through a proxy the history arrives also when what the server said waits unread", { skip: spawnSync("openssl", ["version"]).status !== 0 && "needs openssl" }, async () => {
+test("through a proxy, a certificate that is trusted but names another server is refused, and nothing is sent", TLS, async () => {
+  const { site, key, lines, env } = await behind("other.test"), { task } = machine(site.url, key, { env });
+  await task("start", "One", "--type", "feature"); assert.match(await task("next"), /studio\.test:\d+ could not be reached/);
+  assert.deepEqual([lines.length, site.asked], [1, []]);
+});
+
+test("through a proxy the history arrives also when what the server said waits unread", TLS, async () => {
   // Node 24 looks for unread data on the socket of a request at the next tick. The command stops for a moment right before it, so the answer of the server is always there.
-  const folder = temporary("tls"), file = (name) => join(folder, name);
-  writeFileSync(file("slow.mjs"), 'import https from "node:https";\nimport { syncBuiltinESMExports } from "node:module";\nconst { request } = https;\nhttps.request = (...all) => { const sent = request(...all); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return sent; };\nsyncBuiltinESMExports();\n');
-  const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=studio.test", "-addext", "subjectAltName=DNS:studio.test", "-keyout", file("key.pem"), "-out", file("cert.pem")]); assert.equal(made.status, 0, String(made.stderr));
-  const site = await online(["Shop"], { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) });
-  const proxy = createServer().on("connect", (request, socket) => { const line = connectTo(site.port, "127.0.0.1", () => { socket.write("HTTP/1.1 200 OK\r\n\r\n"); line.pipe(socket).pipe(line); }); for (const end of [line, socket]) end.on("error", () => { line.destroy(); socket.destroy(); }); });
-  await new Promise((done) => proxy.listen(0, "127.0.0.1", done)); closing.push(() => { proxy.closeAllConnections(); proxy.close(); });
-  const { task } = machine(site.url, await site.key("Shop"), { env: { HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, NODE_EXTRA_CA_CERTS: file("cert.pem"), NODE_OPTIONS: `--import ${pathToFileURL(file("slow.mjs"))}` } });
+  const { site, key, folder, env } = await behind(), slow = join(folder, "slow.mjs");
+  writeFileSync(slow, 'import https from "node:https";\nimport { syncBuiltinESMExports } from "node:module";\nconst { request } = https;\nhttps.request = (...all) => { const sent = request(...all); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return sent; };\nsyncBuiltinESMExports();\n');
+  const { task } = machine(site.url, key, { env: { ...env, NODE_OPTIONS: `--import ${pathToFileURL(slow)}` } });
   await task("start", "One", "--type", "feature"); assert.doesNotMatch(await task("next"), /Note:/); assert.equal((await site.things()).length, 1);
+});
+
+test("through a proxy, an answer that ends when the connection closes counts, and one that was cut does not", TLS, async () => {
+  const { site, key, env } = await behind(), all = '{"runs":["kept"],"misses":[]}', size = all.length;
+  // The two in the middle say everything, but not that it is everything.
+  for (const [answer, whole] of [[`\r\n${all}`, true], [`Content-Length: ${size + 1}\r\n\r\n${all}`, false], [`Transfer-Encoding: chunked\r\n\r\n${size.toString(16)}\r\n${all}\r\n`, false], [`\r\n${all.slice(0, -1)}`, false]]) {
+    let asked = 0; site.trouble = (request) => { asked += 1; request.resume().on("end", () => request.socket.end(`HTTP/1.1 200 OK\r\n${answer}`)); return true; };
+    const { task } = machine(site.url, key, { env }); await task("start", "One", "--type", "feature");
+    const text = await task("next"); assert.equal(/could not be reached/.test(text), !whole, `${answer}\n${text}`);
+    await task("next"); assert.equal(asked, whole ? 1 : 2, answer);
+  }
+});
+
+test("through a proxy, a server that goes silent ends at the time limit, also in the middle of its answer", TLS, async () => {
+  const { site, key, env } = await behind();
+  // The second one looks whole, but only the end of the connection says that it is.
+  for (const begins of ["", 'HTTP/1.1 200 OK\r\n\r\n{"runs":["kept"],"misses":[]}']) {
+    let asked = 0; site.trouble = (request) => { asked += 1; request.socket.write(begins); return true; };
+    const { task } = machine(site.url, key, { env }); await task("start", "One", "--type", "feature");
+    const start = Date.now(), text = await task("next"), took = Date.now() - start;
+    assert.deepEqual([asked, text.match(NOTE)?.length, text.includes("could not be reached")], [1, 1, true], text);
+    assert.ok(took > 3500 && took < 7500, `${took} ms`);
+  }
 });
 
 test("a task with checks, answers and reasons of today's engine arrives finished, without a text, and no computer writes over it", async () => {
