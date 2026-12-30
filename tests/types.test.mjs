@@ -243,3 +243,177 @@ test("types 36: the version before runs the main flow for everything, and takes 
   assert.match(read(here.root, ".claude/agents/toscanini-dev.md"), /Do more\./);
   assert.deepEqual(kept(), Object.fromEntries(own.map((path) => [path, files[path]])));
 });
+
+// ---- a task
+
+/** Commands of one conversation of Claude Code, with what its hooks say. */
+function talking(here, session, root = here.root) {
+  const hook = (event, more = {}) => { const out = here.run(root, ["hook", "claude"], JSON.stringify({ hook_event_name: event, session_id: session, cwd: root, ...more })); assert.equal(out.status, 0, out.stderr); return out.stdout ? JSON.parse(out.stdout) : null; };
+  const task = (...args) => here.ok(root, "task", ...args, "--session", session);
+  /** Whether an edit goes through: "" is yes, and otherwise why not. */
+  const edit = (who, path = "app.js") => hook("PreToolUse", { tool_name: "Edit", tool_input: { file_path: join(root, path) }, ...(who ? { agent_type: who, agent_id: who } : {}) })?.hookSpecificOutput?.permissionDecisionReason ?? "";
+  const says = (who, text = "VERDICT: APPROVE") => { hook("SubagentStart", { agent_type: who, agent_id: who }); return hook("SubagentStop", { agent_type: who, agent_id: who, last_assistant_message: text }); };
+  return { hook, task, edit, says, start: (type, title = "X") => task("start", title, "--type", type), record: () => recordOf(root, session) };
+}
+const recordOf = (root, session) => JSON.parse(read(root, `.toscanini/runtime/tasks/${JSON.parse(read(root, `.toscanini/runtime/sessions/${session}.json`)).task}/task.json`));
+const briefOf = (root, task, id) => read(root, `.toscanini/runtime/tasks/${task.id}/briefs/${id}.md`);
+
+test("types 3, 19: each type runs its flow, and the first lines say the type and the flow, also with one flow only", () => {
+  const here = hunting(), bug = talking(here, "a"), feature = talking(here, "b");
+  assert.match(bug.start("bug-fix"), /^Type of work: Bug fix\. Flow: Bug hunt\.\nTell the person both in one line, and go on\. If they say it is another type and no code was written yet: toscanini task cancel "<their words>" --session a, and start it again with --type <type>\.\n\nStep 1 of 2[\s\S]*- toscanini-bug-fix--dev /);
+  assert.match(feature.start("feature"), /^Type of work: New feature\. Flow: Mine\.\n[\s\S]*- toscanini-dev /);
+  assert.deepEqual([bug.record().slot, bug.record().flow.name, "slot" in feature.record()], ["bug-fix", "Bug hunt", false]);
+  assert.match(briefOf(here.root, bug.record(), "dev"), /Type of work: Bug fix\n[\s\S]*read `\.claude\/agents\/toscanini-bug-fix--dev\.md` completely/);
+  const one = known(MAIN);
+  assert.match(talking(one, "a").start("bug-fix"), /^Type of work: Bug fix\. Flow: Mine\.\nTell the person both in one line/);
+  // A flow without types of work has nothing to choose.
+  const none = known(typed(flowOf("Plain"), []));
+  assert.match(none.ok(none.root, "task", "start", "X", "--session", "a"), /^Flow: Plain\.\nTell the person in one line, and go on\.\n/);
+});
+
+test("types 8: a type that is off refuses, with the ones to choose from, and back on it has the flow of its row", () => {
+  const here = hunting();
+  choose(here, here.root, [["Bug hunt", "bug-fix", "production-bug"]], { types: ["feature", "small-fix", "production-bug"] });
+  const off = here.run(here.root, ["task", "start", "X", "--type", "bug-fix", "--session", "a"]);
+  assert.match(off.stderr, /"Bug fix" is not used in this project\. Ask the person which one to use: feature \(New feature\), small-fix \(Small fix\), production-bug \(Production bug\)/);
+  assert.match(talking(here, "b").start("production-bug"), /Flow: Bug hunt\./);
+  assert.match(talking(here, "c").start("feature"), /Flow: Mine\./);
+  choose(here, here.root, [["Bug hunt", "bug-fix", "production-bug"]], { types: null });
+  assert.match(talking(here, "d").start("bug-fix"), /Flow: Bug hunt\./);
+});
+
+test("types 9: a flow that does not have the type runs for it, with everyone in it, and all say the name of the type", () => {
+  const hunt = typed({ ...HUNT, steps: [HUNT.steps[0], { ...HUNT.steps[1], agents: [agent("rev", { when: { skips: ["production-bug"] } })] }] }, [{ id: "bug-fix", name: "Bug" }]);
+  const here = hunting(MAIN, hunt), { start, says, task, record } = talking(here, "a");
+  assert.match(start("production-bug"), /^Type of work: Production bug\. Flow: Bug hunt\./);
+  assert.match(briefOf(here.root, record(), "dev"), /Type of work: Production bug\n/);
+  says("toscanini-bug-fix--dev"); assert.match(task("next"), /- toscanini-bug-fix--rev /);
+  says("toscanini-bug-fix--rev"); assert.match(task("next"), /Production bug, with the flow "Bug hunt"\./);
+  here.studio((store) => assert.deepEqual(store.runs().map(({ type }) => type), ["Production bug"]));
+  // The name is the one that the project has, also when the other flow says it in its own way.
+  assert.match(talking(here, "b").start("bug-fix"), /^Type of work: Bug fix\./);
+});
+
+test("types 13: in a task only the agents of its own flow count, by their whole name", () => {
+  const here = hunting(), bug = talking(here, "a"), feature = talking(here, "b");
+  bug.start("bug-fix"); feature.start("feature");
+  assert.equal(bug.edit("toscanini-bug-fix--dev"), "");
+  assert.match(bug.edit("toscanini-dev"), /only toscanini-bug-fix--dev changes code/);
+  assert.equal(feature.edit("toscanini-dev"), "");
+  assert.match(feature.edit("toscanini-bug-fix--dev"), /only toscanini-dev changes code/);
+  // The names as Codex writes them.
+  assert.equal(bug.edit("toscanini_bug_fix__dev"), "");
+  assert.match(bug.edit("toscanini_dev"), /changes code/);
+  bug.says("toscanini-dev"); assert.deepEqual(bug.record().results, {});
+  feature.says("toscanini-bug-fix--dev"); assert.deepEqual(feature.record().results, {});
+  bug.says("toscanini_bug_fix__dev"); feature.says("toscanini-dev");
+  assert.deepEqual([Object.keys(bug.record().results), Object.keys(feature.record().results)], [["dev"], ["dev"]]);
+  // By hand it is the id, or the name of the subagent.
+  for (const [at, name] of ["dev", "bug-fix--dev", "toscanini-bug-fix--dev", "toscanini_bug_fix__dev"].entries()) {
+    const free = talking(here, `n${at}`); free.start("bug-fix");
+    assert.equal(here.ok(here.root, "task", "done", name, "approve", "Good.", "--session", `n${at}`), "Recorded. Run 'toscanini task next'.\n");
+  }
+});
+
+test("types 13: Codex starts the agents of the flow by their own names", () => {
+  const here = hunting(), out = here.run(here.root, ["hook", "codex"], JSON.stringify({ hook_event_name: "SessionStart", session_id: "x", cwd: here.root, source: "startup" }));
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(talking(here, "x").start("bug-fix"), /- toscanini_bug_fix__dev — tell it/);
+  assert.match(briefOf(here.root, recordOf(here.root, "x"), "dev"), /read `\.codex\/agents\/toscanini-bug-fix--dev\.toml` completely/);
+});
+
+test("types 17: a command of the other flow waits for the yes of the person, once for the same command in the same folder", () => {
+  const checking = (flow, check) => ({ ...flow, steps: [{ ...flow.steps[0], after: { check } }, flow.steps[1]] });
+  const passes = (here, session, type, who, asks) => {
+    const { start, says, task } = talking(here, session);
+    start(type); says(who); const said = task("next");
+    if (!asks) { assert.doesNotMatch(said, /has not allowed/); return; }
+    assert.match(said, new RegExp(`has not allowed it on this computer yet[\\s\\S]*\`${asks}\``));
+    const { hook } = talking(here, session); hook("UserPromptSubmit", { prompt: "yes, run it" });
+    assert.doesNotMatch(here.ok(here.root, "task", "answer", "yes, run it", "--go-on", "--session", session), /has not allowed/);
+  };
+  const other = hunting(checking(MAIN, "echo main"), checking(HUNT, "echo hunt"));
+  passes(other, "a", "feature", "toscanini-dev", "echo main");
+  passes(other, "b", "bug-fix", "toscanini-bug-fix--dev", "echo hunt");
+  passes(other, "c", "bug-fix", "toscanini-bug-fix--dev", "");
+  const same = hunting(checking(MAIN, "echo same"), checking(HUNT, "echo same"));
+  passes(same, "a", "bug-fix", "toscanini-bug-fix--dev", "echo same");
+  passes(same, "b", "feature", "toscanini-dev", "");
+});
+
+test("types 20: a task of the wrong type is cancelled and starts again with the other flow, and nothing passes between them", () => {
+  const here = hunting(), { start, says, task, record, edit } = talking(here, "a");
+  start("bug-fix", "One");
+  assert.match(task("cancel", "This is a feature"), /^Cancelled\./);
+  assert.match(edit("toscanini-bug-fix--dev"), /there is no open task/);
+  assert.match(start("feature", "Two"), /^Type of work: New feature\. Flow: Mine\./);
+  assert.match(edit("toscanini-bug-fix--dev"), /only toscanini-dev/);
+  assert.equal(edit("toscanini-dev"), "");
+  says("toscanini-dev");
+  assert.deepEqual([record().title, Object.keys(record().results)], ["Two", ["dev"]]);
+  assert.match(here.ok(here.root, "history"), /finished|open {2}Two[\s\S]*cancelled {2}One/);
+});
+
+test("types 21: an open task ends with its own steps and agents when its type gets another flow, or its flow another name for its files", () => {
+  const change = {
+    "another flow": (here) => { here.studio((store) => store.createFlow(typed(flowOf("Third", "Third way.")))); choose(here, here.root, [["Third", "production-bug"]]); },
+    "another first type": (here) => choose(here, here.root, [["Bug hunt", "production-bug"]]),
+    "no other flow": (here) => choose(here, here.root, []),
+  };
+  for (const [name, now] of Object.entries(change)) {
+    const here = hunting(MAIN, withSkill(HUNT, skill)), { start, says, task } = talking(here, "a");
+    start("bug-fix"); now(here);
+    // Another conversation brings the change.
+    assert.match(talking(here, "b").start("production-bug"), name === "another flow" ? /Flow: Third/ : name === "no other flow" ? /Flow: Mine/ : /Flow: Bug hunt/);
+    for (const path of [".claude/agents/toscanini-bug-fix--dev.md", ".claude/agents/toscanini-bug-fix--rev.md", ".toscanini/flows/skills/spec-driven-development/SKILL.md"]) assert.ok(existsSync(join(here.root, path)), `${name}: ${path}`);
+    says("toscanini-bug-fix--dev"); assert.match(task("next"), /- toscanini-bug-fix--rev /, name);
+    says("toscanini-bug-fix--rev"); assert.match(task("next"), /The task is finished[\s\S]*the flow "Bug hunt"/, name);
+    here.ok(here.root, "update");
+    assert.deepEqual(second(here.root).filter((path) => path.includes("toscanini-bug-fix--")), [], name);
+    if (name === "no other flow") assert.equal(existsSync(join(here.root, ".toscanini/flows")), false);
+  }
+});
+
+test("types 22: another flow that comes or goes changes nothing for an open task of the main one", () => {
+  const here = known(MAIN), { start, says, task } = talking(here, "a");
+  start("feature");
+  const main = () => Object.fromEntries(Object.entries(filesIn(here.root)).filter(([path]) => /agents\/toscanini-[a-z]+\.|^\.toscanini\/(flow\.|lock)/.test(path))), first = main();
+  here.studio((store) => store.createFlow(HUNT)); choose(here, here.root, [["Bug hunt", "bug-fix"]]);
+  here.ok(here.root, "update"); assert.deepEqual(main(), first);
+  says("toscanini-dev"); assert.match(task("next"), /- toscanini-rev /);
+  choose(here, here.root, []);
+  here.ok(here.root, "update"); assert.deepEqual(main(), first);
+  says("toscanini-rev"); assert.match(task("next"), /The task is finished/);
+});
+
+test("types 41: a lesson from a task goes to the agent of the flow of its type, and only the tasks of these types have it", () => {
+  const here = hunting(), { start, says, task, record } = talking(here, "a");
+  start("bug-fix"); says("toscanini-bug-fix--dev"); task("next"); says("toscanini-bug-fix--rev", "It breaks.\nVERDICT: REJECT"); task("next");
+  task("cancel", "Enough");
+  assert.match(here.ok(here.root, "task", "learn", "toscanini-bug-fix--dev", "Look for the cause first.", "--why", "It broke.", "--task", record().id), /Suggested for dev/);
+  const [waits] = here.studio((store) => store.suggestions());
+  assert.deepEqual([waits.type, waits.agent], ["bug-fix", "dev"]);
+  here.studio((store) => store.decide(waits.id, { action: "use", text: "Look for the cause first.", project: waits.project }));
+  const linked = () => here.studio((store) => { const project = store.projectAt(here.root), flows = store.projectFlows(project.id); return flows.map(({ flow }) => flow.steps[0].agents[0].member !== ""); });
+  assert.deepEqual(linked(), [false, true]);
+  assert.equal(here.studio((store) => store.suggestions()[0].now.works), true);
+  const bug = talking(here, "b"), feature = talking(here, "c"), prod = talking(here, "d");
+  bug.start("bug-fix"); feature.start("feature"); prod.start("production-bug");
+  assert.match(briefOf(here.root, bug.record(), "dev"), /What you have learned in this project[\s\S]*Look for the cause first\./);
+  assert.match(briefOf(here.root, prod.record(), "dev"), /Look for the cause first\./);
+  assert.doesNotMatch(briefOf(here.root, feature.record(), "dev"), /Look for the cause first\./);
+  // A problem that got through says it with the name of the subagent too.
+  here.ok(here.root, "history", "missed", record().id, "--title", "It broke again", "--why", "Nobody looked", "--agent", "toscanini-bug-fix--rev=did not run it", "--proposed", "bug-fix--rev=Run it.");
+  assert.deepEqual(here.studio((store) => store.suggestions().filter(({ text }) => text === "Run it.").map(({ type, agent }) => [type, agent])), [["bug-fix", "rev"]]);
+});
+
+test("types 44: a machine in the cloud with a key and no Studio runs the flow of the type from the repository", () => {
+  const here = hunting(); here.git(here.root, "add", "."); here.git(here.root, "commit", "-qm", "flows");
+  const cloud = computer(), root = join(cloud.top, "shop"); cloud.git(cloud.top, "clone", "-q", here.root, root);
+  const env = { ...cloud.env, TOSCANINI_HISTORY_KEY: `shop:${"k".repeat(43)}`, TOSCANINI_URL: "http://127.0.0.1:9" };
+  const out = spawnSync(process.execPath, ["--import", resolve("tests/offline.mjs"), resolve("scripts/toscanini.mjs"), "task", "start", "X", "--type", "bug-fix", "--session", "a"], { cwd: root, encoding: "utf8", env });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^Type of work: Bug fix\. Flow: Bug hunt\.\n[\s\S]*toscanini-bug-fix--dev/);
+  assert.equal(cloud.git(root, "status", "--porcelain"), "");
+  cloud.studio((store) => assert.deepEqual(store.projects().items, []));
+});

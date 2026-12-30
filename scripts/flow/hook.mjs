@@ -2,9 +2,10 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { DOCUMENT, PREFIX, projectRoot, real, TEST } from "./common.mjs";
+import { DOCUMENT, projectRoot, real, TEST } from "./common.mjs";
 import { freshen } from "./studio.mjs";
-import { addTokens, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
+import { agentsIn } from "./join.mjs";
+import { addTokens, calledIn, currentStep, findAgent, hear, inTurn, openElsewhere, pending, readSession, record, save as store, saveSession, say, sessionTask, sweep, readTask } from "./task.mjs";
 import { owed } from "./subjects.mjs";
 import { personWords } from "./words.mjs";
 
@@ -16,7 +17,8 @@ function editedFiles(input) {
 }
 
 const verdictIn = (text) => [...String(text ?? "").matchAll(/^[\s*_`>#-]*VERDICT:\s*\**\s*(APPROVE|REJECT)/gim)].at(-1)?.[1].toLowerCase();
-const flowAgent = (type) => { const id = String(type ?? "").replaceAll("_", "-"); return id.startsWith(PREFIX) ? id.slice(PREFIX.length) : null; };
+/** Which agent of the task a subagent is, by its whole name: an agent of another flow of the project can have the same id. */
+const flowAgent = (task, type) => { const name = String(type ?? "").replaceAll("_", "-"); return agentsIn(task.flow).find(({ id }) => calledIn(task, id) === name)?.id ?? null; };
 
 /** What an agent used, from its own transcript in Claude Code: what it read for the first time and what it wrote. What came again from
     the cache is most of the volume and little of the cost, so it is not counted. Nothing is known when there is no transcript, as in Codex. */
@@ -43,12 +45,12 @@ function beforeEdit(root, input, tool) {
   }
   if (task.status === "waiting") return `The task is waiting for the person to decide. Ask them, then record their words with 'toscanini task answer'.`;
   if (task.needs === "checks") return `Toscanini is running a check with the files as they are, so nobody changes them now. Run 'toscanini task next --session ${session}', which waits for its end.`;
-  const step = currentStep(task), agent = flowAgent(input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
+  const step = currentStep(task), agent = flowAgent(task, input.agent_type), editors = step.agents.filter((item) => item.edits && pending(task).includes(item.id));
   // Codex does not say which subagent makes an edit, so there the step is checked and the agent is not.
   const unknown = tool === "codex" && !input.agent_type;
   if (editors.length && (unknown || editors.some((item) => item.id === agent))) return null;
   if ((unknown || (agent && pending(task).includes(agent))) && code.every((path) => TEST.test(path))) return null;
-  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => PREFIX + item.id).join(" or ")} changes code. Start it as a subagent.`;
+  if (editors.length) return `In the ${step.name} step only ${editors.map((item) => calledIn(task, item.id)).join(" or ")} changes code. Start it as a subagent.`;
   return `The task is in the ${step.name} step, where nobody changes product code. Run 'toscanini task next --session ${session}' to see what comes now.`;
 }
 
@@ -92,14 +94,14 @@ async function handle(root, input, tool) {
   }
   const key = input.agent_id ?? input.agent_type;
   if (event === "SubagentStart") {
-    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[key] = { agent: flowAgent(input.agent_type), at: Date.now() }; delete fresh.handed?.[key]; store(root, fresh); });
+    inTurn(root, () => { const fresh = readTask(root, task.id); fresh.running[key] = { agent: flowAgent(fresh, input.agent_type), at: Date.now() }; delete fresh.handed?.[key]; store(root, fresh); });
     return null;
   }
   // In Claude Code's auto mode a subagent hands its report back with a tool, and the message of its stop can be empty or another one.
   // Only a call made inside the subagent has its id, so the main agent cannot give a verdict this way.
   const handing = event === "PostToolUse" && input.tool_name === "SubagentHandback" && Boolean(input.agent_id);
   if (handing || event === "SubagentStop") {
-    const id = flowAgent(input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text), tokens = handing ? 0 : tokensIn(input.agent_transcript_path, Date.parse(task.started));
+    const id = flowAgent(task, input.agent_type), text = String((handing ? input.tool_input?.message : input.last_assistant_message) ?? ""), verdict = verdictIn(text), tokens = handing ? 0 : tokensIn(input.agent_transcript_path, Date.parse(task.started));
     return inTurn(root, () => {
       const fresh = readTask(root, task.id), before = fresh.handed?.[key], known = id && findAgent(fresh, id);
       // The verdict of this ending is already here. The next stop of the same agent is another ending.

@@ -8,6 +8,7 @@
 
 import { join } from "node:path";
 import { plain, TAKEN_OUT } from "../studio/runs.mjs";
+import { idFrom } from "./common.mjs";
 import { agentsIn } from "./join.mjs";
 import { RUNTIME } from "./project.mjs";
 import { findAgent, save } from "./task.mjs";
@@ -20,7 +21,6 @@ const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 const spoken = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
 /** A date of this time. Another one can be too large to count from. */
 const isDate = (value) => typeof value === "string" && value.length <= 40 && Date.parse(value) > 0 && Date.parse(value) < 4e12;
-const agentId = (name) => String(name ?? "").trim().replaceAll("_", "-").replace(/^toscanini-/, "");
 
 const called = (task) => (isText(task.title) ? task.title : task.id);
 
@@ -71,7 +71,7 @@ export function learnState(task) {
 }
 /** The same, as Studio keeps it. */
 export function toKeep(project, task) {
-  const { at, items, nothing } = learnedIn(task), of = { project, task: task.id, at };
+  const { at, items, nothing } = learnedIn(task), of = { project, task: task.id, at, ...(task.type ? { type: task.type } : {}) };
   if (nothing) return [{ ...of, nothing: true, why: nothing }];
   // A millisecond between them keeps their order.
   const first = Date.parse(at) || Date.now();
@@ -133,7 +133,7 @@ const reason = (why) => { if (!isText(why)) throw new Error('Say what happened, 
 
 export function suggest(root, task, given, words, why) {
   mustBeOver(task);
-  const id = agentId(given), agent = agentsIn(task.flow).find((other) => other.id === id);
+  const id = idFrom(given, task.slot), agent = agentsIn(task.flow).find((other) => other.id === id);
   if (!agent) throw new Error(`"${given}" is not an agent of this task. They are: ${agentsIn(task.flow).map((other) => other.id).join(", ")}`);
   if (!isText(words)) throw new Error(`Write the lesson: ${command(task)} ${id} "<lesson>" --why "<what happened>"`);
   if (words.trim().length > LONGEST) throw new Error(`The lesson has ${words.trim().length} characters, and ${LONGEST} is the most. Say it in one or two sentences.`);

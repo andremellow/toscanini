@@ -8,11 +8,12 @@
 import { appendFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, posix, relative as between, resolve, sep } from "node:path";
+import { mapAgents } from "../studio/changes.mjs";
 import { isId, slugify } from "../studio/flow.mjs";
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, callOf, canBlock, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
-import { digest, DOCUMENT, git, inside, isHere, json, locked, PREFIX, readJson, real, TEST, write } from "./common.mjs";
+import { calledAs, digest, DOCUMENT, git, inside, isHere, json, locked, readJson, real, TEST, write } from "./common.mjs";
 import { checkRuntime, flowDigest, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
 import { answerLines, answerSubject, callAgent, callLines, forgetChecks, hearAnswers, mustAnswer, questions, unchecked } from "./subjects.mjs";
@@ -31,7 +32,7 @@ const safe = (value) => String(value).replace(/[^\w.-]/g, "_").slice(0, 120);
 export function usable(task, id) {
   try {
     const agents = (task.flow?.steps ?? []).flatMap((step) => step.agents);
-    return task.id === id && agents.every((agent) => isId(agent.id)) && [task.base, task.tree, task.entry, ...(task.history ?? []).map((entry) => entry.tree)].every(isObject)
+    return task.id === id && (task.slot === undefined || isId(task.slot)) && agents.every((agent) => isId(agent.id)) && [task.base, task.tree, task.entry, ...(task.history ?? []).map((entry) => entry.tree)].every(isObject)
       && (!["open", "waiting"].includes(task.status) || Boolean(currentStep(task)));
   } catch { return false; }
 }
@@ -279,6 +280,8 @@ function innerCode(root, tree) {
 const buildAt = (flow) => { const at = flow.steps.findIndex((step) => step.agents.some((agent) => agent.edits)); return at < 0 ? 0 : at; };
 export const currentStep = (task) => task.flow.steps[task.at];
 export const findAgent = (task, id) => (id === CHECK ? { id, name: "Toscanini's check", onReject: "", when: {} } : agentsIn(task.flow).find((agent) => agent.id === id));
+/** The name of the subagent of an agent, and of its file. The ones of a flow that only some types of work use have the `slot` of the task in it. */
+export const calledIn = (task, id) => calledAs(task.slot, id);
 export const pending = (task) => (task.joined ?? []).filter((id) => !task.results[id]);
 const stepNamed = (task, onReject) => task.flow.steps.findIndex((step) => `step:${step.id}` === onReject);
 
@@ -684,11 +687,23 @@ function finish(root, task) {
 
 // ---- commands
 
+/** The flow of a type of work, with the `slot` that its agents are known by when it is not the main one. The types are the ones of the main flow,
+    so another flow gets the name of this one, and leaves out nobody for a type it does not have. */
+function flowFor({ flow, others = [] }, type) {
+  const other = others.find(({ types }) => types.includes(type)), named = flow.types.find(({ id }) => id === type);
+  if (!other) return { flow };
+  if (other.flow.types.some(({ id }) => id === type)) return { slot: other.types[0], flow: { ...other.flow, types: other.flow.types.map((item) => (item.id === type ? named : item)) } };
+  const anyType = (agent) => { const { skips, ...when } = agent.when, left = skips?.filter((id) => id !== type) ?? []; return { ...agent, when: left.length ? { ...when, skips: left } : when }; };
+  return { slot: other.types[0], flow: { ...mapAgents(other.flow, anyType), types: [...other.flow.types, named] } };
+}
+
 export function start(root, { title, type, session, tool, lessons = {} }) {
-  const saved = readFlow(root), types = typesOf(saved);
+  const saved = readFlow(root), types = typesOf(saved), off = saved.flow.types.find((item) => item.id === type && !types.includes(item));
   if (!title?.trim()) throw new Error('Give the task a short title: toscanini task start "<title>" --type <type>');
+  if (off) throw new Error(`"${off.name}" is not used in this project. Ask the person which one to use: ${types.map((item) => `${item.id} (${item.name})`).join(", ")}`);
   if (types.length && !types.some((item) => item.id === type)) throw new Error(`Say the type of work with --type: ${types.map((item) => item.id).join(", ")}`);
-  if (!saved.flow.steps.some((step) => step.agents.length)) throw new Error("This flow has no agents yet. Add some in Toscanini Studio.");
+  const { flow, slot } = flowFor(saved, type);
+  if (!flow.steps.some((step) => step.agents.length)) throw new Error("This flow has no agents yet. Add some in Toscanini Studio.");
   const known = readSession(root, session), current = known.task && readTask(root, known.task);
   if (current && ["open", "waiting"].includes(current.status)) throw new Error(`"${current.title}" is still open in this session. Finish it, or close it with 'toscanini task cancel "<reason>"' if the person asks.`);
   const inGit = git(root, ["rev-parse", "--is-inside-work-tree"]) !== null;
@@ -698,7 +713,7 @@ export function start(root, { title, type, session, tool, lessons = {} }) {
   while (existsSync(runtime(root, `tasks/${id}`))) id += "x";
   const task = {
     schemaVersion: 1, id, title: title.trim(), type: types.length ? type : null, status: "open", started: now(), session: session ?? null, tool: known.tool ?? tool ?? null, lessons,
-    flowDigest: flowDigest(saved), flow: saved.flow, areas: saved.areas, ...(saved.tests ? { tests: saved.tests } : {}), git: inGit, base, before: (inGit && dirty(root, base)) || {},
+    flowDigest: flowDigest(saved), flow, ...(slot ? { slot } : {}), areas: saved.areas, ...(saved.tests ? { tests: saved.tests } : {}), git: inGit, base, before: (inGit && dirty(root, base)) || {},
     planned: null, at: 0, joined: null, out: [], results: {}, rounds: {}, findings: [], answers: [], history: [], running: {}, notes: [], stops: 0, subjects: {}, calls: [],
   };
   advance(root, task);
@@ -749,7 +764,7 @@ export function declare(root, task, id, verdict, text, { unseen }) {
   if (!["approve", "reject"].includes(verdict)) throw new Error("The verdict is approve or reject");
   if (!text?.trim()) throw new Error("Add the agent's final message");
   if (!pending(task).includes(id)) throw new Error(`${id} is not expected now. Waiting for: ${pending(task).join(", ") || "nobody"}`);
-  if (watched(root, task) && !unseen) throw new Error(`Toscanini reads the verdict of ${PREFIX}${id} by itself when that subagent finishes, and it has not seen one yet. Start it. If it did run and was not seen, repeat this with --unseen, and the report will say so.`);
+  if (watched(root, task) && !unseen) throw new Error(`Toscanini reads the verdict of ${calledIn(task, id)} by itself when that subagent finishes, and it has not seen one yet. Start it. If it did run and was not seen, repeat this with --unseen, and the report will say so.`);
   record(root, task, id, { verdict, text, witnessed: false });
 }
 
@@ -884,7 +899,7 @@ function brief(root, task, agent) {
   const lines = (items) => items.map((lesson) => `- ${lesson.text}`).join("\n");
   // Not every coding agent starts the one that was asked for, so the brief can turn any helper into it.
   // A task taken from the other tool can have agents that the flow lost, and then only the file of that tool is there.
-  const written = [`.claude/agents/${PREFIX}${agent.id}.md`, `.codex/agents/${PREFIX}${agent.id}.toml`];
+  const written = [`.claude/agents/${calledIn(task, agent.id)}.md`, `.codex/agents/${calledIn(task, agent.id)}.toml`];
   if (task.tool === "codex") written.reverse();
   const file = written.find((path) => existsSync(join(root, path))) ?? written[0], why = task.in?.find((item) => item.agent === agent.id)?.why;
   return [
@@ -1003,10 +1018,17 @@ The folders with a technology that Toscanini knows: ${foldersOf(task.areas)}. A 
   return `${where}. Task: ${task.title}
 ${lighter.length ? `\nThis type of work leaves out ${lighter.map((agent) => agent.name).join(", ")}. Tell the person that you chose this type, so they can correct it.\n` : ""}
 Start ${agents.length > 1 ? `these agents now, ${oneByOne(agents) ? "one after the other in this order, waiting for each to finish before the next" : "at the same time"}, each one` : "this agent now"} as a subagent${task.tool === "codex" ? ', with agent_type and task_name both set to the name below and fork_turns set to "none"' : " with this exact name"}:
-${agents.map((agent) => `- ${task.tool === "codex" ? codexName(agent.id) : PREFIX + agent.id}${task.tool ? "" : ` (${codexName(agent.id)} in Codex)`} — tell it to read ${relative(task.id, `briefs/${agent.id}.md`)} first, then add the person's request in their words and any file they pointed to`).join("\n")}
+${agents.map((agent) => `- ${task.tool === "codex" ? codexName(agent.id, task.slot) : calledIn(task, agent.id)}${task.tool ? "" : ` (${codexName(agent.id, task.slot)} in Codex)`} — tell it to read ${relative(task.id, `briefs/${agent.id}.md`)} first, then add the person's request in their words and any file they pointed to`).join("\n")}
 ${why.length ? `\nWhy they join: ${why.map((item) => `${findAgent(task, item.agent).name} (${item.why})`).join("; ")}.\n` : ""}${task.out.length ? `\nStaying out: ${task.out.map((item) => `${findAgent(task, item.agent).name} (${item.why})`).join("; ")}.\n` : ""}${task.findings.length ? "\nThe task came back to this step. The brief has what must be fixed.\n" : ""}
 Do not add your own opinion of the work, and do not do it yourself. When ${agents.length > 1 ? "all of them have" : "it has"} finished:
 ${live ? "" : `${agents.map((agent) => `  toscanini task done ${agent.id} approve|reject "<its final message>"${flag}`).join("\n")}\n`}  toscanini task next${flag}`;
+}
+
+/** The first lines of a new task: the person hears which type and which flow it is, while it is easy to choose another. */
+export function firstLines(task) {
+  const type = task.flow.types.find((item) => item.id === task.type)?.name, flag = task.session ? ` --session ${task.session}` : "";
+  if (!type) return `Flow: ${task.flow.name}.\nTell the person in one line, and go on.\n\n`;
+  return `Type of work: ${type}. Flow: ${task.flow.name}.\nTell the person both in one line, and go on. If they say it is another type and no code was written yet: toscanini task cancel "<their words>"${flag}, and start it again with --type <type>.\n\n`;
 }
 
 export function report(task) {

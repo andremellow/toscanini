@@ -6,7 +6,7 @@ import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { digest as hash, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { digest as hash, idFrom, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
 import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
@@ -322,10 +322,10 @@ export async function taskCommand(args) {
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
     const note = await freshen(root), own = strange(root, values.session), early = unstarted(root, session);
-    const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
+    const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) }));
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}. Toscanini's hooks look for that one, so they will not find the task and will refuse the edits.\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
-    return console.log(warning + note + await goOn(root, task));
+    return console.log(tasks.firstLines(task) + warning + note + await goOn(root, task));
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
@@ -372,7 +372,7 @@ export async function taskCommand(args) {
     if (action === "call") { let said; ({ going, said } = tasks.call(root, task, rest[0], rest.slice(1).join(" "))); return `${said}\n\n`; }
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return `Cancelled.${hint(task)}`; }
-    if (action === "done") { tasks.declare(root, task, String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, ""), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
+    if (action === "done") { tasks.declare(root, task, idFrom(rest[0], task.slot), rest[1], rest.slice(2).join(" "), values); return "Recorded. Run 'toscanini task next'."; }
     if (action === "answer") {
       const go = [values.again && "again", values.back, values["go-on"] && "on", values.without && "without"].filter(Boolean);
       if (go.length !== 1) throw new Error("Choose one: --again, --back <step>, --go-on or --without");
@@ -445,7 +445,8 @@ export async function historyCommand(args) {
       const task = rest.length === 1 && (away ? mine.find(({ id }) => id === rest[0] || refOf(id) === rest[0]) : oneTask(store, project.id, rest[0]));
       if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history${away ? "" : ` --project "${project.name}"`}`);
       const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
-      const named = (item) => { const at = item.indexOf("="); return { at, id: item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "") }; };
+      // The record does not say how the agents of a flow for some types are called, so what is before their id is taken away.
+      const named = (item) => { const at = item.indexOf("="); const id = idFrom(item.slice(0, at)); return { at, id: agents.has(id) ? id : id.replace(/^.*?--/, "") }; };
       const missed = values.agent.map((item) => {
         const { at, id } = named(item);
         if (at < 1 || !agents.has(id)) throw new Error(`--agent needs "<id>=<why>", and the agents of this task are: ${[...agents.keys()].join(", ")}`);
@@ -463,7 +464,9 @@ export async function historyCommand(args) {
         if (proposed.some(({ id }) => id)) console.log("Note: Studio on this machine does not have this project, so nobody can accept a lesson there, and its words do not go to the account. Tell it to the person.");
       } else {
         const kept = [], problem = store.keepMiss(miss);
-        for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
+        // History has the name of the type, and the lesson goes to the flow that this type uses.
+        const typeOf = ({ flow, type }) => [...(flow.types ?? []), ...(store.readProject(project.id).base.types ?? [])].find(({ name }) => name === type)?.id;
+        for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, type: typeOf(task), agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
         store.retold({ project: project.id, problem, kept });
       }
       // In Studio it is safe already, so there only the account may not hear of it.

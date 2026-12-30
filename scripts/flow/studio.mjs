@@ -53,14 +53,17 @@ export function heard(store, news = false) {
 
 // What the people of the team have learned stays on this computer: it goes into the brief of a task, never into the repository.
 const lessonsFile = (root) => inside(root, ".toscanini/runtime/lessons.json");
-function keepLessons(root, flow) {
+function keepLessons(root, [main, ...others]) {
   checkRuntime(root);
-  const agents = {};
-  for (const agent of flow.steps.flatMap((step) => step.agents)) if (agent.lessons?.length) agents[agent.id] = agent.lessons.map(({ text, project }) => ({ text, everywhere: !project }));
-  write(lessonsFile(root), json({ at: Date.now(), agents }));
+  const of = ({ flow }) => Object.fromEntries(flow.steps.flatMap((step) => step.agents).filter(({ lessons }) => lessons?.length).map(({ id, lessons }) => [id, lessons.map(({ text, project }) => ({ text, everywhere: !project }))]));
+  write(lessonsFile(root), json({ at: Date.now(), agents: of(main), ...(others.length ? { types: Object.fromEntries(others.flatMap((other) => other.types.map((type) => [type, of(other)]))) } : {}) }));
 }
 const checkedLately = (root) => Date.now() - (readJson(lessonsFile(root))?.at ?? 0) < 12 * 60 * 60_000;
-export const lessonsFor = (root) => readJson(lessonsFile(root))?.agents ?? {};
+/** What the agents of a type of work have learned. The same id can be another person in the flow of another type. */
+export function lessonsFor(root, type) {
+  const { agents, types } = readJson(lessonsFile(root)) ?? {};
+  return (readFlow(root).others?.some((other) => other.types.includes(type)) ? types?.[type] : agents) ?? {};
+}
 
 const newer = (a, b) => { const [x, y] = [a, b ?? "0"].map((value) => value.split(".").map(Number)); for (let at = 0; at < 3; at += 1) if ((x[at] ?? 0) !== (y[at] ?? 0)) return (x[at] ?? 0) > (y[at] ?? 0); return false; };
 
@@ -159,7 +162,7 @@ export async function freshen(root) {
       if (came.news) await heard(store, true);
       if (came.elsewhere) return `Note: Studio has a project called "${came.elsewhere}", from another computer, so this folder was not added by itself. This task uses the flow in the repository. Tell the person to run 'toscanini init' here, to connect both or to say that they are two projects.\n\n`;
       // The files are as they came. What this computer would write in them waits for the next task.
-      if (came.made) { keepLessons(root, store.projectFlow(came.project.id)); return ""; }
+      if (came.made) { keepLessons(root, store.projectFlows(came.project.id)); return ""; }
       return freshenNow(store, root, studioProject(store, root), came.flow);
     });
   } catch (error) {
@@ -171,7 +174,7 @@ async function freshenNow(store, root, found, arrived) {
   const project = takeAnswers(store, root, found);
   if (!project) return "";
   const studio = studioConfig(store, project), state = stateOf(store, root, project);
-  keepLessons(root, store.projectFlow(project.id));
+  keepLessons(root, store.projectFlows(project.id));
   const here = readFlow(root).flow, other = flowMark(here) !== flowMark(studio.flow);
   const note = state === "both" || (state === "project" && other) ? `Note: the flow in Studio and the one in this repository are different. This task uses the repository's${other ? `, "${here.name}"` : ""}.${other && arrived ? " Studio shows both." : ""} Tell the person to choose with 'toscanini update --from studio' or '--from project'${other ? ", or in Studio, in Projects" : ""}.\n\n` : "";
   if (state === "both") return note;

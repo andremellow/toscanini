@@ -49,7 +49,7 @@ function facts(skill, agents = []) {
   return [
     `${title} (${nameOf(skill)}): ${about}`,
     `  ${[`for ${listed(technologies.map(techName)) || "any technology"}`, label && `about ${label}`, `${license} license`, scripts ? `${scripts} ${scripts === 1 ? "script" : "scripts"}` : "no scripts", stars && `${stars} stars`, `by ${by}`].filter(Boolean).join("; ")}`,
-    ...(note ? [`  Note: ${note}`] : []), ...followers, `  ${linkOf(skill)}`,
+    ...(note ? [`  Note: ${note}`] : []), ...new Set(followers), `  ${linkOf(skill)}`,
   ].join("\n");
 }
 
@@ -59,7 +59,7 @@ function projectAt(target = ".") {
   if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`There is no folder ${target}`);
   const root = projectRoot(target);
   let note = "";
-  if (root) try { const { flow, areas } = readFlow(root); return { agents: agentsIn(flow), areas, note }; } catch { note = "Note: .toscanini/flow.json cannot be used, so the technologies come from the files."; }
+  if (root) try { const { flow, others = [], areas } = readFlow(root); return { agents: [flow, ...others.map((other) => other.flow)].flatMap(agentsIn), areas, note }; } catch { note = "Note: .toscanini/flow.json cannot be used, so the technologies come from the files."; }
   // Someone may keep the whole home folder in Git. Everything of theirs is in there, so it is never a project, and neither is a folder around it.
   const home = existsSync(homedir()) && realpathSync(homedir()), hasHome = (folder) => home && join(home, "/").startsWith(join(folder, "/"));
   const top = root ?? repositoryOf(target), folder = hasHome(top) ? realpathSync(target) : top;

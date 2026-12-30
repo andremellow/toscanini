@@ -6,7 +6,7 @@
 // Only what the person accepts becomes a lesson, and it travels as every lesson does.
 
 import { createHash } from "node:crypto";
-import { applyChanges, mapAgents, personOf } from "./changes.mjs";
+import { applyChanges, mapAgents, personOf, placeFor, placesOf, withPlace } from "./changes.mjs";
 import { cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { bare, keyOf, plain, RECORDS, refOf, TAKEN_OUT } from "./runs.mjs";
 import { Conflict } from "./sync.mjs";
@@ -22,10 +22,10 @@ const idOf = ({ project, task, agent, text, nothing }) => `s-${createHash("sha25
 
 /** One can come from a repository, so it is checked before it is kept. */
 function cleaned(value) {
-  const { project, task, agent, name, face, color, text, why, at, nothing, problem } = value;
+  const { project, task, type, agent, name, face, color, text, why, at, nothing, problem } = value;
   if (!isId(task) || !(nothing || (isId(agent) && typeof text === "string"))) throw new Error("This suggestion is not right");
   const body = {
-    project, task, agent: nothing ? "" : agent, name: nothing ? "" : plain(name, 200) || agent, face: isId(face) ? face : "plain", color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#5B6472",
+    project, task, ...(isId(type) ? { type } : {}), agent: nothing ? "" : agent, name: nothing ? "" : plain(name, 200) || agent, face: isId(face) ? face : "plain", color: typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#5B6472",
     text: nothing ? "" : oneLine(plain(text, 1000)), why: plain(why, 1000), at: Date.parse(at) > 0 && Date.parse(at) < 4e12 ? new Date(at).toISOString() : new Date().toISOString(), state: nothing ? "nothing" : "waiting", lesson: "", used: "",
     // Where the words are: in the record of the task, in problems that got through, each by its key, or in both.
     own: !problem, problems: problem ? [problem] : [],
@@ -68,19 +68,19 @@ export function suggestionsIn({ records, together, freeId, NotFound, team, readP
   }
 
   /** A teammate equal to this agent, that the same agent already became in the shared flow or in another project that follows it. */
-  function twinOf(agent, project, members) {
-    const places = [readFlow(project.flow), ...records.list("project").filter(({ id, body }) => id !== project.id && body.flow === project.flow).flatMap(({ id }) => { try { const { base, changes } = readProject(id); return [applyChanges(base, changes)]; } catch { return []; } })];
+  function twinOf(agent, project, followed, members) {
+    const places = [readFlow(followed), ...records.list("project").filter(({ id }) => id !== project.id).flatMap(({ id }) => { try { return placesOf(readProject(id)).filter(({ flow }) => flow === followed).map(({ base, changes }) => applyChanges(base, changes)); } catch { return []; } })];
     const known = places.flatMap((flow) => agentsOf(flow).filter((other) => other.id === agent.id && other.member)).map(({ member }) => members.find(({ id }) => id === member));
     return known.find((member) => member && equal(cleanMember(member), cleanMember(agent)));
   }
   /** Who learns it. Lessons belong to a teammate, so an ordinary agent joins the team here, as "Add to team" does in Studio, and
-      follows the same as before. It goes by the flow the project runs now, which may be a version behind the shared one. */
-  function memberFor({ project: id, agent: agentId, name }) {
-    const project = readProject(id), members = team(), agent = agentsOf(applyChanges(project.base, project.changes)).find((other) => other.id === agentId);
+      follows the same as before. It goes by the flow the project runs now for the type of work of the task, which may be a version behind the shared one. */
+  function memberFor({ project: id, type, agent: agentId, name }) {
+    const project = readProject(id), place = placeFor(project, type), members = team(), agent = agentsOf(applyChanges(place.base, place.changes)).find((other) => other.id === agentId);
     if (!agent) throw new Error(`${name} is not in the flow of ${project.name} anymore, so it cannot learn this`);
     if (members.some((member) => member.id === agent.member)) return agent.member;
-    const flow = readFlow(project.flow, []), own = flow.project === id;
-    let member = own ? null : twinOf(agent, project, members);
+    const flow = readFlow(place.flow, []), own = flow.project === id;
+    let member = own ? null : twinOf(agent, project, place.flow, members);
     if (!member) {
       const made = freeId("member", agent.name), body = cleanMember(agent);
       records.put("member", made, body);
@@ -90,16 +90,16 @@ export function suggestionsIn({ records, together, freeId, NotFound, team, readP
     if (own) writeFlow(flow.id, mapAgents(flow, join), flow.rev + 1, id);
     else {
       // As it was saved, so nothing else of the project changes.
-      const saved = cleanProject(records.get("project", id).body), { agents, added } = saved.changes, isAdded = added.some((other) => other.id === agentId);
+      const saved = cleanProject(records.get("project", id).body), { base, changes } = placesOf(saved).find((one) => one.flow === place.flow), { agents, added } = changes, isAdded = added.some((other) => other.id === agentId);
       // Only what is different from the flow is a change of the project. The rest still arrives when the flow changes.
-      const inFlow = { more: [], ...agentsOf(saved.base).find((other) => other.id === agentId) }, own = Object.fromEntries(Object.entries({ ...agents[agentId], ...joined }).filter(([key, value]) => !equal(value, inFlow[key])));
-      writeProject(id, { ...saved, changes: { ...saved.changes, agents: isAdded ? agents : { ...agents, [agentId]: own }, added: added.map(join) } });
+      const inFlow = { more: [], ...agentsOf(base).find((other) => other.id === agentId) }, own = Object.fromEntries(Object.entries({ ...agents[agentId], ...joined }).filter(([key, value]) => !equal(value, inFlow[key])));
+      writeProject(id, withPlace(saved, place.flow, { base, changes: { ...changes, agents: isAdded ? agents : { ...agents, [agentId]: own }, added: added.map(join) } }));
     }
     return member.id;
   }
 
-  /** The teammates in the steps that each project runs now. Nobody on the bench runs. */
-  const whoWorks = () => records.list("project").flatMap(({ id }) => { try { const { base, changes } = readProject(id, []); return [{ id, members: new Set(inSteps(applyChanges(base, changes)).map(({ member }) => member)) }]; } catch { return []; } });
+  /** The teammates in the steps that each project runs now, in the main flow only when some type uses it. Nobody on the bench runs. */
+  const whoWorks = () => records.list("project").flatMap(({ id }) => { try { const project = readProject(id, []), used = placesOf(project).filter(({ types }) => types.length || !project.others?.length); return [{ id, members: new Set(used.flatMap(({ base, changes }) => inSteps(applyChanges(base, changes))).map(({ member }) => member)) }]; } catch { return []; } });
 
   return {
     /** Each with the lesson it became as it is now, or without it when that was forgotten. `works` is whether that reaches anybody: the agent
