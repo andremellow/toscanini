@@ -174,6 +174,14 @@ describe("the row of a project", () => {
     expect([but(null), but(["feature", "bug-fix", "production-bug"]), but(["feature", "production-bug"])]).toEqual(["All types use this flow", "All types but Small fix use this flow", "All types but Small fix and Bug fix use this flow"]);
     expect([off(plain("shop")), off({ ...plain("shop"), types: ["bug-fix"] }), off({ ...plain("shop"), types: ["bug-fix", "feature"] })]).toEqual([[false, false, false, false], [false, false, true, false], [false, false, false, false]]);
   });
+  it("turns a type on when the main flow has none of the ones that are on, asks nothing and keeps what waits", () => {
+    const project = { ...taken(shop), types: ["bug-fix"] }, { now, draw, press, pick, has } = row(project), rows = () => draw().filter((one) => one.type === "select").map((one) => [one.props["aria-label"], one.props.value]);
+    press("Different flow for a type in shop");
+    expect(rows()).toEqual(["New feature", "Small fix", "Production bug"].map((name) => [`Flow for ${name} in shop`, "off"]));
+    pick("Flow for New feature in shop", "Main");
+    expect([rows().map(([, value]) => value), has(Leaving), now.saves]).toEqual([["Main", "off", "off"], undefined, 1]);
+    expect([now.project.types, now.project.others]).toEqual([["feature", "bug-fix"], shop.others]);
+  });
   it("goes back to one flow for everything, with every type on, and asks nothing when nothing was changed", () => {
     const { now, press, has, button } = row({ ...using("shop", hunt, ["bug-fix"], 0), types: ["feature", "bug-fix"] });
     press("Use one flow for everything in shop");

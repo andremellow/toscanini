@@ -239,7 +239,7 @@ export async function updateCommand(root, { dryRun, from, force }) {
     const next = dryRun ? await planned(root, config, store, { force, choice: state === "both" }) : await bring(root, config, store, studio, { force });
     if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
     show(next, { force });
-    if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
+    if (state === "project" && !from) console.log(`\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.${dryRun ? "" : " To use Studio's here, first make sure that .toscanini is committed, or keep a copy of it, because the repository's flow is replaced. Then run 'toscanini update --from studio'."}`);
   });
 }
 
@@ -343,7 +343,12 @@ export async function taskCommand(args) {
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
     const note = await freshen(root), hidden = hiding(root, values.session), own = hidden ?? strange(root, values.session), early = unstarted(root, session);
-    const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) }));
+    let task;
+    try { task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) })); } catch (error) {
+      // What the note asks for comes first: without it, what the refusal asks for may not work. With a file that cannot be used, both say the same.
+      if (!note.includes(error.message)) error.message = `${note}${error.message}`;
+      throw error;
+    }
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}.${hidden ? " Toscanini's hooks look for that one, so they will not find the task and will refuse the edits." : ""}\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     const unproven = tasks.watched(root, task) || hidden ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";

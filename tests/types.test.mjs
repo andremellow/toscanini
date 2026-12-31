@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -1178,6 +1178,153 @@ test("types 10: when the only type that is on waits, the files say it, and not t
   const here = waits(); choose(here, here.root, [["Bug hunt", "bug-fix"]], { types: ["bug-fix"] });
   here.ok(here.root, "init", "--flow", "Third", "--yes"); here.ok(here.root, "update");
   assert.deepEqual(JSON.parse(read(here.root, ".toscanini/flow.json")).types, ["bug-fix"]);
+});
+
+/** The only type that is on, Bug fix, is not in the new main flow: with a changed flow that waits for it, or with one flow only. */
+function noneOn(waiting) {
+  const here = waiting ? waits() : known(MAIN);
+  if (!waiting) here.studio((store) => store.createFlow(typed(flowOf("Third", "Third way."), TYPES.slice(0, 2))));
+  choose(here, here.root, waiting ? [["Bug hunt", "bug-fix"]] : [], { types: ["bug-fix"] });
+  here.ok(here.root, "init", "--flow", "Third", "--yes"); here.ok(here.root, "update");
+  return here;
+}
+const tasksIn = (root) => { const path = join(root, ".toscanini/runtime/tasks"); return existsSync(path) ? readdirSync(path) : []; };
+
+const NONE_ON = `No type of work is on in this project: its main flow, "Third", does not have the ones that were chosen. It has: New feature, Small fix. Do not start a task or choose for the person. Ask them to open Projects in Toscanini Studio and choose a flow for each type of work they want here, with "Different flow for a type". Then start the task again. If it says this again, the choice is not in the files of this project yet. Ask them to open 'toscanini studio' on a computer where it shows the choice, run 'toscanini update' in this project there, in a terminal, and do what it says. If that is another computer, they also commit and push there, and pull here.`;
+
+test("types 8, 10: with no type that is on in the main flow no task starts, whatever type is said, and it says the way out", () => {
+  for (const waiting of [true, false]) {
+    const here = noneOn(waiting);
+    for (const type of [["--type", "bug-fix"], ["--type", "feature"], []]) {
+      const out = here.run(here.root, ["task", "start", "X", ...type, "--session", "a"]);
+      assert.equal(out.status, 1, `${waiting} ${type}: ${out.stdout}`);
+      assert.equal(out.stderr, `toscanini: ${NONE_ON}\n`);
+      assert.deepEqual(tasksIn(here.root), []);
+    }
+  }
+});
+
+test("types 8, 10: a type turned on starts again, and the one that waited has its flow when the main flow gets it back", () => {
+  const here = noneOn(true);
+  here.studio((store) => { const project = store.projectAt(here.root); store.saveProject(project.id, { ...project, types: ["feature", "bug-fix"] }, project.rev); });
+  assert.match(talking(here, "a").start("feature"), /^Type of work: New feature\. Flow: Third\./);
+  rewrite(here, "Third", (flow) => ({ ...flow, types: TYPES.slice(0, 3) }));
+  const bug = talking(here, "b"); assert.match(bug.start("bug-fix"), /^Type of work: Bug fix\. Flow: Bug hunt\./);
+  assert.equal(bug.record().flow.steps[0].agents[0].instructions, "Only here.");
+});
+
+test("types 8, 10: a main flow without types starts as before, also with an old list, and a list that is right in part keeps the types it has", () => {
+  for (const types of [null, ["bug-fix"]]) {
+    const here = computer(), root = here.repository("shop", typed(flowOf("Plain"), []), { types }), talk = talking(here, "a", root);
+    assert.match(talk.task("start", "X"), /^Flow: Plain\./); assert.equal(talk.record().type, null);
+  }
+  const here = computer(), root = here.repository("shop", typed(flowOf("Third"), TYPES.slice(0, 2)), { types: ["bug-fix", "feature"] });
+  assert.match(here.run(root, ["task", "start", "X", "--type", "bug-fix", "--session", "a"]).stderr, /Say the type of work with --type: feature\n/); assert.deepEqual(tasksIn(root), []);
+  const talk = talking(here, "a", root); assert.match(talk.start("feature"), /^Type of work: New feature\. Flow: Third\./); assert.equal(talk.record().type, "feature");
+});
+
+/** What a start that is refused says, all of it. */
+const refused = (here, ...args) => { const out = here.run(here.root, ["task", "start", ...args]); assert.deepEqual([out.status, out.stdout], [1, ""]); return out.stderr; };
+
+test("types 8, 10: when the repository came with another main flow, the refusal says first to choose a side, and doing it lets a task start", () => {
+  for (const [from, flow] of [["project", "Third"], ["studio", "Mine"]]) {
+    const here = known(MAIN); choose(here, here.root, [], { types: ["bug-fix"] }); here.ok(here.root, "update"); saved(here);
+    commit(here, here.root, (config) => ({ ...config, flow: projectConfig({ flow: typed(flowOf("Third", "Third way."), TYPES.slice(0, 2)) }).flow }));
+    const note = (more) => `toscanini: Note: the flow in Studio and the one in this repository are different. This task uses the repository's, "Third".${more} Tell the person to choose with 'toscanini update --from studio' or '--from project', or in Studio, in Projects.\n\n${NONE_ON}\n`;
+    assert.equal(refused(here, "X", "--type", "feature", "--session", "a"), note(" Studio shows both."));
+    assert.equal(refused(here, "X", "--type", "feature", "--session", "a"), note(" Studio shows both."), "it says it each time");
+    assert.deepEqual(tasksIn(here.root), []);
+    here.ok(here.root, "update", "--from", from); choose(here, here.root, [], { types: ["feature", "bug-fix"] });
+    assert.ok(talking(here, "a").start("feature").startsWith(`Type of work: New feature. Flow: ${flow}.`), from);
+  }
+});
+
+test("types 8, 45: a refusal says too what does not count in a types.json changed by hand", () => {
+  const here = hunting(MAIN, HUNT, "bug-fix"); choose(here, here.root, [["Bug hunt", "bug-fix"]], { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); saved(here);
+  byHand(here, (flows) => { flows[0].types.push("bugfx"); });
+  const note = `toscanini: Note: ${stays('"Bug hunt" does not count for "bugfx": the main flow, "Mine", has no such type of work.')} Tell the person.\n\n`;
+  assert.equal(refused(here, "X", "--type", "small-fix", "--session", "a"), `${note}"Small fix" is not used in this project. Ask the person which one to use: feature (New feature), bug-fix (Bug fix)\n`);
+  const none = noneOn(false); mkdirSync(join(none.root, ".toscanini/flows"), { recursive: true }); writeFileSync(join(none.root, LIST), JSON.stringify({ schemaVersion: 1, flows: [mine("bug-fix")] }));
+  const said = refused(none, "X", "--type", "feature", "--session", "a");
+  assert.ok(said.startsWith("toscanini: Note: ") && said.endsWith(`\n\n${NONE_ON}\n`), said); assert.equal(said.split(`${LIST} was changed by hand`).length, 2, said);
+});
+
+test("types 8, 10: a refusal says that Studio could not be read", () => {
+  const here = noneOn(false); for (const name of readdirSync(here.home).filter((one) => one.startsWith("toscanini.db"))) rmSync(join(here.home, name)); writeFileSync(join(here.home, "toscanini.db"), "not a database, ".repeat(100));
+  const said = refused(here, "X", "--type", "feature", "--session", "a");
+  assert.match(said, /^toscanini: Note: Toscanini could not check Studio for changes \([^\n]+\)\. This task uses the flow in the repository\.\n\nNo type of work/); assert.ok(said.endsWith(`\n\n${NONE_ON}\n`), said);
+});
+
+test("types 8, 10: when a command cannot read Studio and a conversation just did, a type turned on is refused again, and what the refusal asks for lets the task start", () => {
+  const here = noneOn(false), { TOSCANINI_HOME: home } = here.env, closed = join(here.top, "closed"); writeFileSync(closed, "");
+  /** A command of the coding agent, which is kept away from the home folder. */
+  const away = (work) => { here.env.TOSCANINI_HOME = join(closed, ".toscanini"); try { return work(); } finally { here.env.TOSCANINI_HOME = home; } };
+  const start = () => refused(here, "X", "--type", "feature", "--session", "a");
+  here.talk(here.root); assert.equal(away(start), `toscanini: ${NONE_ON}\n`);
+  choose(here, here.root, [], { types: ["feature", "bug-fix"] }); assert.equal(away(start), `toscanini: ${NONE_ON}\n`); assert.deepEqual(tasksIn(here.root), []);
+  here.ok(here.root, "update");
+  assert.match(away(() => talking(here, "a").start("feature")), /^Type of work: New feature\. Flow: Third\./);
+});
+
+const DIFFERENT = "\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays. To use Studio's here, first make sure that .toscanini is committed, or keep a copy of it, because the repository's flow is replaced. Then run 'toscanini update --from studio'.\n";
+const OTHER = `This project is up to date.\n${DIFFERENT}`;
+
+test("types 8, 10: where the files do not have the choice that Studio has, what the refusal and then the update say lets a task start", () => {
+  const ways = {
+    "a branch made before the choice": (here) => {
+      here.git(here.root, "branch", "older"); choose(here, here.root, [], { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); saved(here);
+      here.git(here.root, "checkout", "-q", "older");
+    },
+    "a teammate's commit with only another list of types": (here) => {
+      choose(here, here.root, [], { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); saved(here);
+      const mate = computer(), theirs = join(mate.top, "shop"); mate.git(mate.top, "clone", "-q", here.root, theirs); mate.ok(theirs, "init", "--yes");
+      choose(mate, theirs, [], { types: ["bug-fix"] }); mate.ok(theirs, "update"); saved(mate, theirs); here.git(here.root, "pull", "-q", theirs, "main");
+    },
+  };
+  for (const [name, arrange] of Object.entries(ways)) {
+    const here = noneOn(false); saved(here); arrange(here);
+    const start = () => refused(here, "X", "--type", "feature", "--session", "a");
+    assert.equal(start(), `toscanini: ${NONE_ON}\n`, name); assert.deepEqual(tasksIn(here.root), []);
+    // To the letter: the refusal says to run the update and to do what it says, and the command is the one in its text.
+    const said = here.ok(here.root, "update"), command = said.match(/run 'toscanini ([^']+)'/)?.[1];
+    assert.equal(said, OTHER, name);
+    here.ok(here.root, ...command.split(" "));
+    assert.match(talking(here, "a").start("feature"), /^Type of work: New feature\. Flow: Third\./, name);
+    assert.equal(here.ok(here.root, "update"), "This project is up to date.\n", name);
+  }
+});
+
+test("types 8, 10: an agent changed by hand can be read back after doing what the note of the update says, with Git and without", () => {
+  const FLOW = ".toscanini/flow.json", AGENT = ".claude/agents/toscanini-dev.md", words = (text) => JSON.parse(text).flow.steps[0].agents[0].instructions;
+  for (const way of ["commit", "committed before", "copy, without Git"]) {
+    const here = known(MAIN), { root } = here, copy = join(here.top, "copy"); assert.equal(here.changed(root), "");
+    if (way === "copy, without Git") rmSync(join(root, ".git"), { recursive: true });
+    const config = JSON.parse(read(root, FLOW)); sayIn(config.flow, "By hand."); writeFileSync(join(root, FLOW), `${JSON.stringify(config, null, 2)}\n`);
+    // A dry run writes nothing, so the command would not work yet: it says only what is so, and the real update says the way.
+    const dry = here.ok(root, "update", "--dry-run"); assert.ok(dry.endsWith(DIFFERENT.replace(/ To use Studio's here.*/, "")), `${way}: ${dry}`); assert.doesNotMatch(dry, /--from/, way);
+    if (way === "committed before") { here.ok(root, "update"); saved(here); }
+    if (way !== "copy, without Git") assert.equal(here.git(root, "status", "--porcelain", FLOW), way === "commit" ? ` M ${FLOW}\n` : "", way);
+    const said = here.ok(root, "update"), command = said.match(/run 'toscanini ([^']+)'/)?.[1];
+    assert.ok(said.endsWith(DIFFERENT), `${way}: ${said}`); assert.equal(words(read(root, FLOW)), "By hand.", way); assert.match(read(root, AGENT), /By hand\./, way);
+    // To the letter: only .toscanini, and then the command in the text.
+    if (way === "commit") { here.git(root, "add", ".toscanini"); here.git(root, "commit", "-qm", "by hand"); }
+    if (way === "copy, without Git") cpSync(join(root, ".toscanini"), copy, { recursive: true });
+    else assert.equal(here.git(root, "status", "--porcelain", ".toscanini"), "", way);
+    here.ok(root, ...command.split(" "));
+    assert.equal(words(read(root, FLOW)), "Do dev.", way); assert.match(read(root, AGENT), /Do dev\./, way); assert.doesNotMatch(read(root, AGENT), /By hand\./, way);
+    assert.equal(words(way === "copy, without Git" ? read(copy, "flow.json") : here.git(root, "show", `HEAD:${FLOW}`)), "By hand.", way);
+    assert.equal(here.ok(root, "update"), "This project is up to date.\n", way);
+  }
+});
+
+test("types 8: a refusal with nothing to note says only why", () => {
+  const here = hunting(); choose(here, here.root, [["Bug hunt", "bug-fix"]], { types: ["feature", "bug-fix"] }); here.ok(here.root, "update"); talking(here, "a").start("feature");
+  for (const [args, why] of [
+    [["", "--type", "feature"], 'Give the task a short title: toscanini task start "<title>" --type <type>'],
+    [["X", "--type", "small-fix"], '"Small fix" is not used in this project. Ask the person which one to use: feature (New feature), bug-fix (Bug fix)'],
+    [["X"], "Say the type of work with --type: feature, bug-fix"],
+    [["X", "--type", "feature"], '"X" is still open in this session. Finish it, or close it with \'toscanini task cancel "<reason>"\' if the person asks.'],
+  ]) assert.equal(refused(here, ...args, "--session", "a"), `toscanini: ${why}\n`);
 });
 
 test("types 5: remove names what stays when the record was lost after a list was changed by hand", () => {

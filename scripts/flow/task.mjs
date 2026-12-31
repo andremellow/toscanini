@@ -722,6 +722,8 @@ function flowFor({ flow, others = [] }, type) {
 export function start(root, { title, type, session, tool, lessons = {} }) {
   const saved = readFlow(root), types = typesOf(saved), off = saved.flow.types.find((item) => item.id === type && !types.includes(item));
   if (!title?.trim()) throw new Error('Give the task a short title: toscanini task start "<title>" --type <type>');
+  // Without this it would look like a flow without types, and a type that is off would run the main flow.
+  if (saved.flow.types.length && !types.length) throw new Error(`No type of work is on in this project: its main flow, "${saved.flow.name}", does not have the ones that were chosen. It has: ${saved.flow.types.map((item) => item.name).join(", ")}. Do not start a task or choose for the person. Ask them to open Projects in Toscanini Studio and choose a flow for each type of work they want here, with "Different flow for a type". Then start the task again. If it says this again, the choice is not in the files of this project yet. Ask them to open 'toscanini studio' on a computer where it shows the choice, run 'toscanini update' in this project there, in a terminal, and do what it says. If that is another computer, they also commit and push there, and pull here.`);
   if (off) throw new Error(`"${off.name}" is not used in this project. Ask the person which one to use: ${types.map((item) => `${item.id} (${item.name})`).join(", ")}`);
   if (types.length && !types.some((item) => item.id === type)) throw new Error(`Say the type of work with --type: ${types.map((item) => item.id).join(", ")}`);
   const { flow, slot } = flowFor(saved, type);
