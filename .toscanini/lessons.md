@@ -87,3 +87,15 @@ From the task that makes the agents of the flow really run, before its pull requ
 When code removes or changes part of a name, an address or a path before it compares, list each part that is lost. For each one, look for a case where only that part differs and the two things are not the same. A test with examples where those parts never matter proves nothing about the rest. Test both sides: different ways to write one thing, and two things that differ in only one part. When it is not certain, choose the mistake that the person can see and undo.
 
 From pull request 50, P2. Two repositories on one server, with different ports, were taken for one, and the second one's flow went to the project of the first. The test had only GitHub addresses for what must be the same, and eight rounds of review did not ask about other servers.
+
+## What worked before and now fails is not a small problem
+
+When a finding is rare, ask first what the main branch does with the same input. If main does it right and this change does not, it is at least a P2, however rare, and more when a secret, lost work or a promise is in it. Rare says how often, not how serious. Whoever writes the question for the person says it in those words: "this works today and stops working with this change", never only "a rare case". To find these, run the same inputs through main and through the change, not only through the last commit. When a step is added to an ordered list, or moves in it, every step it now runs before receives something else: try each of them with an input that both match.
+
+From pull request 54, P2. A rule that hides secrets was put ahead of another and left part of a cookie visible that main hid. The PR reviewer had found it before the pull request and called it P3, and the person accepted it as a rare case: the question did not say that main did it right.
+
+## When each fix opens another case, change the way
+
+Count the fixes of the same place, over all the rounds. When the second one also opens a new case, do not write a third of the same kind. Say what makes the cases come back, and choose between another way, going back to what main has, and taking that part out of the change to its own task. Ask also whether the thing is needed at all: what is not sent, saved or shown needs no filter. When the way out changes what the person gets, the person chooses. The new way is new code too: before building it, try on it every case of the earlier rounds.
+
+From the fix of pull request 54, before it was sent again. Three versions of a filter in a row each closed the cases found and opened others. It ended when the rules went back to those of main and the new texts stopped leaving the computer.
