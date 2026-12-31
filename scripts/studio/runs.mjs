@@ -115,8 +115,6 @@ function lastPart(path) {
   return parts.at(-1) ?? "~";
 }
 
-/** The start of a text that is too long. */
-const cut = (text, longest) => (text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text);
 /** What an agent wrote, without the code, the folders of the computer and what looks like a secret. It goes by the looks of each line, so a
     piece of code inside a sentence can still get through. */
 export function plain(value, longest = LONGEST) {
@@ -131,22 +129,12 @@ export function plain(value, longest = LONGEST) {
   }
   // Addresses on the web are not paths.
   text = lines.join("\n").replace(/(?<![\w./:~-])(?:file:\/\/|~|[A-Za-z]:)?(?:[\\/][\w.@+-]+)+[\\/]?/g, lastPart);
-  return cut(text.replace(/\n{3,}/g, "\n\n").trim(), longest);
-}
-
-const WORD = new RegExp(`${TAKEN_OUT.source}|[^\\s"'\`()[\\]{}=]+`, "g");
-/** `plain` for a text that goes in one line into a sentence. `plain` reads it line by line, and a line break can be all that keeps a secret from
-    its name. So a word that is a secret when the text is one line goes too, and a text that is code only as one line is left out. */
-export function plainLine(value) {
-  const joined = (some) => some.replace(/\s+/g, " ").trim(), text = String(value ?? "").slice(0, 40_000), line = joined(text), safe = withoutSecrets(line);
-  // In the sentence there are words before it.
-  if (plain(`: ${line}`) === LEFT_OUT) return LEFT_OUT;
-  const left = joined(plain(text, Infinity)).replace(WORD, (word) => (line.includes(word) && !safe.includes(word) ? "[secret]" : word));
-  return cut(left.replace(/\[secret\](?:[ =]\[secret\])+/g, "[secret]"), LONGEST);
+  text = text.replace(/\n{3,}/g, "\n\n").trim();
+  return text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text;
 }
 
 /** What history.mjs says of an agent that gave no verdict yet. Its work is done by the main agent, or the person is asked to go on without it,
-    and then the reason comes after. Both are texts, so where the texts did not go nobody knows which agent it is. */
+    and then the reason comes after, or in what is kept and sent only where it is. Both are texts, so where the texts did not go nobody knows which agent it is. */
 export const DOING = "the main agent does its work", ASKED = "asked to go on without it: ";
 /** Whether these words, of one visit here, still count for the same visit with other numbers: they are about that moment only. The time that
     was worked does not go on while the person is asked about an agent, so another one is another question. The time of a
@@ -297,19 +285,11 @@ export function withWords(kind, body, words) {
   };
 }
 
-/** A note as the account takes it, in parts of up to 2000 characters. */
-function parts(note) {
-  if (note.length <= 2000) return [note];
-  const space = note.lastIndexOf(" ", 2000), end = space > 1000 ? space : 2000;
-  return [note.slice(0, end).trimEnd(), ...parts(note.slice(end).trimStart())];
-}
-/** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. The notes and why
-    each agent is in or out are sentences of Toscanini with texts in them: those came through `plainLine` there, each by itself, and here a sentence
-    is only cut. */
+/** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
 export function runFrom(detail) {
   for (const longest of [LONGEST, 1200, 300, 0]) {
-    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: cut(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: cut(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
-    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).flatMap((note) => (longest === LONGEST ? parts(note) : cut(note, longest ? 1000 : 200))), reason: plain(detail.reason, 1000), links: detail.links });
+    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
+    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000), links: detail.links });
     if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
   }
 }

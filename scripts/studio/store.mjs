@@ -206,7 +206,7 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     return ({ id, body }) => (records.words("run", body.project, refOf(body.task))?.own ? "" : !/^run-[0-9a-f]{12}$/.test(id) || body.from ? "elsewhere" : full ? "unknown" : "cloud");
   }
 
-  const waitsFor = ({ visits }) => { const last = visits.at(-1), about = last?.agents.find(({ why }) => why?.startsWith(ASKED)); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked} ${about?.id} ${about?.why}`; };
+  const waitsFor = ({ visits }) => { const last = visits.at(-1), about = last?.agents.find(({ why }) => why?.startsWith(ASKED)); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked} ${about?.id}`; };
   /** What 0.11.0 and before tell in another way: who did the work of an agent and why, and an answer about one as if it was any other. */
   const whoWorked = ({ visits }) => visits.map(({ agents, out, answers }) => [[...agents, ...out].map(({ id, why }) => [id, why]), answers.length]);
   const noteOf = (stamp, links) => (links ? `${stamp} ${JSON.stringify(links)}` : String(stamp)), linksIn = (note) => JSON.parse(/ (\[.*)$/.exec(note ?? "")?.[1] ?? "[]");
