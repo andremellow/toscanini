@@ -55,13 +55,6 @@ export function joining(step, given) {
   return step.agents.filter((agent) => all.includes(agent) || callOf(agent, task));
 }
 
-/** What somebody wrote goes in a sentence in one line, and not too long. It is saved with its line breaks, because what leaves this computer
-    goes through `free`, the filter that takes code and secrets out (`plain` in ../studio/runs.mjs), which reads line by line. So each text goes
-    through it by itself, before it is in any sentence, and the words around it never do. */
-export const asIs = (text) => String(text ?? "");
-export const clean = (text, free = asIs) => free(text).replace(/\s+/g, " ").trim().slice(0, 300).trim();
-export const clause = (text, free) => clean(text, free).replace(/[.\s]+$/, "");
-
 /** Which folders are for each agent that a "pick one" step picks. */
 export function shares(step, task) {
   const own = {};
@@ -72,22 +65,23 @@ export function shares(step, task) {
   return own;
 }
 
-export function whyOut(flow, step, agent, given, free = asIs) {
+export function whyOut(flow, step, agent, given) {
   const task = counted(step, given);
   if (!fitsType(agent, task)) return `off for ${flow.types.find((type) => type.id === task.type)?.name ?? task.type}`;
   const all = parts(step, task), near = all.filter((part) => fitsTechnology(agent, part));
   if (!near.length) return `only for ${agent.when.technologies.join(" or ")}${fitsTechnology(agent, task) ? ", and files outside the folders add nobody here" : ""}`;
   const subject = answered(agent, task);
-  if (subject && saidNo(task.subjects[subject.id])) return noWords(subject, task.subjects[subject.id], free);
-  if (!near.some((part) => fitsFiles(agent, part))) return `no changed file matches ${free(agent.when.globs[0])}${agent.when.globs.length > 1 ? ` or its other ${agent.when.globs.length - 1} patterns` : ""}${fitsFiles(agent, task) ? " in the folders it could be picked for" : ""}`;
+  if (subject && saidNo(task.subjects[subject.id])) return noWords(subject, task.subjects[subject.id]);
+  if (!near.some((part) => fitsFiles(agent, part))) return `no changed file matches ${agent.when.globs[0]}${agent.when.globs.length > 1 ? ` or its other ${agent.when.globs.length - 1} patterns` : ""}${fitsFiles(agent, task) ? " in the folders it could be picked for" : ""}`;
   return `only one agent runs in ${step.name}${all.length > 1 ? " for each folder" : ""}`;
 }
 
-const noWords = (subject, { why, by, check }, free) => `${by} said no to "${subject.says}": ${clause(why, free)}${check ? `. ${check.by} read the code and agreed: ${clause(check.why, free)}` : ""}`;
+export const clause = (text) => text.trim().replace(/[.\s]+$/, "");
+const noWords = (subject, { why, by, check }) => `${by} said no to "${subject.says}": ${clause(why)}${check ? `. ${check.by} read the code and agreed: ${clause(check.why)}` : ""}`;
 /** Why an agent joined, for the history: the same questions as in whyOut, from the other side. */
-export function whyIn(step, agent, given, free = asIs) {
+export function whyIn(step, agent, given) {
   const call = callOf(agent, given), task = counted(step, given), here = parts(step, task).filter((part) => fits(agent, part));
-  if (call && !here.length) return `${call.by} called it: ${clause(call.why, free)}`;
+  if (call && !here.length) return `${call.by} called it: ${clause(call.why)}`;
   const why = [], subject = answered(agent, task), answer = subject && task.subjects[subject.id];
   if (agent.when.technologies) {
     if (task !== given) why.push("nobody else could join for files outside the folders");
@@ -95,15 +89,15 @@ export function whyIn(step, agent, given, free = asIs) {
     else {
       const files = here.flatMap((part) => part.places && part.dir === undefined ? part.places.filter((place) => agent.when.technologies.some((id) => place.technologies.includes(id))).flatMap((place) => place.files) : part.files ?? []);
       const named = [...new Set(files)].filter((file) => file && file !== ".");
-      why.push(`for ${agent.when.technologies.join(" or ")}${named.length ? `: ${free(named[0])}${named.length > 1 ? ` and ${named.length - 1} more` : ""}` : ""}`);
+      why.push(`for ${agent.when.technologies.join(" or ")}${named.length ? `: ${named[0]}${named.length > 1 ? ` and ${named.length - 1} more` : ""}` : ""}`);
     }
   }
   if (subject) {
     const by = answer?.check && answer.check.says !== "no" ? answer.check : answer;
-    why.push(!by ? `nobody said yet if ${subject.says}` : by.says === "unsure" ? `${by.by} was not sure if ${subject.says}: ${clause(by.why, free)}` : `${by.by} said that ${subject.says}: ${clause(by.why, free)}`);
+    why.push(!by ? `nobody said yet if ${subject.says}` : by.says === "unsure" ? `${by.by} was not sure if ${subject.says}: ${clause(by.why)}` : `${by.by} said that ${subject.says}: ${clause(by.why)}`);
   } else if (agent.when.globs) {
     const file = task.files?.find((name) => agent.when.globs.some((glob) => fitsPath(glob, name)));
-    why.push(file ? `${free(file)} matches its files` : "which files change is not known");
+    why.push(file ? `${file} matches its files` : "which files change is not known");
   }
   if (why.length) return why.join(", and ");
   return step.mode === "pick-one" && step.agents.length > 1 ? "nobody more specific fits" : "always";
