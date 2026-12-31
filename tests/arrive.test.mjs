@@ -468,6 +468,32 @@ test("the flow that takes the place of another in the account does not get what 
   assert.deepEqual(here.shows().flows, ["Mine", "Theirs*"]);
 });
 
+test("levels 12: a repository brings what sends a task back, and one without it does not take the place of a flow that has it", () => {
+  const chosen = (name, more = {}) => ({ ...flowOf(name, `${name}.`), blocks: "P1", rounds: 5, ...more }), said = (here) => here.studio((store) => store.flows().items.filter(({ project }) => project).map(({ name, blocks, rounds }) => [name, blocks, rounds]).sort());
+  const clone = computer(), root = clone.repository("shop", chosen("Theirs"));
+  mkdirSync(join(root, ".toscanini/flows")); writeFileSync(join(root, ".toscanini/flows/types.json"), JSON.stringify({ flows: [{ types: ["bug-fix"], flow: chosen("Bugs", { rounds: 0 }) }] }));
+  clone.ok(root, "init", "--yes"); assert.deepEqual(said(clone), [["Bugs", "P1", 0], ["Theirs", "P1", 5]]);
+  // The first update after init only notes that Studio has now what a person wrote in the list.
+  assert.equal(clone.ok(root, "update"), "  update .toscanini/flows/lock.json\n"); clone.git(root, "add", "."); clone.git(root, "commit", "-qm", "init", "--allow-empty");
+  assert.match(clone.ok(root, "update"), /up to date/); assert.equal(clone.changed(root), "");
+  const here = known(); here.put(here.root, chosen("Theirs")); here.task(here.root); assert.deepEqual(said(here), [["Theirs", "P1", 5]]);
+  here.put(here.root, chosen("Theirs", { blocks: "P3" })); here.task(here.root); assert.deepEqual(said(here), [["Theirs", "P3", 5]], "a newer choice takes its place");
+  here.put(here.root, flowOf("Theirs", "Theirs.")); here.task(here.root); assert.deepEqual(said(here), [["Theirs", undefined, undefined], ["Theirs", "P3", 5]]);
+});
+
+test("levels 11: a project takes the choice of its flows with the update, for each type of work", () => {
+  const here = known(), read_ = (file) => JSON.parse(read(here.root, file)), choose = (blocks, rounds) => here.studio((store) => { for (const flow of store.flows().items.filter(({ name }) => ["Mine", "Bugs"].includes(name))) store.saveFlow(flow.id, { ...flow, blocks, rounds }, flow.rev); });
+  here.studio((store) => { const { id, rev, project: _, ...base } = store.createFlow(flowOf("Bugs", "Hunt.")), project = store.projectAt(here.root); store.saveProject(project.id, { ...project, others: [{ types: ["bug-fix"], flow: id, base, changes: { agents: {}, added: [] } }] }, project.rev); });
+  const files = () => [read_(".toscanini/flow.json").flow, read_(".toscanini/flows/types.json").flows[0].flow].map(({ blocks, rounds }) => [blocks, rounds]);
+  /** "Update this project", in Studio. */
+  const take = () => here.studio((store) => { const project = store.projectAt(here.root), now = (place) => { const { id, rev, project: _, ...base } = store.flows().items.find(({ id }) => id === place.flow); return { ...place, base }; }; store.saveProject(project.id, { ...now(project), others: project.others.map(now) }, project.rev, true); });
+  here.ok(here.root, "update"); assert.deepEqual(files(), [[undefined, undefined], [undefined, undefined]]);
+  choose("P2", 3); here.ok(here.root, "update"); assert.deepEqual(files(), [[undefined, undefined], [undefined, undefined]], "it waits for the person");
+  take(); here.ok(here.root, "update"); assert.deepEqual(files(), [["P2", 3], ["P2", 3]]);
+  choose("P1", 0); take(); here.ok(here.root, "update"); assert.deepEqual(files(), [["P1", 0], ["P1", 0]]);
+  here.git(here.root, "add", "."); here.git(here.root, "commit", "-qm", "flows"); assert.match(here.ok(here.root, "update"), /up to date/); assert.equal(here.changed(here.root), "");
+});
+
 test("the product itself sends to the web what came: a task, an open Studio, and update --from project", async () => {
   const here = known(), web = await account(here);
   // On a slow computer the account may not answer in time, and then the next command sends it.

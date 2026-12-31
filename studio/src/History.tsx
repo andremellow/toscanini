@@ -22,8 +22,8 @@ export function placeVisits(flow: Flow, visits: Visit[]) {
   let row = 0;
   return visits.map((visit, at) => { if (visits[at - 1]?.state === "back") row += 1; return { visit, row, column: flow.steps.findIndex((step) => step.id === visit.step) }; });
 }
-/** Who stopped the task: not one that only warns, nor one whose rejection the person accepted. */
-const stoppers = (flow: Flow, visit: Visit) => visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted && findAgent(flow, agent.id)?.onReject !== "warn");
+/** Who stopped the task: not one that only warns, nor one whose rejection the person accepted or was for less than what sends it back. */
+const stoppers = (flow: Flow, visit: Visit) => visit.agents.filter((agent) => agent.verdict === "reject" && !agent.accepted && !agent.below && findAgent(flow, agent.id)?.onReject !== "warn");
 /** What history.mjs says of an agent whose work the main agent did, as the person decided or, when no hook heard the person, as it says. */
 const isMain = ({ why = "" }: { why?: string }) => why.startsWith("written by the main agent, ");
 /** And of one that ran itself after the main agent got its work. */
@@ -41,13 +41,13 @@ const yours = (why: string) => YOURS.reduce((text, [from, to]) => text.replace(f
 /** What the drawing of the flow shows: the last thing each agent said, every way back, and the part that is lit. */
 export function ranIn(flow: Flow, visits: Visit[], shown: number | null, finished: boolean, missed: string[] = []): Ran {
   const agents: Ran["agents"] = Object.create(null), before: Record<string, string[]> = Object.create(null); // an agent may be called "constructor"
-  for (const { agents: ran } of visits) for (const { id, verdict, why } of ran) {
-    const said = before[id] ??= [], word = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : verdict === "working" ? "working" : isDoing({ why }) ? "main agent" : isAsked({ why }) ? "waits for you" : "not started";
+  for (const { agents: ran } of visits) for (const { id, verdict, why, below } of ran) {
+    const said = before[id] ??= [], word = verdict === "approve" ? "approved" : verdict === "reject" ? (below ? "rejected, went on" : "rejected") : verdict === "working" ? "working" : isDoing({ why }) ? "main agent" : isAsked({ why }) ? "waits for you" : "not started";
     const sign = verdict === "approve" ? "✓" : verdict === "reject" ? "✗" : "", main = sign && isMain({ why });
     // Only what the agent itself said is its own. The word of the main agent comes after it, and hides none of it.
     if (sign && !main) said.push(sign);
     // Whoever changed their mind shows every answer in order, so a rejection is not hidden by the approval after it.
-    agents[id] = { text: main ? [...said.slice(-3), `main agent ${sign}`].join(" ") : said.length < 2 || !verdict || verdict === "working" ? word : new Set(said).size > 1 ? `${said.slice(-4).join(" ")} ${word}` : `${word} ×${said.length}`, tone: verdict === "approve" ? "good" : verdict === "reject" ? "bad" : "" };
+    agents[id] = { text: main ? [...said.slice(-3), `main agent ${sign}`].join(" ") : said.length < 2 || !verdict || verdict === "working" ? word : below ? `${said.slice(-3).join(" ")} went on` : new Set(said).size > 1 ? `${said.slice(-4).join(" ")} ${word}` : `${word} ×${said.length}`, tone: verdict === "approve" ? "good" : verdict === "reject" && !below ? "bad" : "" };
   }
   // What got through counts more than the approval that let it.
   for (const id of new Set(missed)) agents[id] = { text: agents[id] ? "missed it" : "did not run", tone: "bad" };
@@ -426,9 +426,9 @@ export function Card({ flow, visits, at, finished, shown, picked, onOver, onPick
     <button type="button" className={["visit", visit.state === "back" && "sent-back", shown === at && "shown"].filter(Boolean).join(" ")} style={style} aria-pressed={picked === at} aria-description={outcome(flow, visit, visits[at + 1], finished)}
       onMouseMove={() => onOver(at)} onMouseLeave={() => onOver(null)} onFocus={() => onOver(at)} onBlur={() => onOver(null)} onClick={() => onPick(at)}>
       <span className="line"><strong title={stepName(flow, visit.step)}>{stepName(flow, visit.step)}</strong><span className="quiet">{long(visit.worked)}</span></span>
-      {visit.agents.map(({ id, verdict, why }) => { const agent = findAgent(flow, id); return <span key={id} className="ran-agent"><Face face={agent?.face ?? "plain"} color={agent?.color} size={18} /><span title={isMain({ why }) ? `The main agent did the work of ${agent?.name ?? id}` : agent?.name ?? id}>{agent?.name ?? id}</span>
+      {visit.agents.map(({ id, verdict, why, below }) => { const agent = findAgent(flow, id); return <span key={id} className="ran-agent"><Face face={agent?.face ?? "plain"} color={agent?.color} size={18} /><span title={isMain({ why }) ? `The main agent did the work of ${agent?.name ?? id}` : agent?.name ?? id}>{agent?.name ?? id}</span>
         {(isMain({ why }) || isDoing({ why })) && <span className="quiet">main agent</span>}
-        {verdict === "approve" ? <span className="verdict good" role="img" aria-label="approved"><Icon name="check" /></span> : verdict === "reject" ? <span className="verdict bad" role="img" aria-label="rejected"><Icon name="close" size={8} /></span> : verdict === "working" && <span className="quiet">working</span>}</span>; })}
+        {verdict === "approve" ? <span className="verdict good" role="img" aria-label="approved"><Icon name="check" /></span> : verdict === "reject" ? below ? <><span className="quiet went-on" aria-hidden="true">went on</span><span className="verdict low" title="rejected, went on" role="img" aria-label="rejected, went on"><Icon name="close" size={8} /></span></> : <span className="verdict bad" role="img" aria-label="rejected"><Icon name="close" size={8} /></span> : verdict === "working" && <span className="quiet">working</span>}</span>; })}
       {outIn(visit).map(({ id }) => <span key={id} className="ran-agent"><Face face={findAgent(flow, id)?.face ?? "plain"} color="#77777C" size={18} /><span className="quiet" title={findAgent(flow, id)?.name ?? id}>{findAgent(flow, id)?.name ?? id}</span><span className="quiet">left out</span></span>)}
       {emptyIn(visit) && <span className="ran-agent"><span className="quiet">nobody worked</span></span>}
       {(by || asks) && <span className="you" title={told}>{told}</span>}
@@ -481,7 +481,7 @@ function Steps(props: TrailProps) {
 export function sameWords(agents: Visit["agents"]) {
   const groups: Visit["agents"][] = [];
   for (const agent of agents) {
-    const group = agent.text.endsWith("…") ? undefined : groups.find(([first]) => first.verdict === agent.verdict && first.text === agent.text);
+    const group = agent.text.endsWith("…") ? undefined : groups.find(([first]) => first.verdict === agent.verdict && first.below === agent.below && first.text === agent.text);
     if (group) group.push(agent); else groups.push([agent]);
   }
   return groups;
@@ -497,9 +497,9 @@ export function Said({ flow, visit, title, bare }: { flow: Flow; visit: Visit; t
       {visit.answers.map((answer, at) => answer.words && <blockquote key={at}><strong>{capital(whoSaid(answer)) || "Answer"}</strong> {answer.words}</blockquote>)}
       {unseen > 0 && <p className="quiet">Toscanini did not see {unseen < visit.answers.length ? "all of these answers" : "an answer"} from you.</p>}
       {bare && visit.agents.some(({ verdict }) => verdict === "reject") && <p className="quiet">The reason is on the computer that sent this task.</p>}
-      {groups.map((group) => { const [{ id, verdict, text }] = group; return (
+      {groups.map((group) => { const [{ id, verdict, text, below }] = group; return (
         <details key={id} open={verdict === "reject" || groups.length === 1}>
-          <summary>{group.map((one) => { const { id, took, tokens } = one, agent = findAgent(flow, id); return <span key={id}><Face face={agent?.face ?? "plain"} color={agent?.color} size={22} /><strong>{agent?.name ?? id}</strong><span className={verdict === "reject" ? "came-back" : "sub good"}>{`${verdict === "reject" ? "rejected" : "approved"}${isMain(one) ? " by the main agent" : ""}`}</span><span className="quiet">{long(took)}{!!tokens && `, ${short(tokens)} tokens`}</span></span>; })}</summary>
+          <summary>{group.map((one) => { const { id, took, tokens } = one, agent = findAgent(flow, id); return <span key={id}><Face face={agent?.face ?? "plain"} color={agent?.color} size={22} /><strong>{agent?.name ?? id}</strong><span className={below ? "quiet" : verdict === "reject" ? "came-back" : "sub good"}>{`${verdict === "reject" ? "rejected" : "approved"}${isMain(one) ? " by the main agent" : ""}${below ? ", did not send it back" : ""}`}</span><span className="quiet">{long(took)}{!!tokens && `, ${short(tokens)} tokens`}</span></span>; })}</summary>
           {group.length > 1 && <p className="quiet">They recorded the same words.</p>}
           <p>{text}</p>
         </details>); })}

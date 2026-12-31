@@ -5,7 +5,7 @@ import complete from "../data/default-flow.json";
 import small from "../data/small-team-flow.json";
 import community from "../data/community-flows.json";
 import { labelsOf } from "./labels";
-import { chooseFlow, letGo, turnOn, whatWaits, follows, leftBehind, live, moveMain, oneFlow, placeHref, placeName, runs, theirFlows, usesOf, viewFor, views, whoUses, withPlace, insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Changes, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
+import { backWords, chooseFlow, letGo, turnOn, whatWaits, undone, follows, leftBehind, live, moveMain, oneFlow, placeHref, placeName, runs, theirFlows, usesOf, viewFor, views, whoUses, withPlace, insideOf, techName, validationRequest, everywhere, techChoices, techId, techNotes, NO_CHANGES, REST, addType, agentsOf, applyChanges, asMember, bare, beside, clashes, countChanges, createTouched, diff, findAgent, fixerOf, follow, intoNewStep, isBehind, joinSteps, joining, matches, merge, moveStep, newAgent, news, notes, nudge, patchAgent, patchStep, pickSkill, place, reason, rejectProblem, removeAgent, removeStep, removeType, renameType, repeated, setAround, setWhen, skillLink, skillWhen, skillsFor, skillsInUse, skillsOf, stepsBefore, switchType, techsOf, typesOf, usualReject, whenChoices, whole, withSkills, worksIn, flowHref, opened, takenAway, upToDate, usedBy, type Changes, type Flow, type Member, type Project, type SavedFlow, type SkillRef } from "./model";
 
 const flow = starter as unknown as Flow;
 const shape = (value: Flow) => value.steps.map((step) => step.agents.map((agent) => agent.id).join("+")).join(" > ");
@@ -658,5 +658,39 @@ describe("the request to validate a flow", () => {
     expect(alone).not.toContain("runtime/tasks");
     expect(alone).not.toContain("toscanini update");
     expect(alone).toContain("The instructions of the agents are not here");
+  });
+});
+
+describe("what sends a task back, and how often", () => {
+  const { blocks: _, rounds: __, ...rest } = complete as unknown as Flow, old: Flow = rest, chosen: Flow = { ...old, blocks: "P2", rounds: 3 };
+  it("situation 14: says the choice in the same words everywhere, and an old flow as it works until something is picked", () => {
+    expect([backWords(old).button, backWords(chosen).button, backWords({ ...old, blocks: "P1", rounds: 1 }).button, backWords({ ...old, blocks: "P3", rounds: 0 }).button])
+      .toEqual(["Sends back everything, asks after 3 in a step", "Sends back P1 and P2, up to 3 times", "Sends back only P1, up to 1 time", "Sends back everything, asks me each time"]);
+    expect([backWords(old).full, backWords(chosen).full]).toEqual(["A task goes back for any problem. After 3 rejections in the same step it asks you.", "A task goes back for P1 and P2 problems, and what is less serious goes to the report. After it went back 3 times it asks you."]);
+    expect(validationRequest(chosen, null)).toContain(backWords(chosen, "me").full);
+    expect(validationRequest(chosen, null)).toContain("P2 is a real error");
+    expect(validationRequest(old, null)).not.toContain("P2 is a real error");
+  });
+  it("keeps the choice in what is saved, and in a flow made from another", () => {
+    expect(bare({ ...chosen, id: "x", rev: 4 } as Flow)).toMatchObject({ blocks: "P2", rounds: 3 });
+    expect(Object.keys(bare(old)).filter((key) => key === "blocks" || key === "rounds")).toEqual([]);
+  });
+  it("situation 11: a project shows as behind until it takes the choice, also with changes of its own and in the flow of one type", () => {
+    const saved: SavedFlow = { ...chosen, blocks: "P1", id: "f", rev: 2, project: "" }, mine = { ...chosen, bench: [...chosen.bench, { ...agentsOf(chosen)[0], id: "own", name: "Own" }] };
+    for (const before of [project(chosen, chosen), project(chosen, mine), project(old, old)]) {
+      expect([isBehind(before, saved), news(before.base, saved)]).toEqual([true, ["what sends a task back changed"]]);
+      const after = { ...before, ...follow(before, saved) };
+      expect([isBehind(after, saved), runs(after, [saved]).blocks, runs(after, [saved]).rounds]).toEqual([false, "P1", 3]);
+      expect(countChanges(after.changes)).toBe(countChanges(before.changes));
+    }
+    expect(isBehind(project(chosen, chosen), { ...saved, blocks: "P2", rounds: 4 })).toBe(true);
+    const typed = withPlace({ ...project(old, old), flow: "main", others: [{ types: [old.types[0].id], flow: "f", base: bare(chosen), changes: NO_CHANGES }] }, "f", follow(project(chosen, chosen), saved));
+    expect([typed.others![0].base.blocks, typed.base.blocks, isBehind(views(typed)[1], saved)]).toEqual(["P1", undefined, false]);
+  });
+  it("situation 14: undo takes back the edit of an agent and not the first choice, in a flow and in a project", () => {
+    expect(undone({ ...chosen, name: "Edited" }, old)).toEqual({ ...old, blocks: "P2", rounds: 3 });
+    expect(undone({ ...chosen, blocks: "P1" }, chosen)).toBe(chosen);
+    const [now] = views(project(chosen, chosen)), [last] = views(project(old, old));
+    expect(undone(now, last).base).toMatchObject({ blocks: "P2", rounds: 3 });
   });
 });

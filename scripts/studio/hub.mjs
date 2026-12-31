@@ -19,9 +19,9 @@ const MOST_COMPUTERS = 20, MOST_KEYS = 5;
 const KEPT = { run: 60, miss: 100 }, KEYS = 5000;
 // A little more than a page may listen with one pass.
 const PASS = 65 * 60_000;
-/** A version that does not know what comes before and after a step saves without it. Here is the last one that had it, so here it goes back. */
+/** A version that does not know what comes before and after a step, or what sends a task back, saves without it. Here is the last one that had it, so here it goes back. */
 function keptWhole(kind, saved, body) {
-  if (!body || !/"around":true|"tests":\[|"out":\{|"others":\[/.test(saved ?? "")) return body;
+  if (!body || !/"around":true|"tests":\[|"out":\{|"others":\[|"blocks":"P|"rounds":\d/.test(saved ?? "")) return body;
   try { const given = JSON.parse(body), kept = keepAround(kind, JSON.parse(saved), given); return kept === given ? body : JSON.stringify(kept); } catch { return body; }
 }
 /** Whether a record only got another mark of a no to the texts (`taken` in runs.mjs), and everything else in it is as it was. */

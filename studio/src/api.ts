@@ -26,7 +26,7 @@ export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
     `heard` of an answer: whether Toscanini saw the person give it. An older record does not say. */
 export type Visit = {
   step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; asking?: boolean; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
-  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
+  agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; /** It rejected only for a level that does not send the task back in that flow. */ below?: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string; heard?: boolean }[];
 };
 /** Where a task that is not over is: the step, its `number` from 1 (0 when it is not known), who joined it and gave no verdict yet, or who does the work in its place, and the date of

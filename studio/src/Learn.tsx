@@ -16,7 +16,7 @@ export function whatToLearn(detail: PastTaskDetail, all: Suggestion[]): { items:
   if (items.length) return { items, text: "" };
   if (own.length) return { items, text: `Nothing to learn: ${own[0].why}` };
   if (detail.learn === "ask") return { items, text: `Nobody looked at this yet. Ask your coding agent: “Suggest what to learn from the task ${detail.id} in Toscanini.”` };
-  const over = detail.status === "finished" || detail.status === "cancelled", rejected = detail.visits.some((visit) => visit.agents.some(({ verdict }) => verdict === "reject"));
+  const over = detail.status === "finished" || detail.status === "cancelled", rejected = detail.visits.some((visit) => visit.agents.some(({ verdict, below }) => verdict === "reject" && !below));
   return !detail.learn && over && rejected ? { items, text: "No suggestions here. They stay on the computer where they were made, and can be made while its record is still there." } : null;
 }
 /** The agent as it is in the flow that the project runs now for the type of work of the task. */

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Incoming, type State } from "./api";
 import { FacePicker } from "./Face";
 import { Faces } from "./FlowDialogs";
-import { agentsOf, bare, beside, condition, flowHref, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, whoUses, type Flow, type Member, type Project, type SavedFlow, type WorkType } from "./model";
+import { agentsOf, backWords, bare, beside, condition, flowHref, listed, mapAgents, runs, runsThere, sharedFlows, skillsOf, techName, techsOf, typesOf, whole, whoUses, type Flow, type Member, type Project, type SavedFlow, type WorkType } from "./model";
 import { Canvas } from "./Canvas";
 import { Column } from "./Column";
 import { Confirm, Dialog, Face, Icon, messageOf, NOT_SENT, Problem, showPicked, usePhone } from "./ui";
@@ -18,7 +18,7 @@ export function FlowPeek({ flow: given, members = [], scripts }: { flow: Flow; m
   return (
     <div className="peek">
       {flow.about && <p>{flow.about}</p>}
-      <p className="quiet">{count(inside.length, "agent")} in {count(flow.steps.length, "step")}. {count(blocks, "rule")} can stop the task.</p>
+      <p className="quiet">{count(inside.length, "agent")} in {count(flow.steps.length, "step")}. {count(blocks, "rule")} can stop the task. {backWords(flow).full}</p>
       {techs.length > 0 && <div className="chips"><span>Has something special for</span>{techs.map((id) => <Tech key={id} id={id} />)}</div>}
       <ol>
         {flow.steps.map((step) => (

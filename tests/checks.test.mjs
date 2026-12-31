@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checksFor } from "../scripts/flow/checks.mjs";
-import { cleanAround, cleanFlow, cleanProject, keepAround } from "../scripts/studio/flow.mjs";
+import { cleanAround, cleanFlow, cleanProject, keepAround, markOfFlow } from "../scripts/studio/flow.mjs";
 import { FILES, read, small, started } from "./checks-place.mjs";
 
 test("a task does not end while the project's tests fail, whatever the agents say", () => {
@@ -155,6 +155,20 @@ test("keeps only the sides that are used, and refuses a command with more than o
   assert.equal(flow.around, true); assert.ok(!("before" in flow.steps[0])); assert.deepEqual(flow.steps[0].after, { tests: true });
   assert.ok(!("around" in cleanFlow(small({}))));
   assert.equal(cleanFlow({ ...flow, steps: cleanFlow(small({})).steps }).around, true, "stays after the last one is taken away");
+});
+
+test("a version that does not know what sends a task back does not erase it, in a flow or in any place of a project", () => {
+  const plain = cleanFlow(small({})), flow = cleanFlow({ ...small({}), blocks: "P1", rounds: 0 }), body = (from) => ({ flow: from, agents: [] });
+  assert.deepEqual([flow.blocks, flow.rounds], ["P1", 0]); assert.equal(new Set([plain, flow, { ...flow, rounds: 5 }, { ...flow, blocks: "P2" }].map(markOfFlow)).size, 4, "with another choice it is another flow");
+  const kept = keepAround("flow", body(flow), body({ ...plain, name: "Renamed" })).flow; assert.deepEqual([kept.name, kept.blocks, kept.rounds], ["Renamed", "P1", 0]);
+  const chosen = body({ ...flow, blocks: "P3", rounds: 9 }), never = body({ ...plain, name: "Renamed" });
+  assert.equal(keepAround("flow", body(flow), chosen), chosen); assert.equal(keepAround("flow", body(plain), never), never, "a flow that never had it gets nothing");
+  const changes = { agents: {}, added: [] }, project = (one, more = {}) => ({ name: "shop", areas: [], types: null, flow: "small", base: one, changes, others: [{ types: ["bug-fix"], flow: "bugs", base: one, changes }], ...more });
+  const said = (value) => [value, ...value.others].map(({ base }) => [base.blocks, base.rounds]);
+  assert.deepEqual(said(keepAround("project", project(flow), project(plain))), [["P1", 0], ["P1", 0]]);
+  // The flow of a type becomes the main one, and the main one a flow that was not here.
+  assert.deepEqual(said(keepAround("project", project(flow), project(plain, { flow: "bugs", others: [{ types: ["bug-fix"], flow: "new", base: plain, changes }] }))), [["P1", 0], [undefined, undefined]]);
+  const same = project(plain); assert.equal(keepAround("project", project(plain), same), same);
 });
 
 test("a version that does not know before and after does not erase them", () => {

@@ -31,12 +31,12 @@ function failedIn({ checked, found, back }) {
   const texts = list(found).filter(isText);
   return texts.length || !back ? texts : [""];
 }
-/** Every time an agent rejected, also when the person accepted it or it was only a warning, and every check that failed, with no `agent`.
+/** Every time an agent rejected, but not one of a level that does not send the task back in its flow. Also when the person accepted it or it was only a warning, and every check that failed, with no `agent`.
     Each with what came after. */
 export function rejectionsOf(task) {
   const stepName = (id) => task.flow.steps.find((step) => step.id === id)?.name ?? id;
   const warns = (id) => findAgent(task, id)?.onReject === "warn";
-  const found = (step, results, after) => list(results).filter((result) => result?.verdict === "reject" && findAgent(task, result.agent)).map((result) => ({
+  const found = (step, results, after) => list(results).filter((result) => result?.verdict === "reject" && !result.below && findAgent(task, result.agent)).map((result) => ({
     agent: result.agent, ...(result.main ? { main: true } : {}), step: stepName(step), text: spoken(result.text), after: result.accepted ? "the person accepted it" : warns(result.agent) ? "it was only a warning" : after,
   }));
   const past = list(task.history).filter(Boolean).flatMap((entry) => {

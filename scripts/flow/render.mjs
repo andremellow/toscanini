@@ -3,6 +3,7 @@
 import { following, REST, skillKey } from "../studio/changes.mjs";
 import { subjectOf, technologiesOf } from "./join.mjs";
 import { calledAs } from "./common.mjs";
+import { levelled, levelText, sentBack } from "./levels.mjs";
 
 export const START = "<!-- toscanini:flow:start -->";
 export const END = "<!-- toscanini:flow:end -->";
@@ -36,6 +37,7 @@ export function agentText(flow, step, agent, { areas, skills }) {
     last ? `## Last, before you finish\n\n${last}` : "",
     checks.length ? `## What Toscanini checks after you\n\nWhen this step is done, Toscanini itself runs ${checks.join(" and ")}. If it fails${agent.edits ? ", the task comes back to you with what it said. Only solve what belongs to this task" : ", the task goes back"}.` : "",
     `## How to finish\n\nEnd with one message: what you did or found, with the file and line of every problem, and the evidence. Its last line must be exactly one of:\n\nVERDICT: APPROVE\nVERDICT: REJECT\n\n${agent.edits ? "APPROVE means the work is complete and checked. REJECT means you could not finish it; say why." : "REJECT when a rule that blocks asks for it, or when you need a decision from the person; write the question."}`,
+    levelText(flow, agent),
   ].filter(Boolean).join("\n\n") + "\n";
 }
 
@@ -60,7 +62,7 @@ function joins(flow, agent) {
 function rejects(flow, agent) {
   if (agent.onReject === "warn") return "the task goes on and the finding is shown at the end";
   const step = flow.steps.find((item) => `step:${item.id}` === agent.onReject);
-  return step ? `the task goes back to ${line(step.name)}` : "stop and ask the person";
+  return step ? `the task goes back to ${line(step.name)}${levelled(flow, agent) ? ` for ${sentBack(flow)}${flow.blocks === "P3" ? "" : ", and what is less serious stays in the report"}` : ""}` : "stop and ask the person";
 }
 
 /** Two agents that change code never work at the same time, or one would write over the other. Studio says the same. */
@@ -75,7 +77,7 @@ export function flowText(flow, { types, slot }) {
     ...["before", "after"].map((side) => { const runs = runsIn(step[side]), text = step[side]?.text; return text || runs.length ? `${side === "before" ? "Before" : "After"} this step: ${[text ? "every agent in it reads an instruction" : "", runs.length ? `Toscanini runs ${runs.join(" and ")}` : ""].filter(Boolean).join(", and ")}.` : ""; }),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));
-  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from ${slot ? "types.json" : "flow.json"}. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\nOnly the person leaves an agent out, or lets the main agent do its work.\n\n${steps.join("\n\n")}\n`;
+  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from ${slot ? "types.json" : "flow.json"}. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\nOnly the person leaves an agent out, or lets the main agent do its work.\n\n${flow.rounds === undefined ? "" : `${flow.rounds ? `A task goes back by itself up to ${flow.rounds} time${flow.rounds > 1 ? "s" : ""} in all. After that it stops and asks the person.` : "A task never goes back by itself: it stops and asks the person first."}\n\n`}${steps.join("\n\n")}\n`;
 }
 
 const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);

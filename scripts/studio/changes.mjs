@@ -28,6 +28,19 @@ export function applyChanges(base, changes) {
   return { ...base, steps: steps.filter(wanted), bench };
 }
 
+/** What a person chose once in a flow is always there from then on: what sends a task back, and how often. So when `now` comes without one of
+    them that `old` has, whoever saved it does not know it, and it goes back in. The same `now` when there is nothing to do. */
+export function keepChosen(old, now) {
+  const lost = now && typeof now === "object" ? ["blocks", "rounds"].filter((key) => old?.[key] !== undefined && now[key] === undefined) : [];
+  return lost.length ? { ...now, ...Object.fromEntries(lost.map((key) => [key, old[key]])) } : now;
+}
+/** The same for a project, in the `base` of each place that follows the same flow in both. */
+export function keepChosenIn(old, now) {
+  const before = [old, ...(old.others ?? [])], kept = (place) => { const base = keepChosen(before.find(({ flow }) => flow === place?.flow)?.base, place?.base); return base === place?.base ? place : { ...place, base }; };
+  const main = kept(now), others = Array.isArray(now.others) ? now.others.map(kept) : [];
+  return others.some((place, at) => place !== now.others[at]) ? { ...main, others } : main;
+}
+
 // A project has one main flow, in `flow`, `base` and `changes`, and each entry of `others` is another flow with the same three and the
 // `types` of work it serves. Every type that is in none of them uses the main one, so a type always has one flow. The types are the ones
 // of the main flow.

@@ -189,5 +189,7 @@
       ]
     }
   ],
-  "bench": []
+  "bench": [],
+  "blocks": "P2",
+  "rounds": 3
 }

@@ -17,7 +17,7 @@ import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { agentsOver, allTasks, collect, oneTask, recordsIn } from "../scripts/studio/history.mjs";
 import { fingerprint } from "../scripts/studio/computers.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
-import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, unlinked, withWords } from "../scripts/studio/runs.mjs";
+import { bare, cleanMiss, cleanRun, filtered, goodLinks, markFor, plain, plainLink, runFrom, unheard, unlinked, withWords } from "../scripts/studio/runs.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 import { chooseTexts, loginCommand, logout, syncOf, WHAT_GOES } from "../scripts/studio/link.mjs";
@@ -950,6 +950,21 @@ test("whether Toscanini saw the answer of the person goes as a number does, and 
   assert.doesNotMatch(await stored(drive), /Cloud/);
   const before = await number(hub); assert.equal(mac.store.keepRun(run), false); await settled(mac, web, other); assert.equal(await number(hub), before);
   assert.throws(() => cleanRun({ ...run, visits: run.visits.map((visit) => ({ ...visit, answers: [{ words: "", go: "on", heard: "yes" }] })) }), /an answer is not right/);
+});
+
+test("levels 13: which rejection did not send the task back goes as a number does, and an earlier version stops answering", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), mac = computer(hub, { texts: false }), web = place(hub, { passing: true }), two = { ...FLOW, blocks: "P2", rounds: 3, steps: [FLOW.steps[0], { ...FLOW.steps[1], agents: [agent("reviewer"), agent("hunter")] }] };
+  writeFileSync(join(mac.root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: two, areas: [], types: null }));
+  let task = start(mac.root, { title: "Login", type: "feature" }); const turn = (said) => { for (const [who, verdict, text] of said) mac.say(task, who, verdict, text); task = move(mac.root, task); };
+  turn([["dev", "approve"]]); turn([["reviewer", "reject", "P3: odd name\nWORST: P3"], ["hunter", "reject", "P1: loses data\nWORST: P1"]]); turn([["dev", "approve"]]); turn([["reviewer", "approve", "WORST: NONE"], ["hunter", "approve", "WORST: NONE"]]);
+  const shown = (visits) => visits[1].agents.map(({ id, verdict, below }) => [id, verdict, below]), all = [["reviewer", "reject", true], ["hunter", "reject", undefined]];
+  assert.deepEqual(shown(oneTask(mac.store, mac.project.id, task.id).visits), all); collect(mac.store); await settled(mac, web);
+  const [run] = web.store.runs(); assert.deepEqual([shown(run.visits), run.visits[1].state, "blocks" in run.flow, "rounds" in run.flow], [all, "back", false, false]); assert.doesNotMatch(await stored(drive), /odd name|loses data/);
+  // The version before knows nothing of it, here with the same records and marks.
+  const { default: Database } = await import("libsql"), db = new Database(join(mac.home, "toscanini.db")); closing.push(() => db.close());
+  const earlier = async () => { for (const { id, body, seq } of (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run")) { const text = unheard(body), { mark } = db.prepare("SELECT mark FROM run_marks WHERE kind = 'run' AND id = ?").get(id); assert.doesNotMatch(text, /below/); if (mark === markOf(text)) continue; const { done } = await hub.exchange("me", seq, [{ kind: "run", id, base: seq, body: text }]); db.prepare("UPDATE run_marks SET seq = ?, mark = ? WHERE kind = 'run' AND id = ?").run(done[0].seq, markOf(text), id); } };
+  const numbers = []; for (let time = 0; time < 5; time += 1) { await earlier(); await settled(mac, web); numbers.push(await number(hub)); }
+  assert.deepEqual(numbers, Array(5).fill(numbers[0])); assert.deepEqual(shown(oneTask(mac.store, mac.project.id, task.id).visits), all);
 });
 
 const unseen = (text) => { const body = JSON.parse(text); for (const visit of body.visits) visit.answers = visit.answers.map(({ heard, ...answer }) => answer); return JSON.stringify(body); };

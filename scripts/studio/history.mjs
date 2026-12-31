@@ -77,7 +77,7 @@ function visitsOf(task, now = Date.now()) {
     // Agents that change code run one after the other, so each one starts when the one before ended.
     const ran = new Set(results.map((result) => result.agent)), ordered = inTurn(agentsIn(task.flow).filter((agent) => ran.has(agent.id)));
     const begin = (at) => (ordered ? Math.max(start, ...results.map((other) => time(other.at)).filter((end) => end < at)) : start);
-    const agents = results.map(({ agent, verdict, accepted, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
+    const agents = results.map(({ agent, verdict, accepted, below, witnessed, text, at, tokens }) => ({ id: agent, verdict, accepted: Boolean(accepted), ...(below === true ? { below } : {}), seen: Boolean(witnessed), text: said(text), took: Math.max(0, time(at) - begin(time(at))), ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}) }));
     const reason = (id) => { const why = reasonIn(joined, id); return why ? { why } : {}; };
     for (const agent of agents) {
       const result = results.find((result) => result.agent === agent.id), too = !result.main && mixedWhy(task, result), { why } = reason(agent.id);

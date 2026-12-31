@@ -10,6 +10,7 @@
 //
 //   bare    true: the texts are only where the task ran
 //   heard   of an answer: whether Toscanini saw the person give it. It goes like a number. An earlier version does not tell
+//   below   of a rejection: its level is under the ones that send a task back in that flow, so it did not. It goes like a number too
 //   texts   the mark of the account the person said yes for. `from` is the computer it came from, and its answer counts for no other
 //   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending.
 //           It is on every record that was there, also without texts, and on the one that takes the place of another
@@ -157,7 +158,7 @@ function cleanVisit(value, steps, agents) {
   return {
     step: step(value.step), state, ...(state === "back" ? { to: step(value.to) } : {}), ...(value.checked === true ? { checked: true } : {}), ...(value.question === undefined ? {} : { question: oneOf(value.question, ["approval", "rejected"], "a question") }),
     worked: time(value.worked, "a time"), waited: time(value.waited, "a time"),
-    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
+    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, ...(one.below === true ? { below: true } : {}), seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
     out: many(value.out, "who stayed out", 200).map((one) => ({ id: agent(one.id), why: words(one.why, "a reason", 500) })),
     answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100), ...(one.heard === undefined ? {} : { heard: oneOf(one.heard, [true, false], "an answer") }) })),
   };
@@ -214,7 +215,7 @@ export const RECORDS = {
 /** The flow as the drawing needs it. */
 const slim = (flow) => {
   const thin = (agent) => ({ ...agent, about: "", skill: null, skills: {}, more: undefined, when: {}, instructions: "", rules: [], member: "", before: undefined, after: undefined });
-  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, before: undefined, after: undefined, agents: step.agents.map(thin) })), bench: [], around: undefined });
+  return cleanFlow({ ...flow, about: "", origin: "", steps: flow.steps.map((step) => ({ ...step, before: undefined, after: undefined, agents: step.agents.map(thin) })), bench: [], around: undefined, blocks: undefined, rounds: undefined });
 };
 const moment = (value) => (value === null ? null : new Date(value).toISOString());
 /** The same record without any text somebody wrote. Every field is named here, so one that is new stays out until somebody puts it in. */
@@ -223,7 +224,7 @@ const BARE = {
     task: refOf(task), project, title: "Task", type, status, started: moment(started), finished: moment(finished), flow: slim(flow),
     visits: visits.map(({ step, state, to, checked, question, worked, waited, agents, out, answers }) => ({
       step, state, ...(to === undefined ? {} : { to }), ...(checked === true ? { checked } : {}), ...(question === undefined ? {} : { question }), worked, waited,
-      agents: agents.map(({ id, verdict, accepted, seen, took, tokens }) => ({ id, verdict, accepted, seen, text: "", took, ...(tokens === undefined ? {} : { tokens }) })),
+      agents: agents.map(({ id, verdict, accepted, below, seen, took, tokens }) => ({ id, verdict, accepted, ...(below === true ? { below } : {}), seen, text: "", took, ...(tokens === undefined ? {} : { tokens }) })),
       out: out.map(({ id }) => ({ id, why: "" })), answers: answers.map(({ go, heard }) => ({ words: "", go: isId(go) ? go : "", ...(heard === undefined ? {} : { heard }) })),
     })), notes: [], reason: "",
   }),
@@ -233,10 +234,10 @@ const BARE = {
   }),
 };
 export const bare = (kind, body) => ({ ...BARE[kind](body), bare: true, ...(body.taken ? { taken: body.taken } : {}) });
-/** The text of a task as a version writes it that does not know `heard`. */
+/** The text of a task as a version writes it that does not know `heard` or `below`. */
 export function unheard(text) {
   const body = JSON.parse(text);
-  for (const visit of body.visits) for (const answer of visit.answers) delete answer.heard;
+  for (const visit of body.visits) { for (const answer of visit.answers) delete answer.heard; for (const agent of visit.agents) delete agent.below; }
   return JSON.stringify(body);
 }
 /** The text of a task as a version writes it that does not know `links`. */
