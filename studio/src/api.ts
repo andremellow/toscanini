@@ -20,18 +20,19 @@ export type Repository = { name: string; mark: string; flow: string; flowRev: nu
 export type Activity = Record<string, { missing: boolean; installed: boolean; last: { role: string; state: string; summary: string; at: string } | null; repository?: Repository }>;
 export type TaskStatus = "open" | "waiting" | "finished" | "cancelled";
 /** One time the task was in a step. `back` went to the step `to`, and `state` is the status of the task in the step where it is now.
-    One that is `waiting` without a `question` is in the middle of a step, where the main agent asked the person something.
+    One that is `waiting` without a `question` waits for the person to say if it goes on without an agent. When it is `asking`, it is in the
+    middle of a step, where the main agent asked the person something.
     `heard` of an answer: whether Toscanini saw the person give it. An older record does not say. */
 export type Visit = {
-  step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
+  step: string; state: "passed" | "back" | "open" | "waiting" | "cancelled"; to?: string; question?: "approval" | "rejected"; asking?: boolean; /** What sent it back, or stopped it, was something Toscanini ran, and not an agent. */ checked?: boolean; worked: number; waited: number;
   agents: { id: string; verdict: "approve" | "reject" | "working" | ""; accepted: boolean; seen: boolean; text: string; took: number; tokens?: number; /** Why it joined, when something decided it. */ why?: string }[];
   out: { id: string; why: string }[]; answers: { words: string; go: string; heard?: boolean }[];
 };
-/** `bare`: the title and the texts stayed on the computer that sent it. */
-/** Where a task that is not over is: the step, its `number` from 1 (0 when it is not known), who joined it and gave no verdict yet, and the date of
-    the last `news`. It has no `place` when nobody knows if it goes on. */
-export type Now = { step: string; number: number; of: number; who: string[]; news: string; place: "here" | "elsewhere" | "cloud" | "unknown" | "" };
-export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; bare?: boolean; now?: Now };
+/** Where a task that is not over is: the step, its `number` from 1 (0 when it is not known), who joined it and gave no verdict yet, or who does the work in its place, and the date of
+    the last `news`. `about`: the agent that the person is asked to go on without, empty when it is not known here. It has no `place` when nobody knows if it goes on. */
+export type Now = { step: string; number: number; of: number; who: string[]; about?: string; news: string; place: "here" | "elsewhere" | "cloud" | "unknown" | "" };
+/** `bare`: the title and the texts stayed on the computer that sent it. `unseen`: how many agents have a verdict that no hook saw. `byMain`: of how many the main agent did the work. `without`: the person left an agent out. `mixed`: an agent ran itself after the main agent got its work. */
+export type PastTask = { id: string; project: string; title: string; type: string; status: TaskStatus; started: string; finished: string | null; marks: Visit["state"][]; unseen?: number; byMain?: number; without?: boolean; mixed?: boolean; bare?: boolean; now?: Now };
 /** `learn` is there while the record of the task is on this computer: "ask" when nobody looked at what was stopped yet. So is `failedChecks`,
     how many checks sent it back, which no agent rejected. */
 export type PastTaskDetail = PastTask & { flow: Flow; visits: Visit[]; notes: string[]; reason: string; links: { what: "pr" | "conversation"; name: string; address: string }[]; learn?: "ask" | "done" | "none"; failedChecks?: number };
@@ -43,7 +44,7 @@ export type Miss = { id: string; run: string; project: string; task: string; tit
 export type Suggestion = { id: string; project: string; task: string; title: string; agent: string; name: string; face: string; color: string; text: string; why: string; at: string; state: "waiting" | "used" | "discarded" | "nothing"; used: string; now: { text: string; project: string; works: boolean } | null; problem: boolean };
 /** What the person chose: to use it in one project, or everywhere with no `project`, to discard it, or to put it back. */
 export type Decision = { action: "use"; text: string; project: string } | { action: "discard" | "back" };
-export type AgentOver = { name: string; face: string; color: string; ran: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
+export type AgentOver = { name: string; face: string; color: string; ran: number; unseen?: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
 export type Incoming = { flow: Flow; scripts: string[] };
 
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */

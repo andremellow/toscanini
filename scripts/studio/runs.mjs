@@ -133,6 +133,14 @@ export function plain(value, longest = LONGEST) {
   return text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text;
 }
 
+/** What history.mjs says of an agent that gave no verdict yet. Its work is done by the main agent, or the person is asked to go on without it,
+    and then the reason comes after, or in what is kept and sent only where it is. Both are texts, so where the texts did not go nobody knows which agent it is. */
+export const DOING = "the main agent does its work", ASKED = "asked to go on without it: ";
+/** Whether these words, of one visit here, still count for the same visit with other numbers: they are about that moment only. The time that
+    was worked does not go on while the person is asked about an agent, so another one is another question. The time of a
+    file can be a few milliseconds before the one written in it. */
+const stillSo = (why, mine, visit) => (why.startsWith(ASKED) ? visit.state === "waiting" && Math.abs(visit.worked - mine.worked) < 10 : !why.startsWith(DOING) || ["open", "waiting"].includes(visit.state));
+
 const VERDICTS = ["approve", "reject", "working", ""], STATES = ["passed", "back", "open", "waiting", "cancelled"], STATUS = ["open", "waiting", "finished", "cancelled"];
 function refuse(what) { throw new Error(`${what} is not right`); }
 const words = (value, what, longest) => (typeof value === "string" && value.length <= longest ? value : refuse(what));
@@ -272,7 +280,7 @@ export function withWords(kind, body, words) {
     visits: body.visits.map((visit, at) => {
       const mine = words.visits[at];
       if (mine?.step !== visit.step) return visit;
-      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
+      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why && stillSo(own.why, mine, visit) ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
     }),
   };
 }

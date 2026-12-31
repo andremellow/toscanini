@@ -76,7 +76,7 @@ export function whyOut(flow, step, agent, given) {
   return `only one agent runs in ${step.name}${all.length > 1 ? " for each folder" : ""}`;
 }
 
-const clause = (text) => text.trim().replace(/[.\s]+$/, "");
+export const clause = (text) => text.trim().replace(/[.\s]+$/, "");
 const noWords = (subject, { why, by, check }) => `${by} said no to "${subject.says}": ${clause(why)}${check ? `. ${check.by} read the code and agreed: ${clause(check.why)}` : ""}`;
 /** Why an agent joined, for the history: the same questions as in whyOut, from the other side. */
 export function whyIn(step, agent, given) {

@@ -74,7 +74,7 @@ export function flowText(flow, { types }) {
     ...["before", "after"].map((side) => { const runs = runsIn(step[side]), text = step[side]?.text; return text || runs.length ? `${side === "before" ? "Before" : "After"} this step: ${[text ? "every agent in it reads an instruction" : "", runs.length ? `Toscanini runs ${runs.join(" and ")}` : ""].filter(Boolean).join(", and ")}.` : ""; }),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));
-  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from flow.json. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\n${steps.join("\n\n")}\n`;
+  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from flow.json. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\nOnly the person leaves an agent out, or lets the main agent do its work.\n\n${steps.join("\n\n")}\n`;
 }
 
 export function policy(flow, { types }) {
@@ -87,7 +87,7 @@ For every request that changes code, in any size:
 
 1. Before changing anything, run \`toscanini task start "<short title>" --type <type>\`. Types: ${types.map((type) => `\`${type.id}\` (${line(type.name)})`).join(", ")}.
 2. Do what it prints, then run \`toscanini task next\`. Repeat until it says the task is finished.
-3. When it names agents, start each one as a subagent exactly as it says and give it the brief it shows. The person asked for this delegation by choosing this flow. Never do an agent's work or give its verdict yourself.
+3. When it names agents, start each one as a subagent exactly as it says and give it the brief it shows. The person asked for this delegation by choosing this flow. Never do an agent's work or give its verdict yourself. When one cannot run, or it ran where Toscanini's hooks see this conversation and they did not see it, run \`toscanini task without <agent> "<why>"\`, and the person decides.
 4. When it says to ask the person, ask, and record their words with \`toscanini task answer\`.
 5. When the work of a task goes to a pull request, run \`toscanini task link <its address>\`. If it gives an error, tell the person and go on.
 
