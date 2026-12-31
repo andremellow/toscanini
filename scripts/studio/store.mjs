@@ -207,8 +207,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   }
 
   const waitsFor = ({ visits }) => { const last = visits.at(-1), about = last?.agents.find(({ why }) => why?.startsWith(ASKED)); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked} ${about?.id}`; };
-  /** What 0.11.0 and before tell in another way: who did the work of an agent and why, and an answer about one as if it was any other. */
-  const whoWorked = ({ visits }) => visits.map(({ agents, out, answers }) => [[...agents, ...out].map(({ id, why }) => [id, why]), answers.length]);
+  /** What 0.11.0 and before tell in another way: who did the work of an agent and why, an answer about one as if it was any other, and a stop in place of that answer with no reason. */
+  const whoWorked = ({ visits, reason }) => [reason, visits.map(({ agents, answers }) => [agents.map(({ id, why }) => [id, why]), answers.length])];
   const noteOf = (stamp, links) => (links ? `${stamp} ${JSON.stringify(links)}` : String(stamp)), linksIn = (note) => JSON.parse(/ (\[.*)$/.exec(note ?? "")?.[1] ?? "[]");
 
   function flowRev(id) {

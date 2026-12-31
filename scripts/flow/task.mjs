@@ -826,7 +826,7 @@ export function record(root, task, id, { verdict, text, witnessed, run, main }) 
   if ((task.status !== "open" && !asked) || !pending(task).includes(id)) return false;
   if (asked === id) {
     // It did run, so there is nothing left to ask. What the person already wrote can say more than yes or no.
-    if (task.heard) task.answers.push({ step: currentStep(task).id, without: id, why: task.question.why, words: [task.heard].flat().join("\n"), go: "ran", heard: true, approval: false, asked: task.question.at, at: now() });
+    if (task.heard) task.answers.push({ step: currentStep(task).id, without: id, why: task.question.why, words: "", wordsHere: [task.heard].flat().join("\n"), go: "ran", heard: true, approval: false, asked: task.question.at, at: now() });
     Object.assign(task, { status: "open", question: null, heard: null });
   }
   awaitNoMore(task, id);
@@ -875,7 +875,8 @@ export function answer(root, task, words, { go }) {
   // First, because it can fail, and then nothing was answered.
   if (asked && go === "on") allow(root, asked);
   const { check, at: since } = task.question;
-  task.answers.push({ step: step.id, ...(asked ? { allow: asked.map(nameOf) } : {}), ...(gone ? { without: gone, why } : {}), words: task.heard ? theirAnswer(task.heard, words) : words.trim(), go, heard: Boolean(task.heard), approval: Boolean(approval), asked: since, at: now() });
+  const said = task.heard ? theirAnswer(task.heard, words) : words.trim();
+  task.answers.push({ step: step.id, ...(asked ? { allow: asked.map(nameOf) } : {}), ...(gone ? { without: gone, why, words: "", wordsHere: said } : { words: said }), go, heard: Boolean(task.heard), approval: Boolean(approval), asked: since, at: now() });
   if (gone) {
     Object.assign(task, { status: "open", question: null });
     awaitNoMore(task, gone);
@@ -914,11 +915,14 @@ export function hear(root, task, messages) {
   save(root, task);
 }
 
+/** What somebody writes about an agent that cannot run is saved in `wordsHere` and `reasonHere`, and `words` and `reason` stay empty. 0.11.0 and
+    before may read the same record, and send what is in those two. */
+export const stoppedFor = (task) => task.reasonHere ?? task.reason;
 export function cancel(root, task, reason) {
   if (!reason?.trim()) throw new Error("Say why the person wants to stop this task");
   const going = goingOn(root, task);
   if (going) stopRun(going.file);
-  Object.assign(task, { status: "cancelled", reason: reason.trim(), finished: now() });
+  Object.assign(task, { status: "cancelled", ...(task.question?.leave ? { reason: "", reasonHere: reason.trim() } : { reason: reason.trim() }), finished: now() });
   save(root, task);
   log(root, task, "toscanini", "completed", `Cancelled: ${reason}`);
 }
@@ -1072,13 +1076,13 @@ export function proof(task) {
   if (!short) return own && `**${capital(own)}.**`;
   return `**${short}.** Toscanini's hooks did not see ${one ? "it" : "them"}, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${own && ` ${capital(own)}.`}`;
 }
-const heardWords = (item) => `${item.words.replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
-/** `who` is the person, as who reads it calls them: the report tells of them, and History talks to them. Without `words` the answer is one that
+const heardWords = (item) => `${(item.wordsHere ?? item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
+/** `who` is the person, as who reads it calls them: the report tells of them, and History talks to them. Without `wordsHere` the answer is one that
     leaves this computer (`leaving` in ../studio/history.mjs), and only what was decided is told. */
 function leftLine(task, item, who = "the person") {
-  const name = nameIn(task, item.without), ran = item.go === "ran", away = item.words === undefined;
+  const name = nameIn(task, item.without), ran = item.go === "ran", away = item.wordsHere === undefined;
   const end = ran ? `${name} ran after all` : `${item.heard ? capital(who) : `The main agent says that ${who}`} said ${item.go === "on" ? "yes" : "no, it has to run"}`;
-  if (away) return `Go on without ${name}? ${end}. The reason and the words are on the computer where the task ran.`;
+  if (away) return `Go on without ${name}? ${end}. The reason and the words stayed in the record of the task, on the computer where it ran.`;
   return `Go on without ${name}? The reason given: ${clause(item.why)}. ${end}${ran ? `. ${capital(who)} had written` : ""}: ${heardWords(item)}`;
 }
 /** What the person decided about agents that could not run, for the report and for History. */
@@ -1093,7 +1097,7 @@ function next(root, task) {
     const how = first ? `, but ${first}. Tell the person this first.${short && own && ` ${capital(own)}.`}${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
     return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
   }
-  if (task.status === "cancelled") return `This task was cancelled: ${task.reason}`;
+  if (task.status === "cancelled") return `This task was cancelled: ${stoppedFor(task)}`;
   if (task.status === "waiting") {
     const { findings, tired, approval, allow: commands, check, leave: gone, why: reason } = task.question;
     const earlier = task.flow.steps.slice(0, task.at).map((item) => item.id).join("|");

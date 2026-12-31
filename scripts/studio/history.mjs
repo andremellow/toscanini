@@ -7,7 +7,7 @@ import { agentsIn, clause } from "../flow/join.mjs";
 import { git, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
-import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, usable } from "../flow/task.mjs";
+import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, stoppedFor, usable } from "../flow/task.mjs";
 import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
 import { ASKED, DOING, goodLinks, linkName, plain, refOf, runFrom } from "./runs.mjs";
@@ -137,17 +137,17 @@ const headOf = (project, task, visits) => ({
   id: task.id, project, title: String(task.title).slice(0, 300), type: String(task.flow.types.find((type) => type.id === task.type)?.name ?? ""), status: statusOf(task),
   started: task.started, finished: time(task.finished) ? String(task.finished) : null, marks: marksOf(statusOf(task), visits), ...workedIn(visits),
 });
-const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you"), ...(task.notes ?? []).map(String)], reason: String(task.reason ?? ""), links: named(goodLinks(task.links)) }; };
+const detailOf = (project, task, now) => { const visits = visitsOf(task, now); return { ...headOf(project, task, visits), flow: cleanFlow(task.flow), visits, notes: [...leftLines(task, "you"), ...(task.notes ?? []).map(String)], reason: String(stoppedFor(task) ?? ""), links: named(goodLinks(task.links)) }; };
 
 /** A task without anything that was written about an agent that cannot run. Those words never leave its record, also with the texts on. Why an agent
     joined is filtered here where Toscanini puts words of its own before it: together the filter could see it in another way. */
 const leaving = (task) => {
-  const here = "it is on the computer where the task ran";
+  const here = "the reason stayed in the record of the task, on the computer where it ran";
   const reasons = (joined) => joined?.map((one) => (leftOut(task, one.agent) ? { ...one, why: plain(one.why) } : one));
   return { ...task, in: reasons(task.in), history: task.history.map((entry) => ({ ...entry, in: reasons(entry.in) })),
     // To stop the task is an answer to the question too.
-    ...(task.question?.leave ? { question: { ...task.question, why: here }, reason: task.reason && here } : {}),
-    answers: task.answers.map((item) => { if (!item.without) return item; const { why, words, ...rest } = item; return rest; }) };
+    ...(task.question?.leave ? { question: { ...task.question, why: here }, reasonHere: task.status === "cancelled" ? here : "" } : {}),
+    answers: task.answers.map((item) => { if (!item.without) return item; const { why, wordsHere, ...rest } = item; return rest; }) };
 };
 /** What is kept in Studio and sent, from a record of this computer. */
 const keptOf = (project, task, now) => runFrom(detailOf(project, leaving(task), now));

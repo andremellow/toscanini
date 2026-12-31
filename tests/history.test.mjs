@@ -1286,7 +1286,7 @@ test("what the person decided about an agent is in the notes, and nothing new of
   assert.equal(task.status, "finished"); collect(mac.store);
   const kept = mac.store.run(mac.project.id, task.id), plainKeys = (run) => run.visits.flatMap((visit) => [Object.keys(visit), ...visit.agents.map(Object.keys)]).flat();
   const last = shown.visits.at(-1); assert.deepEqual([last.state, last.question, shown.status], ["waiting", undefined, "waiting"]);
-  assert.match(kept.notes.join("\n"), /without The dev\? The main agent says that you said yes\. The reason and the words are on/); assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The main agent says that you said yes: WORDS of Maria[\s\S]*without The reviewer/);
+  assert.match(kept.notes.join("\n"), /without The dev\? The main agent says that you said yes\. The reason and the words stayed in/); assert.match(oneTask(mac.store, mac.project.id, task.id).notes.join("\n"), /without The dev\? The reason given: REASON one\. The main agent says that you said yes: WORDS of Maria[\s\S]*without The reviewer/);
   for (const run of [waiting, kept]) {
     assert.equal(faultIn("run", JSON.stringify(run)), ""); assert.ok(run.visits.every(({ answers }) => !answers.length));
     assert.equal(run.visits[0].agents[0].why, "written by the main agent, which says that the person decided it"); assert.equal(run.visits[0].agents[0].seen, false);
@@ -1445,13 +1445,15 @@ const notesIn = ({ notes }) => notes.filter((note) => !note.startsWith("This pro
 const accountOf = async (hub) => JSON.stringify((await hub.exchange("me", 0, [])).things);
 
 /** What stands in the account, and on another computer, in the place of what was written about an agent that cannot run. */
-const ASKED_AWAY = "asked to go on without it: it is on the computer where the task ran", AWAY = "The reason and the words are on the computer where the task ran.";
+const STAYED = "the reason stayed in the record of the task, on the computer where it ran", ASKED_AWAY = `asked to go on without it: ${STAYED}`, AWAY = "The reason and the words stayed in the record of the task, on the computer where it ran.";
+/** Every text of a record that 0.11.0 reads for its history, which it sends. It knows no answer about an agent, and takes it as any other. */
+const readBefore = ({ title, notes, reason, answers, history, in: joined, out, results }) => { for (const { words } of answers) assert.equal(typeof words, "string"); return JSON.stringify([title, notes, reason, answers.map(({ words, go }) => [words, go]), history.map((entry) => [entry.results, entry.in, entry.out]), joined, out, results]); };
 
 test("nothing that anybody wrote about an agent that cannot run leaves this computer, and the agent and what was decided do", async () => {
   // Each text somebody writes has a mark of its own, and none has anything that a filter would take out.
   const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), web = place(hub, { passing: true });
   useFlow(mac, cleanFlow({ ...FLOW, steps: [FLOW.steps[0], { ...FLOW.steps[1], agents: ["one", "two", "three", "four"].map((id) => agent(id)) }] }));
-  const share = async () => { collect(mac.store); await settled(mac, other, web); const all = await accountOf(hub); assert.doesNotMatch(all, /MARK/); for (const { store } of [other, web]) assert.doesNotMatch(JSON.stringify([store.runs(), allTasks(store), oneTask(store, mac.project.id, task.id)]), /MARK/); assert.equal(faultIn("run", JSON.stringify(mac.store.runs()[0])), ""); };
+  const share = async () => { assert.doesNotMatch(readBefore(readTask(mac.root, task.id)), /MARK/); collect(mac.store); await settled(mac, other, web); const all = await accountOf(hub); assert.doesNotMatch(all, /MARK/); for (const { store } of [other, web]) assert.doesNotMatch(JSON.stringify([store.runs(), allTasks(store), oneTask(store, mac.project.id, task.id)]), /MARK/); assert.equal(faultIn("run", JSON.stringify(mac.store.runs()[0])), ""); };
   let task = start(mac.root, { title: "Alone", type: "feature" }), marks = 0; const mark = (words) => `${words} MARK${marks += 1}`;
   const asks = async (id) => { leaveOut(mac.root, task, id, mark("Its model is gone")); await share(); for (const { store } of [other, web]) { const { now, visits } = oneTask(store, mac.project.id, task.id); assert.deepEqual([now.about, visits.at(-1).agents.find((one) => one.id === id).why], [`The ${id}`, ASKED_AWAY]); } };
   const says = async (go, heard = true) => { const words = mark(go === "on" ? "Yes, go on" : "No, it must run"); if (heard) hear(mac.root, task, [mark("Wait"), words]); task = answer(mac.root, task, words, { go }); await share(); };
@@ -1468,11 +1470,18 @@ test("nothing that anybody wrote about an agent that cannot run leaves this comp
   // Here the page and the report have every word that was kept.
   const own = notesIn(oneTask(mac.store, mac.project.id, task.id)).join("\n"), all = report(task), kept = [...JSON.stringify(readTask(mac.root, task.id).answers).matchAll(/MARK\d+/g)].map(([one]) => one);
   assert.ok(new Set(kept).size >= 12); for (const one of kept) assert.ok(own.includes(one) && all.includes(one), one);
+  assert.match(own, /^Go on without The four\? The reason given: Its model is gone MARK\d+\. The four ran after all\. You had written: Wait for it MARK\d+$/m); assert.match(all, /^- Go on without The four\? The reason given: Its model is gone MARK\d+\. The four ran after all\. The person had written: Wait for it MARK\d+$/m);
   // A task that is stopped at the question, and one added from its folder.
   task = start(mac.root, { title: "Stopped", type: "feature" }); await asks("dev"); hear(mac.root, task, [mark("Hm")]); cancel(mac.root, task, mark("No, stop it all")); await share();
-  for (const { store } of [other, web]) assert.equal(oneTask(store, mac.project.id, task.id).reason, "it is on the computer where the task ran");
-  assert.match(oneTask(mac.store, mac.project.id, task.id).reason, /^No, stop it all MARK/);
+  for (const { store } of [other, web]) assert.equal(oneTask(store, mac.project.id, task.id).reason, STAYED);
+  assert.match(oneTask(mac.store, mac.project.id, task.id).reason, /^No, stop it all MARK/); assert.match(say(mac.root, task), /^This task was cancelled: No, stop it all MARK/);
   assert.doesNotMatch(JSON.stringify(recordsIn(join(mac.root, ".toscanini/runtime/tasks"), mac.project.id).runs), /MARK/);
+});
+
+test("why a task was stopped goes with the texts when it was not asking about an agent, also after such a question", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), reasons = [];
+  for (const asks of [false, true]) { let task = start(mac.root, { title: "Stopped", type: "feature" }); if (asks) { leaveOut(mac.root, task, "dev", "x"); task = answer(mac.root, task, "No", { go: "again" }); } cancel(mac.root, task, "Not needed anymore"); collect(mac.store); await settled(mac, other); reasons.push(...[mac, other].map(({ store }) => oneTask(store, mac.project.id, task.id).reason)); }
+  assert.deepEqual(reasons, Array(4).fill("Not needed anymore"));
 });
 
 /** A flow where who joins depends on what is said about screens, or on a call. */
@@ -1496,6 +1505,13 @@ test("why an agent joined or stayed out, and what nobody confirmed, go to the ac
     // Here the page has the reasons whole.
     assert.deepEqual([of(own, 1, "swift"), of(own, 0, "ui")], [`the coding agent called it: ${bareRaw}`, joined ? `${MIXED}, ${SAID}` : SAID]);
   }
+});
+
+test("in a step that is still open, why an agent joined is filtered by itself too", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub); useFlow(mac, ASKING);
+  let task = start(mac.root, { title: "Open", type: "feature" }); says(mac.root, task, "screens", "yes", "It ends with {\"error\":\"PRIVATE\"}"); task = move(mac.root, readTask(mac.root, task.id));
+  leaveOut(mac.root, task, "ui", "x"); hear(mac.root, task, ["Yes"]); task = answer(mac.root, task, "Yes", { go: "on" }); mac.say(task, "ui", "approve"); assert.equal(task.history.length, 0); collect(mac.store); await settled(mac, other);
+  assert.equal(oneTask(other.store, mac.project.id, task.id).visits[0].agents.find(({ id }) => id === "ui").why, "the person let the main agent do its work too, [code left out]"); assert.doesNotMatch(await accountOf(hub), /PRIVATE/);
 });
 
 test("words of a question or of work that goes on end with the moment they are about, also when no time passed", () => {
@@ -1546,6 +1562,14 @@ for (const [what, takes, wrong] of [
   const before = await number(hub); assert.equal(collect(mac.store), false); await settled(mac, other); assert.equal(await number(hub), before);
   // One that made room for newer tasks does not come back.
   db.exec("DELETE FROM records WHERE kind = 'run'; DELETE FROM notes WHERE name LIKE 'links:%'"); assert.equal(collect(mac.store), false); assert.deepEqual(mac.store.runs(), []);
+});
+
+test("a task stopped while it asks about an agent, that the version before read first, gets what stands for the reason", async () => {
+  const hub = createHub(memoryDrive()), mac = computer(hub), other = place(hub), db = new Database(join(mac.home, "toscanini.db")), task = start(mac.root, { title: "Stopped", type: "feature" }); closing.push(() => db.close());
+  leaveOut(mac.root, task, "dev", "x"); cancel(mac.root, task, "Stop"); collect(mac.store);
+  // It found no reason, and leaves only the first of the two notes.
+  for (const table of ["records", "words"]) db.exec(`UPDATE ${table} SET body = json_set(body, '$.reason', '') WHERE kind = 'run'`); db.exec("DELETE FROM notes WHERE name LIKE 'links:%'"); assert.equal(mac.store.runs()[0].reason, "");
+  assert.equal(collect(mac.store), true); await settled(mac, other); assert.equal(oneTask(other.store, mac.project.id, task.id).reason, STAYED); assert.equal(collect(mac.store), false);
 });
 
 /** A step that began at minute 10 of a task, where one agent ended at 20 and the person was asked about the other one from 21 to 81. */
