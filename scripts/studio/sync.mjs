@@ -9,7 +9,7 @@
 //   deleted and edited       the edit wins, and what it needs comes back with it
 
 import { createHash, randomBytes } from "node:crypto";
-import { applyChanges } from "./changes.mjs";
+import { applyChanges, follows } from "./changes.mjs";
 import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId } from "./flow.mjs";
 import { sizeOf } from "./limits.mjs";
 import { bare, cleanMiss, cleanRun, goodLinks, markFor, nameIn, RECORDS, shared, unheard, unlinked, withWords } from "./runs.mjs";
@@ -57,7 +57,7 @@ const KINDS = {
     remove: (records, id, at) => records.remove("folder", id, at),
     check: cleanProject, name: (body) => body.name,
     // In a flow only for this project, what it followed before is out of sight and does not count.
-    needs: ({ flow, base, changes }, records, id) => [["flow", flow], ...(records.get("flow", flow)?.body.project === id ? [] : [base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member]))],
+    needs: (project, records, id) => [project, ...(project.others ?? [])].flatMap(({ flow, base, changes }) => [["flow", flow], ...(records.get("flow", flow)?.body.project === id ? [] : [base, applyChanges(base, changes)].flatMap((flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench]).map(({ member }) => ["member", member]))]),
   },
   lesson: {
     read: ({ parent, body }) => JSON.stringify({ member: parent, lesson: body }), write: (records, id, { member, lesson }) => records.put("lesson", id, lesson, member),
@@ -150,7 +150,7 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
   }
   // Only the ones that came ready, by their ids: the person can make one just like them in "New flow". And a project that uses one
   // makes it something the person has, or a repository that runs it (`runs`).
-  const isUntouched = ({ kind, id, body }) => kind === "flow" && Object.hasOwn(starters, id) && untouched.includes(markOf(body)) && !records.mark(kind, id) && !records.list("project").some((project) => project.body.flow === id) && !runs(id);
+  const isUntouched = ({ kind, id, body }) => kind === "flow" && Object.hasOwn(starters, id) && untouched.includes(markOf(body)) && !records.mark(kind, id) && !records.list("project").some(({ body }) => follows(body, id)) && !runs(id);
   /** These leave when the account has flows. Nobody deleted them, so nothing about it goes up. */
   function giveWay() {
     for (const { id } of records.list("flow")) if (isUntouched({ kind: "flow", id, body: current("flow", id) })) { KINDS.flow.remove(records, id); records.remove("flow", id); records.setNote(`gave-way:${id}`, "1"); }

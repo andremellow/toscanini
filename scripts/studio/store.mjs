@@ -16,8 +16,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { applyChanges, apart, dress, dressProject, mapAgents, whole } from "./changes.mjs";
-import { cleanFlow, cleanLesson, cleanMember, cleanProject, isId, slugify, takenOut } from "./flow.mjs";
+import { applyChanges, apart, dress, dressProject, follows, mapAgents, personOf, placesOf, tidyOthers, tidyPlaces, waitingIn, whole } from "./changes.mjs";
+import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, markOfFlow, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
 import { ASKED, cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
@@ -34,7 +34,29 @@ const agentsOf = (flow) => [...flow.steps.flatMap((step) => step.agents), ...flo
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const agentKey = (flow, agent) => `${flow}/${agent}`;
 /** A mark of what a flow says. Who of the team is in it does not count, only what they bring: a repository has that as text. */
-export const flowMark = (flow, members = []) => { const { around, ...said } = cleanFlow(mapAgents(flow, (agent) => apart(agent, members))); return createHash("sha256").update(JSON.stringify(said)).digest("base64url"); };
+export const flowMark = (flow, members = []) => markOfFlow(mapAgents(flow, (agent) => apart(agent, members)));
+/** The flows of a project or of a repository, `{ flow, others }`, in one list. */
+export const allFlows = ({ flow, others = [] }) => [flow, ...others.map((other) => other.flow)];
+/** The same mark for all of them together, with the types that use each one. With only the main flow, it is the mark of that flow. */
+export function flowsMark({ flow, others = [] }, members = []) {
+  const mark = flowMark(flow, members);
+  return others.length ? createHash("sha256").update(JSON.stringify([mark, others.map((other) => [other.types, flowMark(other.flow, members)])])).digest("base64url") : mark;
+}
+/** What a project runs now, `{ flow, others }`, in the only form that its files have: no flow twice, nor one that says the same as the main one. */
+export function runningIn(project, members = []) {
+  const [{ flow }, ...others] = placesOf(project).map(({ types, base, changes }) => ({ types, flow: applyChanges(base, changes) }));
+  return { flow, others: others.length ? tidyOthers(others, { order: flow.types.map(({ id }) => id), types: project.types, main: flowMark(flow, members) }, (other) => flowMark(other.flow, members)) : [] };
+}
+/** An agent of a repository, which has all a teammate brings as text, as Studio keeps it: it stays the one of the team when Studio has them and
+    they say all that is there. With another text it is an ordinary agent, or that text would be lost. */
+function inTeam(agent, members) {
+  const member = members.find(({ id }) => id === agent.member), start = member?.instructions.trim() ? member.instructions : "", { instructions } = agent;
+  if (member) {
+    const own = { ...agent, ...personOf(member), instructions: instructions === start ? "" : start && instructions.startsWith(`${start}\n\n`) ? instructions.slice(start.length + 2) : instructions, rules: agent.rules.slice(member.rules.length) };
+    if (same(cleanAgent(whole(own, [member])), cleanAgent(agent))) return own;
+  }
+  return { ...agent, member: "" };
+}
 const realPath = (path) => { try { return realpathSync.native(resolve(path)); } catch { return resolve(path); } };
 
 // The ready-made flows of earlier versions, by their marks. Add the last one here when default-flow.json or small-team-flow.json changes.
@@ -247,9 +269,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     if (!saved) throw new NotFound("Unknown project");
     const project = cleanProject(saved.body);
     // A flow made only for this project is the project's flow: there is no other version to follow or to differ from.
-    const flow = records.get("flow", project.flow);
-    if (flow?.body.project === id) Object.assign(project, { base: bareFlow(readFlow(project.flow, members)), changes: NO_CHANGES });
-    return dressProject({ id, rev: revOf(saved.rev, saved.body), path: records.get("folder", id)?.body.path ?? "", ...project }, members);
+    for (const place of [project, ...(project.others ?? [])]) if (records.get("flow", place.flow)?.body.project === id) Object.assign(place, { base: bareFlow(readFlow(place.flow, members)), changes: NO_CHANGES });
+    return dressProject({ id, rev: revOf(saved.rev, saved.body), path: records.get("folder", id)?.body.path ?? "", ...tidyPlaces(project) }, members);
   }
   function writeProject(id, value) {
     records.put("project", id, cleanProject(value));
@@ -263,49 +284,60 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   // ---- the flow that comes with a repository
 
   // What this computer knows of the flows of a project, and never goes to the account: the marks of the ones it already had, `seen`, the ones
-  // that came by themselves with the mark they had then, `came`, the one each folder runs, `runs`, and the folders and tests that the person
+  // that came by themselves with the mark they had then, `came`, the ones each folder runs, `runs`, and the folders and tests that the person
   // replaced when they chose the flow of the repository, `left`, each with the mark of the flow that ran then, `flow`.
-  // One that the project has again counts no more, and the next choice forgets it.
+  // One that the project has again counts no more, and the next choice forgets it. In `runs` the main flow is by the folder, and each other one by
+  // the folder and the first of its types, as in the names of its files.
+  const runsAt = (folder, slot) => (slot ? `${folder}\0${slot}` : folder), folderOf = (key) => key.split("\0")[0];
   const arrivals = (project) => ({ seen: [], came: {}, runs: {}, left: {}, ...JSON.parse(records.note(`flows:${project}`) ?? "{}") });
   function keepArrivals(project, { seen, came, runs, left }, ...marks) {
     const alive = (id, ...owners) => { const flow = records.get("flow", id); return Boolean(flow) && owners.includes(flow.body.project ?? ""); };
-    const note = { seen: [...new Set([...seen, ...marks].reverse())].reverse().slice(-200), came: Object.fromEntries(Object.entries(came).filter(([id]) => alive(id, project))), runs: Object.fromEntries(Object.entries(runs).filter(([folder, id]) => alive(id, project, "") && existsSync(folder))), left };
+    const note = { seen: [...new Set([...seen, ...marks].reverse())].reverse().slice(-200), came: Object.fromEntries(Object.entries(came).filter(([id]) => alive(id, project))), runs: Object.fromEntries(Object.entries(runs).filter(([folder, id]) => alive(id, project, "") && existsSync(folderOf(folder)))), left };
     if (JSON.stringify(note) !== records.note(`flows:${project}`)) records.setNote(`flows:${project}`, JSON.stringify(note));
   }
   /** Whether the repository of a project runs this flow, also when the project has another one in Studio. */
   const runsSomewhere = (flow) => records.list("project").some(({ id }) => Object.values(arrivals(id).runs).includes(flow));
   /** The flow of Studio that says the same: one for all, one of this project, or one of another project. */
-  function equalTo(mark, project, members) {
-    const equal = records.list("flow").flatMap(({ id }) => { try { const flow = readFlow(id, members); return flowMark(flow, members) === mark ? [flow] : []; } catch { return []; } });
+  function equalTo(mark, project, members, taken = []) {
+    const equal = records.list("flow").filter(({ id }) => !taken.includes(id)).flatMap(({ id }) => { try { const flow = readFlow(id, members); return flowMark(flow, members) === mark ? [flow] : []; } catch { return []; } });
     return equal.find((flow) => !flow.project) ?? equal.find((flow) => flow.project === project) ?? equal[0];
   }
   /** A flow of one project becomes one for all. The project goes on with the same text, and from now on takes what changes in the flow when it wants. */
   function share(id) {
     const flow = readFlow(id), owner = flow.project && records.get("project", flow.project) ? readProject(flow.project) : null;
     if (!flow.project) return flow;
-    if (owner?.flow === id) writeProject(owner.id, owner);
+    if (owner && follows(owner, id)) writeProject(owner.id, owner);
     return writeFlow(id, bareFlow(flow), flow.rev + 1);
   }
   /** The id of the flow in Studio that says what the one of `folder` says. Without one it comes in, only for this project, in place of the last
-      one that came from that folder, if nobody edited or uses that. `again` brings also one that was here before. */
-  function bringFlow(project, folder, given, members, again) {
-    const mark = flowMark(given), note = arrivals(project), equal = equalTo(mark, project, members), known = !again && note.seen.includes(mark);
+      one that came from that folder, for the same `slot`, if nobody edited or uses that. `again` brings also one that was here before, and the
+      flows that are `taken` serve other types of the project already, so none of them is this one. */
+  function bringFlow(project, folder, given, members, { again = false, slot = "", taken = [] } = {}) {
+    const mark = flowMark(given), at = runsAt(folder, slot), note = arrivals(project), equal = equalTo(mark, project, members, taken), known = !again && note.seen.includes(mark);
     let id = equal?.id ?? "";
     if (equal?.project && equal.project !== project && !known) share(id);
     if (!id && !known) {
-      const last = note.runs[folder], old = Object.hasOwn(note.came, last ?? "") && records.get("flow", last)?.body.project === project ? readFlow(last, members) : null;
-      const free = old && flowMark(old, members) === note.came[last] && !records.list("project").some(({ body }) => body.flow === last) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== folder && existsSync(other));
-      // The text already has all that people of the team brought, and they may not exist in this Studio.
-      const came = mapAgents(given, (agent) => ({ ...agent, member: "" }));
+      const last = note.runs[at], old = Object.hasOwn(note.came, last ?? "") && records.get("flow", last)?.body.project === project ? readFlow(last, members) : null;
+      // The mark of what is saved comes first, for somebody of the team can have changed since, and then the one of what the repository said.
+      const [saved, said = saved] = old ? note.came[last].split(" ") : [];
+      const free = old && flowMark(readFlow(last, [])) === saved && !records.list("project").some(({ body }) => follows(body, last)) && !Object.entries(note.runs).some(([other, flow]) => flow === last && other !== at && existsSync(folderOf(other)));
+      const came = mapAgents(given, (agent) => inTeam(agent, members));
       // The mark `around` says that what the old one ran before and after a step was taken away, as in saveFlow.
       ({ id } = writeFlow(free ? last : freeId("flow", given.name), free && old.around ? { ...came, around: true } : came, free ? old.rev + 1 : 1, project));
       // Nobody took the old one out, so it can come back.
-      if (free) note.seen = note.seen.filter((one) => one !== note.came[last]);
-      note.came[id] = mark;
+      if (free) note.seen = note.seen.filter((one) => one !== said);
+      const kept = flowMark(readFlow(id, []));
+      note.came[id] = kept === mark ? mark : `${kept} ${mark}`;
     }
-    if (id) note.runs[folder] = id;
+    if (id) note.runs[at] = id;
     keepArrivals(project, note, mark);
     return id;
+  }
+
+  /** What a folder ran for some types counts no more when its files, `others`, have no flow for them now. */
+  function forgetSlots(project, folder, others = []) {
+    const note = arrivals(project), has = others.map(({ types }) => runsAt(folder, types[0]));
+    keepArrivals(project, { ...note, runs: Object.fromEntries(Object.entries(note.runs).filter(([key]) => key === folderOf(key) || folderOf(key) !== folder || has.includes(key))) });
   }
 
   // The first Studio kept a folder of files. They come in once, and stay beside the database as they were.
@@ -343,9 +375,12 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     usualFlow,
     /** The flow a project really runs, to hand to its agents: the one it follows, with what the project changes, and all that
         each teammate brings. `lessons` is what they learned that counts here; with no `project`, it counts everywhere. */
-    projectFlow(id) {
-      const project = readProject(id), members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
-      return mapAgents(applyChanges(project.base, project.changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) }));
+    projectFlow(id) { return this.projectFlows(id)[0].flow; },
+    /** The same for each of its flows, `{ types, flow }`: the main one first, and then the others with the types of work they serve. `project` is
+        one that is not saved yet. */
+    projectFlows(id, project = readProject(id)) {
+      const members = team(), learned = lessons().filter((lesson) => !lesson.project || lesson.project === id);
+      return placesOf(project).map(({ types, base, changes }) => ({ types, flow: mapAgents(applyChanges(base, changes), (agent) => ({ ...whole(agent, members), lessons: learned.filter(({ member }) => member === agent.member).map(({ id, text, project }) => ({ id, text, project })) })) }));
     },
     projectAt(path) { const id = at(path); return id ? readProject(id) : null; },
     /** Puts the project of a folder in Studio, or returns it when it is already there. */
@@ -370,8 +405,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     }),
     removeFlow(id) {
       together(() => {
-        const flow = readFlow(id), users = this.projects().items.filter((project) => project.flow === id);
-        if (users.length) throw new Error(`${users.map((project) => project.name).join(", ")} still follows this flow`);
+        const flow = readFlow(id), having = this.projects().items.filter((project) => follows(project, id)), names = (projects) => projects.map((project) => project.name).join(", ");
+        const users = having.filter((project) => !waitingIn(project).some((place) => place.flow === id));
+        if (users.length) throw new Error(`${names(users)} still follows this flow`);
+        if (having.length) throw new Error(`${names(having)} still has changes of its own in this flow, for a type of work that its main flow does not have now`);
         if (!flow.project && sharedFlows().length === 1) throw new Error("Keep at least one flow");
         dropFlow(id);
       });
@@ -379,15 +416,16 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     shareFlow: (id) => together(() => share(id)),
     /** The flow in the repository of `folder` was here, or was written there from here, so when it comes back it is not a new one. */
     sawFlow: (project, ...flows) => together(() => { readProject(project); keepArrivals(project, arrivals(project), ...flows.map((flow) => flowMark(flow))); }),
-    /** The folders and tests that the person replaced in this project, and that a repository with this `flow` does not bring back: an older branch
-        still has them. The one that runs the flow they chose does bring them, when somebody adds them there. */
-    replacedIn: (id, flow) => {
-      const members = team(), { base, changes } = readProject(id), mark = flowMark(flow), chosen = mark === flowMark(applyChanges(base, changes), members), { left } = arrivals(id);
+    /** The folders and tests that the person replaced in this project, and that a repository with these flows, `config`, does not bring back:
+        an older branch still has them. The one that runs the flow they chose does bring them, when somebody adds them there. */
+    replacedIn: (id, config) => {
+      const members = team(), mark = flowsMark(config), chosen = mark === flowsMark(runningIn(readProject(id), members), members), { left } = arrivals(id);
       return Object.fromEntries(["areas", "tests"].map((kind) => [kind, (left[kind] ?? []).filter((one) => !chosen || one.flow === mark)]));
     },
-    /** A flow that came with a repository, `config`, comes to Studio, once. A folder that nobody knows becomes a project, at `path`, unless it was
+    /** The flows that came with a repository, `config`, come to Studio, once. A folder that nobody knows becomes a project, at `path`, unless it was
         taken out, or `same` says that it is another copy of a project, or one from another computer has its name. `asked` is when the person
-        wants it here. The project of a known folder stays with the flow it has. Gives the project, the id of the flow, and what is new. */
+        wants it here. The project of a known folder stays with the flows it has. Gives the project, the id of the first flow that it does not
+        run, and what is new. */
     arrive: ({ path, folder = path, name = basename(path), config, same = () => false, asked = false }) => together(() => {
       const members = team(), before = JSON.stringify(records.list("flow")), news = () => before !== JSON.stringify(records.list("flow"));
       let id = at(folder) ?? at(path);
@@ -398,26 +436,40 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
         if (other) return { elsewhere: other.name };
       }
       if (id) {
-        const { base, changes } = readProject(id), running = flowMark(applyChanges(base, changes), members), equal = running === flowMark(config.flow);
-        const flow = equal ? "" : bringFlow(id, folder, config.flow, members);
-        keepArrivals(id, arrivals(id), running);
-        return { project: readProject(id), flow, news: news() };
+        const running = allFlows(runningIn(readProject(id), members)).map((flow) => flowMark(flow, members));
+        const came = [{ flow: config.flow, slot: "" }, ...(config.others ?? []).map(({ types, flow }) => ({ flow, slot: types[0] }))].map(({ flow, slot }) => (running.includes(flowMark(flow)) ? "" : bringFlow(id, folder, flow, members, { slot })));
+        forgetSlots(id, folder, config.others);
+        keepArrivals(id, arrivals(id), ...running);
+        return { project: readProject(id), flow: came.find(Boolean) ?? "", news: news() };
       }
       id = freeId("project", name);
-      const flow = bringFlow(id, folder, config.flow, members, true), { areas, types, tests } = config;
-      return { project: writeProject(id, { name, path, areas, types, ...(tests ? { tests } : {}), flow, base: bareFlow(readFlow(flow)), changes: NO_CHANGES }), flow, made: true, news: true };
+      const place = (given, slot) => { const flow = bringFlow(id, folder, given, members, { again: true, slot }); return { flow, base: bareFlow(readFlow(flow)), changes: NO_CHANGES }; };
+      const main = place(config.flow), others = config.others?.map(({ types, flow }) => ({ types, ...place(flow, types[0]) })), { areas, types, tests } = config;
+      return { project: writeProject(id, { name, path, areas, types, ...(tests ? { tests } : {}), ...main, ...(others ? { others } : {}) }), flow: main.flow, made: true, news: true };
     }),
-    /** The person chose the flow of the repository: the project follows it, with its folders, types of work and tests. What the project ran
-        until now stays too, as a flow of its own, when no flow of Studio says the same. `rev` is of the project they saw. */
+    /** The person chose the flows of the repository: the project follows them, with its folders, types of work and tests. Each flow that the
+        project ran until now, or kept to wait, stays too, as a flow of its own, when no flow of Studio says the same. Their names are in `kept`. `rev` is of the
+        project they saw. */
     useArrived: ({ id, folder, config, rev }) => together(() => {
-      const members = team(), project = readProject(id), now = applyChanges(project.base, project.changes), running = flowMark(now, members), { areas, types, tests } = config;
-      const said = { ...project, areas, types, ...(tests ? { tests } : {}) };
-      let next = said, kept = "";
-      if (running !== flowMark(config.flow)) {
-        const flow = bringFlow(id, folder, config.flow, members, true);
-        next = { ...said, flow, base: bareFlow(readFlow(flow)), changes: NO_CHANGES };
-        const stays = equalTo(running, id, members);
-        if (!stays || ![id, ""].includes(stays.project)) kept = writeFlow(freeId("flow", now.name), { ...now, name: `${now.name}, as ${project.name} had it`.slice(0, 200) }, 1, id).name;
+      const members = team(), project = readProject(id), running = flowsMark(runningIn(project, members), members), { areas, types, tests } = config;
+      const said = { ...project, areas, types, ...(tests ? { tests } : {}) }, kept = [];
+      let next = said;
+      if (running !== flowsMark(config)) {
+        // A place that says the same goes on as it is, with its changes.
+        const before = [...placesOf(project), ...waitingIn(project)].map((place) => { const now = applyChanges(place.base, place.changes); return { ...place, now, mark: flowMark(now, members) }; });
+        const wanted = [{ flow: config.flow }, ...(config.others ?? [])].map(({ types, flow: given }) => { const found = before.find(({ mark }) => mark === flowMark(given)); return { types, given, place: found && { flow: found.flow, base: found.base, changes: found.changes } }; });
+        const taken = wanted.flatMap(({ place }) => place?.flow ?? []);
+        for (const one of wanted) if (!one.place) {
+          const flow = bringFlow(id, folder, one.given, members, { again: true, slot: one.types?.[0], taken });
+          one.place = { flow, base: bareFlow(readFlow(flow)), changes: NO_CHANGES }; taken.push(flow);
+        }
+        const [main, ...others] = wanted.map(({ types, place }) => ({ ...(types ? { types } : {}), ...place })), marks = wanted.map(({ given }) => flowMark(given));
+        forgetSlots(id, folder, config.others);
+        next = { ...said, ...main, ...(others.length || project.others ? { others } : {}) };
+        for (const { now, mark } of before) if (!marks.includes(mark)) {
+          const stays = equalTo(mark, id, members);
+          if (!stays || ![id, ""].includes(stays.project)) kept.push(writeFlow(freeId("flow", now.name), { ...now, name: `${now.name}, as ${project.name} had it`.slice(0, 200) }, 1, id).name);
+        }
       }
       // What the repository does not have was not taken out by the person. What they had taken out before still is.
       next = { ...next, out: takenOut({ out: project.out }, next) };
@@ -427,6 +479,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       keepArrivals(id, { ...note, left: takenOut({ areas: was("areas"), tests: was("tests"), out: note.left }, next) ?? {} });
       return { before: project, project: chosen, kept };
     }),
+    /** The flows of a repository, `config`, as Studio has them, or would when they come in. */
+    asKept: (project, { flow, others = [] }) => { const members = team(), kept = (one) => equalTo(flowMark(one), project, members) ?? mapAgents(one, (agent) => inTeam(agent, members)); return { flow: kept(flow), others: others.map((other) => ({ ...other, flow: kept(other.flow) })) }; },
     /** Projects that came from another computer and have no folder here yet. */
     unplaced: () => readAll("project", readProject).items.filter(({ path }) => !path),
     placeProject: (id, path) => together(() => { readProject(id); if (at(path)) throw new Error("This folder is already in Studio"); records.put("folder", id, { path: inspectFolder(path).path }); return readProject(id); }),
@@ -444,15 +498,17 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       if (at(value.path)) throw new Error("This folder is already in Studio");
       const flow = readFlow(value.flow ?? usualFlow());
       canFollow(flow, "");
-      return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES });
+      return writeProject(freeId("project", value.name), { ...value, flow: flow.id, base: bareFlow(flow), changes: NO_CHANGES, others: undefined });
     }),
     saveProject: (id, sent, rev, sides = false) => together(() => {
-      const current = readProject(id), given = { ...sent, out: takenOut(current, sent) }, marked = current.around || current.base.around;
+      // A page from before says nothing of the other flows, so they stay, for the types that are left.
+      const current = readProject(id), given = { ...sent, out: takenOut(current, sent), others: sent.others ?? current.others }, marked = current.around || current.base.around;
       const value = sides && marked ? { ...given, around: true, ...(given.base ? { base: { ...given.base, around: true } } : {}) } : given;
       if (current.rev !== rev && same(cleanProject(current), cleanProject(value))) return current;
       checkRev(current.rev, rev);
-      canFollow(readFlow(value.flow), id);
-      return writeProject(id, { ...value, path: current.path });
+      const next = cleanProject(value);
+      for (const { flow } of [next, ...(next.others ?? [])]) canFollow(readFlow(flow), id);
+      return writeProject(id, { ...next, path: current.path });
     }),
     removeProject(id) {
       together(() => {
@@ -484,11 +540,14 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       together(() => {
         const members = [readMember(id)], leave = (agent) => (agent.member === id ? apart(agent, members) : agent), used = (agents) => agents.some((agent) => agent.member === id);
         for (const flow of this.flows().items) if (used(agentsOf(flow))) writeFlow(flow.id, mapAgents(flow, leave), flow.rev + 1, flow.project);
-        for (const project of this.projects().items) {
-          const { base, changes } = project, now = agentsOf(applyChanges(base, changes));
-          if (!used([...agentsOf(base), ...now])) continue;
+        const without = ({ base, changes, ...place }) => {
+          const now = agentsOf(applyChanges(base, changes));
           const kept = (agent, change) => { const all = now.find((other) => other.id === agent); if (all?.member !== id) return change; const { id: _, when, edits, onReject, before, after, ...own } = leave(all); return { ...change, ...own }; };
-          writeProject(project.id, { ...project, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } });
+          return used([...agentsOf(base), ...now]) ? { ...place, base: mapAgents(base, leave), changes: { ...changes, agents: Object.fromEntries(Object.entries(changes.agents).map(([agent, change]) => [agent, kept(agent, change)])), added: changes.added.map(leave) } } : { ...place, base, changes };
+        };
+        for (const project of this.projects().items) {
+          const next = { ...without(project), ...(project.others ? { others: project.others.map(without) } : {}) };
+          if (!same(cleanProject(next), cleanProject(project))) writeProject(project.id, next);
         }
         for (const lesson of lessons()) if (lesson.member === id) records.remove("lesson", lesson.id);
         records.remove("member", id);

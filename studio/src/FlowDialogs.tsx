@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { agentsOf, apart, bare, clashes, isBehind, mapAgents, skillsOf, techName, techsOf, validationRequest, type Flow, type Member, type Project, type SavedFlow } from "./model";
+import { agentsOf, apart, bare, clashes, isBehind, listed, mapAgents, skillsOf, techName, techsOf, validationRequest, type Flow, type Member, type SavedFlow, type View } from "./model";
 import { Dialog, Face } from "./ui";
 
 export function Faces({ flow }: { flow: Flow }) {
@@ -7,20 +7,28 @@ export function Faces({ flow }: { flow: Flow }) {
   return <span className="faces" aria-hidden="true">{flow.steps.filter((step) => step.agents.length).map((step) => <span key={step.id}>{step.agents.map((agent) => <Face key={agent.id} face={agent.face} color={agent.color} size={20} />)}</span>)}</span>;
 }
 
-export function ApplyDialog({ flow, projects, onClose, onApply }: { flow: SavedFlow; projects: Project[]; onClose: () => void; onApply: (ids: string[]) => void }) {
+/** Asks before changes made only in a project stop counting. `texts` has one sentence for each project that has some. */
+export function Leaving({ title, action, texts, onYes, onStay }: { title: string; action: string; texts: string[]; onYes: () => void; onStay: () => void }) {
+  return <Dialog title={title} onClose={onStay}>{texts.map((text) => <p key={text}>{text}</p>)}<div className="row foot"><button type="button" className="solid" onClick={onYes}>{action}</button><button type="button" className="outline" onClick={onStay}>Stay</button></div></Dialog>;
+}
+
+export function ApplyDialog({ flow, projects, leaves, onClose, onApply }: { flow: SavedFlow; projects: View[]; /** What a project is asked first, or nothing. */ leaves: (project: View) => string; onClose: () => void; onApply: (ids: string[]) => void }) {
   const [ids, setIds] = useState(projects.map((project) => project.id));
+  const [asking, setAsking] = useState(false);
+  const chosen = projects.filter((project) => ids.includes(project.id)), texts = chosen.map(leaves).filter(Boolean);
   return (
     <Dialog title="Apply to which projects?" onClose={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); onApply(ids); }}>
-        {projects.filter((project) => isBehind(project, flow)).map((project) => { const kept = clashes(project, flow); return <label key={project.id} className="check"><input type="checkbox" checked={ids.includes(project.id)} onChange={() => setIds(ids.includes(project.id) ? ids.filter((id) => id !== project.id) : [...ids, project.id])} /><span><strong>{project.name}</strong> <span className="quiet">{kept.length ? `Keeps its own version of ${kept.join(", ")}.` : "Gets everything."}</span></span></label>; })}
+      <form onSubmit={(event) => { event.preventDefault(); if (texts.length) setAsking(true); else onApply(ids); }}>
+        {projects.filter((project) => isBehind(project, flow)).map((project) => { const kept = clashes(project, flow); return <label key={project.id} className="check"><input type="checkbox" checked={ids.includes(project.id)} onChange={() => setIds(ids.includes(project.id) ? ids.filter((id) => id !== project.id) : [...ids, project.id])} /><span><strong>{project.name}</strong> <span className="quiet">{project.work && project.work.length > 0 && `For ${listed(project.work)}. `}{kept.length ? `Keeps its own version of ${kept.join(", ")}.` : "Gets everything."}</span></span></label>; })}
         <div className="row foot"><button className="solid" disabled={!ids.length}>Apply</button><button type="button" className="outline" onClick={onClose}>Not now</button></div>
       </form>
+      {asking && <Leaving title={`Apply to ${listed(chosen.map(({ name }) => name))}?`} action="Apply" texts={texts} onYes={() => onApply(ids)} onStay={() => setAsking(false)} />}
     </Dialog>
   );
 }
 
 /** The request for the person's own coding agent. Studio sends nothing anywhere. */
-export function ValidateDialog({ flow, home, name, onClose }: { flow: Flow; home: Project | null; name: string; onClose: () => void }) {
+export function ValidateDialog({ flow, home, name, onClose }: { flow: Flow; home: View | null; name: string; onClose: () => void }) {
   const text = validationRequest({ ...flow, name }, home), box = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState("");
   const copy = async () => {

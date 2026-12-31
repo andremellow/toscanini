@@ -11,6 +11,8 @@ import { bringTogether, connectWith, login, logout, readLink, stillConnected } f
 import { openRecords } from "../scripts/studio/records.mjs";
 import { openStore, readyFlows } from "../scripts/studio/store.mjs";
 import { sizeOf } from "../scripts/studio/limits.mjs";
+import { isChanged, tidyPlaces, waitingIn } from "../scripts/studio/changes.mjs";
+import { cleanProject } from "../scripts/studio/flow.mjs";
 import { createSync, faultIn } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
@@ -943,4 +945,279 @@ test("an earlier version that saves a project does not take away how its tests r
   // Also in a project where nobody said how the tests run.
   const { done: [{ seq: next }] } = await hub.exchange("a", seq + 5, [{ kind: "project", id: "two", base: 0, body: JSON.stringify({ ...old, out }) }]), again = await hub.exchange("a", next, [{ kind: "project", id: "two", base: next, body: JSON.stringify(old) }]);
   assert.deepEqual(JSON.parse(again.things[0].body).out, out);
+});
+
+// ---- one flow for each type of work. The numbers are the situations of the plan
+
+const TYPES = [["feature", "New feature"], ["small-fix", "Small fix"], ["bug-fix", "Bug fix"], ["production-bug", "Production bug"]].map(([id, name]) => ({ id, name }));
+const oneAgent = (name, more = {}) => ({ schemaVersion: 1, name, about: "", origin: "", types: TYPES, steps: [{ id: "build", name: "Build", kind: "build", mode: "together", agents: [{ id: "dev", name: "Dev", color: "#000000", face: "plain", about: "", skill: null, skills: {}, when: {}, edits: true, onReject: "ask", instructions: `From ${name}.`, rules: [], ...more }] }], bench: [] });
+/** Two computers of one account, with "shop" in both: a main flow, and Bug hunt for Bug fix and Production bug. `earlier` sends what a version that
+    knows nothing of the other flows would, from what it has now. */
+async function withFlows() {
+  const hub = createHub(newDrive()), exchange = (since, changes) => hub.exchange("a", since, changes), sent = [];
+  const place = () => { const store = openStore(temporary("home"), ONE); closing.push(() => store.close()); const sync = store.sync({ connect: () => ({ account: "a", exchange: (since, changes) => { sent.push(...changes); return exchange(since, changes); } }) }); return { store, sync, shop: () => store.projects().items[0] }; };
+  const mac = place(), pro = place(), ana = mac.store.createMember({ name: "Ana", instructions: "Small steps" });
+  const main = mac.store.createFlow(oneAgent("Main")), hunt = mac.store.createFlow(oneAgent("Bug hunt", { member: ana.id }));
+  const { id } = mac.store.createProject({ name: "shop", path: temporary("shop"), areas: [], types: null, flow: main.id });
+  const save = (change, { store } = mac) => { const project = store.readProject(id); return store.saveProject(id, { ...project, ...change }, project.rev, true); };
+  const served = ({ store }) => store.readProject(id).others?.map(({ types, flow }) => [flow, types]);
+  const both = async () => { await mac.sync.now(); await pro.sync.now(); await mac.sync.now(); };
+  const shared = async (kind = "project", thing = id) => (await exchange(0, [])).things.find((one) => one.kind === kind && one.id === thing);
+  const earlier = async (change) => { const last = await shared(), { others, ...body } = JSON.parse(last.body); return exchange(last.seq, [{ kind: "project", id, base: last.seq, body: JSON.stringify({ ...body, ...change }) }]); };
+  const quiet = async () => { await both(); sent.length = 0; await both(); assert.deepEqual(sent, [], "both stop at one form"); assert.deepEqual(served(mac), served(pro)); };
+  save({ others: [{ types: ["bug-fix", "production-bug"], flow: hunt.id, base: hunt, changes: { agents: { dev: { about: "Only here" } }, added: [] } }] });
+  await both();
+  return { mac, pro, ana, main, hunt, id, save, served, both, shared, earlier, quiet, exchange };
+}
+
+test("types 33: an earlier version that saves a project takes no flow of a type away, on any computer", async () => {
+  const { mac, pro, hunt, id, served, earlier, quiet, save } = await withFlows();
+  assert.deepEqual(served(pro), [[hunt.id, ["bug-fix", "production-bug"]]]);
+  await earlier({ name: "shop 2" });
+  await quiet();
+  for (const { store } of [mac, pro]) { const { name, others } = store.readProject(id); assert.deepEqual([name, others[0].flow, others[0].changes.agents.dev.about], ["shop 2", hunt.id, "Only here"]); }
+  // Taken away here, they stay away, also when that version saves again.
+  save({ others: [] }); await quiet();
+  await earlier({ name: "shop 4" }); await quiet();
+  assert.deepEqual([served(pro), pro.store.readProject(id).name], [[], "shop 4"]);
+});
+
+test("types 7: one flow for everything reaches the other computer, with every type on", async () => {
+  const { mac, pro, id, save, served, quiet } = await withFlows();
+  save({ types: ["feature", "bug-fix"] }); await quiet();
+  assert.deepEqual(served(pro).map(([, types]) => types), [["bug-fix"]]);
+  save({ others: [], types: null }); await quiet();
+  assert.deepEqual([served(pro), pro.store.readProject(id).types], [[], null]);
+  assert.ok(pro.store.flows().items.some(({ name }) => name === "Bug hunt"), "the flow stays in Studio");
+});
+
+test("types 34: an earlier version that turns a type off, or chooses the flow of a type as the main one, leaves one form on both sides", async () => {
+  for (const [change, left] of [[{ types: ["feature", "small-fix", "production-bug"] }, (hunt) => [[hunt, ["production-bug"]]]], [{ types: ["feature"] }, () => []], [null, () => []]]) {
+    const { mac, hunt, served, earlier, quiet } = await withFlows();
+    const answer = await earlier(change ?? { flow: hunt.id, base: oneAgent("Bug hunt"), changes: { agents: {}, added: [] } });
+    const [back] = answer.things.filter(({ kind }) => kind === "project");
+    assert.ok(back.seq > answer.done[0].seq, "whoever sent it gets it back whole");
+    assert.deepEqual(JSON.parse(back.body).others.map(({ flow, types }) => [flow, types]), left(hunt.id), "nothing that is not used stays in the account");
+    await quiet();
+    assert.deepEqual(served(mac), left(hunt.id));
+  }
+});
+
+test("types 35: what only the flow of a type needs comes back when an earlier version deletes it", async () => {
+  const { mac, pro, ana, hunt, id, save, served, shared, exchange, quiet } = await withFlows();
+  // Here it is edited, before this computer hears that the other one deleted the flow and who is in it.
+  save({ name: "shop 2" });
+  for (const [kind, thing] of [["flow", hunt.id], ["member", ana.id]]) { const last = await shared(kind, thing); await exchange(last.seq, [{ kind, id: thing, base: last.seq, body: null }]); }
+  await quiet();
+  for (const { store } of [mac, pro]) assert.deepEqual([store.flows().items.some((flow) => flow.id === hunt.id), store.team().items.map(({ name }) => name), store.readProject(id).others[0].base.steps[0].agents[0].member], [true, ["Ana"], ana.id]);
+  assert.throws(() => mac.store.removeFlow(hunt.id), /shop 2 still follows this flow/);
+  assert.deepEqual(served(pro), [[hunt.id, ["bug-fix", "production-bug"]]]);
+});
+
+test("types 37: a project changed in two places at once waits for one choice, for all its flows together", async () => {
+  const { mac, pro, hunt, main, id, save, served, both } = await withFlows();
+  save({ others: [] }, pro); save({ name: "shop, here" });
+  await pro.sync.now(); await both();
+  assert.deepEqual([served(mac), mac.store.kept().length], [[], 1]);
+  mac.store.settleKept(mac.store.kept()[0].id, true); await both();
+  for (const { store } of [mac, pro]) { const { name, flow, others } = store.readProject(id); assert.deepEqual([name, flow, others.map((place) => place.flow)], ["shop, here", main.id, [hunt.id]]); }
+});
+
+test("types 11: the flows of a project have only one form, and cleaning it again changes nothing", () => {
+  const base = oneAgent("Main"), other = (flow, types, about = "") => ({ types, flow, base: oneAgent(flow), changes: { agents: { dev: { about } }, added: [] } });
+  for (const [others, types, wanted] of [
+    [undefined, null, undefined],
+    [[], null, []],
+    [[other("hunt", ["production-bug", "bug-fix"])], null, [["hunt", ["bug-fix", "production-bug"]]]],
+    [[other("main", ["bug-fix"])], null, []],
+    [[other("main", ["bug-fix"]), other("hunt", ["bug-fix"])], null, []],
+    [[other("hunt", ["bug-fix", "bug-fix", "nobody"]), other("small", ["bug-fix", "feature"])], null, [["small", ["feature"]], ["hunt", ["bug-fix"]]]],
+    [[other("hunt", ["production-bug"], "first"), other("small", ["small-fix"]), other("hunt", ["feature"], "second")], null, [["hunt", ["feature", "production-bug"]], ["small", ["small-fix"]]]],
+    [[other("hunt", ["bug-fix"])], ["feature"], []],
+    [[other("hunt", ["feature", "small-fix", "bug-fix", "production-bug"])], null, [["hunt", ["feature", "small-fix", "bug-fix", "production-bug"]]]],
+    [[other("hunt", [])], null, []],
+  ]) {
+    const clean = cleanProject({ name: "shop", areas: [], types, flow: "main", base, changes: {}, others });
+    assert.deepEqual(clean.others?.map(({ flow, types }) => [flow, types]), wanted);
+    assert.deepEqual(cleanProject(clean), clean); assert.deepEqual(tidyPlaces(clean), clean);
+  }
+  const merged = cleanProject({ name: "shop", flow: "main", base, others: [other("hunt", ["production-bug"], "first"), other("hunt", ["feature"], "second")] });
+  assert.equal(merged.others[0].changes.agents.dev.about, "first", "the first one keeps its changes");
+  for (const [others, why] of [[[{ ...other("hunt", ["Bug Fix"]) }], /type of work must use/], [[{ ...other("../x", ["bug-fix"]) }], /flow must use/], [[{ types: ["bug-fix"], flow: "hunt" }], /not a flow/], [Array(41).fill(other("hunt", ["bug-fix"])), /more than 40/]]) assert.throws(() => cleanProject({ name: "shop", flow: "main", base, others }), why);
+});
+
+test("the flows of a type count in the size of the project, and one of another project cannot serve a type", async () => {
+  const { mac, id, save } = await withFlows(), body = ({ others, ...project }) => JSON.stringify({ ...project, ...(others ? { others } : {}) }), project = mac.store.readProject(id);
+  const without = body({ ...project, others: undefined }), whole = body(project);
+  assert.equal(sizeOf("project", whole) - sizeOf("project", without) - (Buffer.byteLength(whole) - Buffer.byteLength(without)), 500 * 3, "a step, an agent and a change");
+  const other = mac.store.createProject({ name: "blog", path: temporary("blog"), areas: [], types: null }), own = mac.store.createFlow(oneAgent("Of the blog"), other.id);
+  assert.throws(() => save({ others: [{ types: ["bug-fix"], flow: own.id, base: own, changes: { agents: {}, added: [] } }] }), /belongs to another project/);
+  // A page that was open before the upgrade says nothing of them.
+  const { others, ...page } = mac.store.readProject(id);
+  assert.equal(mac.store.saveProject(id, { ...page, name: "shop 5" }, page.rev, true).others.length, 1);
+  assert.equal(mac.store.saveProject(id, { ...page, name: "shop 5" }, page.rev, true).name, "shop 5", "the same save again, when its answer was lost");
+  // Own flows are always as they are now, and whoever leaves the team leaves the flows of the types too.
+  const mine = mac.store.createFlow(oneAgent("Hunt here"), id); save({ others: [{ ...others[0], types: ["small-fix"] }, { types: ["bug-fix"], flow: mine.id, base: mine, changes: { agents: { dev: { about: "x" } }, added: [] } }] });
+  mac.store.saveFlow(mine.id, { ...mine, about: "Edited" }, mine.rev);
+  assert.deepEqual(mac.store.readProject(id).others.map((place) => [place.base.about, Object.keys(place.changes.agents)]), [["", ["dev"]], ["Edited", []]]);
+  assert.equal(mac.store.projectFlows(id)[1].flow.steps[0].agents[0].instructions, "Small steps\n\nFrom Bug hunt.");
+  mac.store.removeMember(mac.store.team().items[0].id);
+  const [, hunt] = mac.store.projectFlows(id);
+  assert.deepEqual([hunt.types, hunt.flow.steps[0].agents[0].member, hunt.flow.steps[0].agents[0].instructions, hunt.flow.steps[0].agents[0].about], [["small-fix"], "", "Small steps\n\nFrom Bug hunt.", ""]);
+  // Shared, the project goes on with the text it had. Nothing saved the project since the last edit.
+  mac.store.saveFlow(mine.id, { ...mine, about: "Edited again" }, mac.store.flows([]).items.find((flow) => flow.id === mine.id).rev);
+  mac.store.shareFlow(mine.id);
+  assert.equal(mac.store.readProject(id).others[1].base.about, "Edited again");
+  // A new project starts with one flow, whatever is sent.
+  const fresh = mac.store.createProject({ name: "new", path: temporary("new"), areas: [], types: null, others: [others[0]] });
+  assert.equal(fresh.others, undefined);
+});
+
+test("someone of the team who changes is the same in the flow of a type, also in what the project changed there", async () => {
+  const { mac, ana, id } = await withFlows(), { member, ...changes } = mac.store.readProject(id).others[0].changes.agents.dev;
+  const project = mac.store.readProject(id);
+  mac.store.saveProject(id, { ...project, others: [{ ...project.others[0], changes: { agents: { dev: { ...changes, member: ana.id, name: "Ana" } }, added: [] } }] }, project.rev);
+  mac.store.saveMember(ana.id, { ...mac.store.team().items[0], name: "Ana Maria" }, mac.store.team().items[0].rev);
+  const [place] = mac.store.readProject(id).others;
+  assert.deepEqual([place.base.steps[0].agents[0].name, place.changes.agents.dev.name, mac.store.projectFlows(id)[1].flow.steps[0].agents[0].name], ["Ana Maria", "Ana Maria", "Ana Maria"]);
+});
+
+// ---- the main flow loses a type
+
+const less = (...ids) => ({ ...oneAgent("Main"), types: TYPES.filter(({ id }) => !ids.includes(id)) });
+test("types 10: what a project changed in the flow of a type waits when the main flow loses that type, and is back with it", async () => {
+  const { mac, pro, main, hunt, id, save, served, quiet } = await withFlows(), about = ({ store }) => store.readProject(id).others.map((place) => place.changes.agents.dev?.about);
+  save({ base: less("bug-fix") }); await quiet();
+  assert.deepEqual(served(pro), [[hunt.id, ["production-bug"]]], "with one type left there is nothing to wait for");
+  save({ base: less("bug-fix", "production-bug") }); await quiet();
+  for (const one of [mac, pro]) {
+    assert.deepEqual([served(one), about(one)], [[[hunt.id, ["production-bug"]]], ["Only here"]]);
+    // It runs nowhere, and another save keeps it.
+    assert.deepEqual([one.store.projectFlows(id).length, waitingIn(one.store.readProject(id)).length], [1, 1]);
+  }
+  save({ name: "shop 2" }, pro); await quiet();
+  assert.deepEqual(about(mac), ["Only here"]);
+  assert.throws(() => mac.store.removeFlow(hunt.id), /^Error: shop 2 still has changes of its own in this flow, for a type of work that its main flow does not have now$/);
+  save({ base: oneAgent("Main") }); await quiet();
+  assert.deepEqual([served(pro), about(pro), pro.store.projectFlows(id).map(({ types }) => types)], [[[hunt.id, ["production-bug"]]], ["Only here"], [["feature", "small-fix", "bug-fix"], ["production-bug"]]]);
+  // The person takes it out, with every type there or not.
+  save({ base: less("bug-fix", "production-bug") }); save({ others: [] }); await quiet();
+  save({ base: oneAgent("Main") }); await quiet();
+  assert.deepEqual([served(mac), served(pro)], [[], []]);
+  assert.equal(mac.store.readProject(id).flow, main.id);
+});
+
+test("types 10: without changes only here, or with another type for the flow, nothing waits", async () => {
+  const { mac, hunt, id, save, served } = await withFlows(), [place] = mac.store.readProject(id).others;
+  save({ others: [{ ...place, changes: { agents: {}, added: [] } }] }); save({ base: less("bug-fix", "production-bug") });
+  assert.deepEqual(served(mac), []);
+  mac.store.removeFlow(hunt.id);
+  const other = await withFlows(); other.save({ base: less("bug-fix", "production-bug") });
+  const waits = other.mac.store.readProject(other.id).others;
+  other.save({ others: [{ ...waits[0], types: ["feature"] }] });
+  assert.deepEqual([other.served(other.mac), other.mac.store.readProject(other.id).others[0].changes.agents.dev.about], [[[other.hunt.id, ["feature"]]], "Only here"]);
+  // A list with it twice has it once, and the main flow is not also one that waits.
+  const project = other.mac.store.readProject(other.id), lost = { ...waits[0], types: ["production-bug", "production-bug"] };
+  assert.deepEqual(tidyPlaces({ ...project, others: [lost, lost] }).others.map(({ types }) => types), [["production-bug"]]);
+  assert.deepEqual(tidyPlaces({ ...project, flow: other.hunt.id, others: [lost] }).others, []);
+});
+
+test("types 10: no path without a question erases them: a page from before, an earlier version, and a main flow of the project itself", async () => {
+  const about = ({ store }, id) => store.readProject(id).others.map((place) => place.changes.agents.dev?.about);
+  // A page from before says nothing of the other flows.
+  const page = await withFlows(), { others: _, ...old } = page.mac.store.readProject(page.id);
+  page.mac.store.saveProject(page.id, { ...old, base: less("bug-fix", "production-bug") }, old.rev); await page.quiet();
+  assert.deepEqual([about(page.mac, page.id), about(page.pro, page.id)], [["Only here"], ["Only here"]]);
+  // The same from an earlier version on another computer.
+  const before = await withFlows();
+  await before.earlier({ base: less("bug-fix", "production-bug") }); await before.quiet();
+  await before.earlier({ name: "shop 2" }); await before.quiet();
+  assert.deepEqual([about(before.mac, before.id), about(before.pro, before.id)], [["Only here"], ["Only here"]]);
+  // There the type is deleted in the flow, and nobody saves the project until something else does.
+  const own = await withFlows(), mine = own.mac.store.createFlow(oneAgent("Mine"), own.id);
+  own.save({ flow: mine.id, base: mine }); await own.quiet();
+  const flow = () => own.pro.store.flows([]).items.find(({ id }) => id === mine.id);
+  own.pro.store.saveFlow(mine.id, { ...flow(), types: less("bug-fix", "production-bug").types }, flow().rev); await own.quiet();
+  own.save({ name: "shop 3" }); await own.quiet();
+  own.pro.store.saveFlow(mine.id, { ...flow(), types: TYPES }, flow().rev); await own.quiet();
+  for (const one of [own.mac, own.pro]) assert.deepEqual([own.served(one), about(one, own.id)], [[[own.hunt.id, ["bug-fix", "production-bug"]]], ["Only here"]]);
+});
+
+/** Every way in which the main flow, the types that are on, or the other flows change. Bug fix has a flow with a change only there, and `ways` are
+    what happens to the project while it waits. Then Bug fix is back, and it runs that flow with its change, unless `gone`. */
+const CHANGED = { agents: { dev: { instructions: "Only here." } }, added: [] }, ALL = TYPES.map(({ id }) => id);
+/** What a page does that knows only the types of the main flow: it makes the list again from them. */
+const turn = (project, type, on) => { const order = project.base.types.map(({ id }) => id), left = order.filter((id) => (id === type ? on : !project.types || project.types.includes(id))); return { types: left.length === order.length ? null : left }; };
+const WAYS = {
+  "nothing": [],
+  "another type is turned off": [(at) => at.save(turn(at.read(), "small-fix", false))],
+  "another type is turned off and on": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save(turn(at.read(), "small-fix", true))],
+  "two are turned off, one after the other": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save(turn(at.read(), "feature", false))],
+  "another type gets another flow": [(at) => at.save({ ...turn(at.read(), "production-bug", true), others: [...at.read().others, { types: ["production-bug"], flow: at.main.id, base: at.main, changes: { agents: {}, added: [] } }] })],
+  "a page from before turns one off, and says nothing of the other flows": [(at) => { const { others, ...page } = at.read(); at.mac.store.saveProject(at.id, { ...page, ...turn(page, "small-fix", false) }, page.rev); }],
+  "an earlier version on another computer turns one off": [(at) => at.quiet(), (at) => at.earlier({ ...turn(at.read(), "small-fix", false), base: at.read().base }), (at) => at.quiet()],
+  "another computer turns one off": [(at) => at.quiet(), (at) => at.save(turn(at.read(at.pro), "small-fix", false), at.pro), (at) => at.quiet()],
+  "the main flow gets a new type": [(at) => at.save({ base: { ...at.read().base, types: [...at.read().base.types, { id: "chore", name: "Chore" }] } }), (at) => at.save(turn(at.read(), "small-fix", false))],
+  "the main flow loses one more": [(at) => at.save(turn(at.read(), "small-fix", false)), (at) => at.save({ base: less("bug-fix", "production-bug") }), (at) => at.save(turn(at.read(), "feature", true))],
+};
+for (const [way, steps] of Object.entries(WAYS)) test(`types 10: a type that something waits for was not turned off by the person: ${way}`, async () => {
+  for (const types of [null, ALL.filter((id) => id !== "production-bug"), ["feature", "bug-fix"]]) for (const how of ["update", "another main flow", "own main flow"]) {
+    const all = await withFlows(), { mac, pro, id, save, quiet, served } = all, which = `${way}, ${how}, ${types}`, read = (one = mac) => one.store.readProject(id), at = { ...all, read };
+    const [place] = read().others, own = how === "own main flow" ? mac.store.createFlow(oneAgent("Mine"), id) : null;
+    const typesOfOwn = (types) => { const flow = mac.store.flows([]).items.find((one) => one.id === own.id); mac.store.saveFlow(own.id, { ...flow, types }, flow.rev); };
+    if (own) at.save = (change, one) => { if (change.base) { typesOfOwn(change.base.types); return; } save(change, one); };
+    save({ types, ...(own ? { flow: own.id, base: own } : {}), others: [{ ...place, types: ["bug-fix"], changes: CHANGED }] });
+    if (own) typesOfOwn(less("bug-fix").types);
+    else if (how === "update") save({ base: less("bug-fix") });
+    else { const third = mac.store.createFlow({ ...less("bug-fix"), name: "Third" }); save({ flow: third.id, base: third }); }
+    assert.equal(waitingIn(read()).length, 1, which);
+    for (const step of steps) { await step(at); assert.deepEqual([mac.store.projectFlows(id).flatMap(({ types }) => types).includes("bug-fix"), waitingIn(read()).map(({ changes }) => changes)], [false, [CHANGED]], `${which}: it waits, and runs nowhere`); }
+    // Only the flow is saved, or the main one is the first one again.
+    if (own) typesOfOwn(TYPES); else save({ flow: all.main.id, base: oneAgent("Main") });
+    await quiet();
+    for (const one of [mac, pro]) {
+      const back = one.store.projectFlows(id).find(({ types }) => types.includes("bug-fix"));
+      assert.deepEqual([back?.flow.name, back?.flow.steps[0].agents[0].instructions, waitingIn(read(one))], ["Bug hunt", "Small steps\n\nOnly here.", []], which);
+      assert.ok(served(one).some(([flow, types]) => flow === place.flow && types.join() === "bug-fix"), which);
+    }
+  }
+});
+
+test("types 10: what waits goes only when the person says so, and a type that is really off stays off", async () => {
+  const start = async (more = {}) => { const all = await withFlows(), read = () => all.mac.store.readProject(all.id); all.save({ others: [{ ...read().others[0], types: ["bug-fix"], changes: CHANGED }], ...more }); all.save({ base: less("bug-fix") }); return { ...all, read, back: () => { all.save({ base: oneAgent("Main") }); return [read().types, all.served(all.mac), all.mac.store.projectFlows(all.id).map(({ types }) => types)]; } }; };
+  // Discard: the type was never off, so it uses the main flow when it is back.
+  const discard = await start(); discard.save(turn(discard.read(), "small-fix", false)); discard.save({ others: [] });
+  assert.deepEqual(discard.back(), [["feature", "production-bug", "bug-fix"], [], [["feature", "bug-fix", "production-bug"]]]);
+  // One flow for everything.
+  const one = await start({ types: ["feature", "bug-fix"] }); one.save({ others: [], types: null });
+  assert.deepEqual(one.back(), [null, [], [ALL]]);
+  // The flow that waits as the main one has the project without its changes, which the page asks about.
+  const main = await start(); main.save({ flow: main.hunt.id, base: oneAgent("Bug hunt"), changes: { agents: {}, added: [] } });
+  assert.deepEqual([main.served(main.mac), main.mac.store.projectFlows(main.id).map(({ types }) => types)], [[], [ALL]]);
+  // The same flow for another type keeps the changes in use.
+  const given = await start(); given.save({ others: [{ ...given.read().others[0], types: ["bug-fix", "small-fix"] }] });
+  assert.deepEqual([given.served(given.mac), given.read().others[0].changes], [[[given.hunt.id, ["small-fix"]]], CHANGED]);
+  // Off before, with nothing that waits for it: it is off when it comes back, and turned off after it came back too.
+  const off = await start({ types: ["feature", "small-fix", "production-bug"] });
+  assert.deepEqual(off.back(), [["feature", "small-fix", "production-bug"], [], [["feature", "small-fix", "production-bug"]]]);
+  const later = await start(); later.save(turn(later.read(), "small-fix", false)); later.back(); later.save(turn(later.read(), "bug-fix", false));
+  assert.deepEqual([later.served(later.mac), later.read().types], [[], ["feature", "production-bug"]]);
+});
+
+test("types 10: any kind of change makes a flow wait, and none at all does not", () => {
+  const dev = oneAgent("Bug hunt").steps[0].agents[0], [step] = oneAgent("Bug hunt").steps, layout = { steps: [{ ...step, name: "Hunt", agents: ["dev"] }], bench: [], seen: ["dev"] };
+  const project = (changes) => cleanProject({ name: "shop", areas: [], types: null, flow: "main", base: less("bug-fix"), changes: {}, others: [{ types: ["bug-fix"], flow: "hunt", base: oneAgent("Bug hunt"), changes }] });
+  for (const [changes, many] of [[{ agents: { dev: { about: "x" } }, added: [] }, 1], [{ agents: {}, added: [{ ...dev, id: "more" }] }, 1], [{ agents: {}, added: [], layout }, 1], [{ agents: {}, added: [] }, 0]]) {
+    const kept = project(changes);
+    assert.equal(isChanged({ changes }), many === 1);
+    assert.deepEqual([kept.others.length, waitingIn(kept).length], [many, many], JSON.stringify(changes).slice(0, 60));
+  }
+});
+
+test("types 10, 35: the flow that waits, and who is in it, come back when an earlier version deletes them", async () => {
+  const { mac, pro, ana, hunt, save, shared, exchange, quiet } = await withFlows();
+  save({ base: less("bug-fix", "production-bug") });
+  for (const [kind, thing] of [["flow", hunt.id], ["member", ana.id]]) { const last = await shared(kind, thing); await exchange(last.seq, [{ kind, id: thing, base: last.seq, body: null }]); }
+  await quiet();
+  for (const { store } of [mac, pro]) assert.deepEqual([store.flows().items.some((flow) => flow.id === hunt.id), store.team().items.map(({ name }) => name)], [true, ["Ana"]]);
 });

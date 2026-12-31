@@ -96,6 +96,9 @@ describe("what to learn from a task", () => {
     expect(learner(state({ projects: [project({ base: joined })] }), item("a"))).toBe("joins");
     expect(learner(state({ projects: [project({ base: removeAgent(flow, "code-review") })] }), item("a"))).toBe("gone");
     expect(learner(state({ members: [ana], flows: [{ ...joined, id: "f", rev: 1, project: "shop" }] }), item("a"))).toBe("teammate");
+    // The agent of the flow that the type of work of the task uses, and the main one when nobody knows the type.
+    const types = state({ members: [ana], projects: [project({ others: [{ types: ["bug-fix"], flow: "hunt", base: joined, changes: NONE }] })] });
+    expect([item("a", { type: "bug-fix" }), item("a", { type: "feature" }), item("a")].map((one) => learner(types, one))).toEqual(["teammate", "joins", "joins"]);
   });
   it("says where a lesson counts now, also when it was moved or forgotten in Team", () => {
     const all = [{ id: "shop", name: "Shop" }, { id: "blog", name: "Blog" }], used = (project: string | null, works = true) => decided(item("a", { state: "used", now: project === null ? null : { text: "x", project, works } }), all);

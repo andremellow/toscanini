@@ -1,5 +1,19 @@
 import type { Agent, CatalogSkill, Changes, Flow, Member, Project, SkillRef } from "../../studio/src/model";
 export function applyChanges(base: Flow, changes: Changes): Flow;
+/** A flow that a project follows, with the text it had then, what is changed only there, and the types of work that use it. */
+export type Place = { types: string[]; flow: string; base: Flow; changes: Changes };
+type Placed = Pick<Project, "types" | "flow" | "base" | "changes"> & { others?: Place[] };
+export function isChanged(place: Pick<Place, "changes">): boolean;
+/** The changed flows that wait in `others` because the main flow lost all their types. No other function here gives them. */
+export function waitingIn(project: Placed): Place[];
+export function placesOf(project: Placed): Place[];
+export function follows(project: { flow: string; others?: { flow: string }[] }, id: string): boolean;
+export function placeFor(project: Placed, type: string | null): Place;
+export function withPlace<P extends Placed>(project: P, flow: string, place: Pick<Place, "base" | "changes">): P;
+/** The only valid form. The types that something waits for are always on. */
+export function tidyPlaces<P extends Placed>(project: P): P;
+/** The types that are on, without the ones that something waits for, as the files of the project say them. */
+export function typesOn(project: Placed): string[] | null;
 export function mapAgents(flow: Flow, change: (agent: Agent) => Agent): Flow;
 export function personOf(member: Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "more">): Pick<Agent, "name" | "color" | "face" | "about" | "skill" | "skills" | "more">;
 export const REST: "rest";

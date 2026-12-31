@@ -6,6 +6,7 @@
 //
 // A task of an earlier version has neither, and there the file names go on deciding.
 
+import { idFrom } from "./common.mjs";
 import { agentsIn, fitsType, saidNo, subjectOf, SUBJECTS } from "./join.mjs";
 
 const LONGEST = 300;
@@ -127,7 +128,7 @@ export function answerSubject(task, name, says, why, at) {
 export function callAgent(task, name, why) {
   if (!task.subjects) throw new Error("This task started with an earlier version of Toscanini, where nobody can be called.");
   if (!clean(why)) throw new Error('Say why, in a few words: toscanini task call "<agent>" "<why>"');
-  const wanted = String(name ?? "").toLowerCase().replaceAll("_", "-").replace(/^toscanini-/, ""), found = agentsIn(task.flow).filter((agent) => !agent.edits && fitsType(agent, task) && [agent.id, agent.name.toLowerCase()].includes(wanted));
+  const wanted = idFrom(String(name ?? "").toLowerCase(), task.slot), found = agentsIn(task.flow).filter((agent) => !agent.edits && fitsType(agent, task) && [agent.id, agent.name.toLowerCase()].includes(wanted));
   if (!found.length) throw new Error(`"${name ?? ""}" cannot be called. An agent that changes code, or that is off for this type of work, only joins by itself. Who can be called: ${names(callable(task, toCome(task))) || "nobody"}`);
   // The person decided it for the whole task, so nobody brings them back.
   if (found.every((agent) => gone(task, agent))) throw new Error(`${found[0].name} is out of this task, ${decided(task, found.map(({ id }) => id))}, so it cannot be called.`);

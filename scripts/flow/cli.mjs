@@ -6,19 +6,19 @@ import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { digest as hash, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { digest as hash, idFrom, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
-import { apply, check, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
+import { apply, check, COPY, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
-import { applyChanges, mapAgents, suggestions, whole, withSuggestion } from "../studio/changes.mjs";
+import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, typesOn, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
 import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
 import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink, refOf } from "../studio/runs.mjs";
 import { question, testLines } from "./tests.mjs";
-import { arrive, goneFrom, takeArrived } from "./arrive.mjs";
+import { arrive, flowsGone, goneFrom, takeArrived, typeNames } from "./arrive.mjs";
 import { bring, freshen, heard, keepTests, saw, takeAnswers, withAnswers, lessonsFor, planned, stateOf, studioConfig, studioData, studioProject, withStudio } from "./studio.mjs";
 import { hint, nothing, show as showRejected, suggest } from "./learn.mjs";
 import * as tasks from "./task.mjs";
@@ -53,10 +53,10 @@ function toolsFrom(value) {
 
 /** Of a skill only SKILL.md is named, and with `force` also each file that is replaced or removed: a person may have changed it.
     Without `force` in the options, the command does not have it for these files, so it is not offered. */
-function show({ changes, conflicts, problems = [] }, { force } = {}) {
-  for (const { action, path } of changes) if (!path.startsWith(".toscanini/skills/") || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
+function show({ changes, conflicts, problems = [], unused }, { force } = {}) {
+  for (const { action, path } of changes) if (!/^\.toscanini\/(flows\/)?skills\//.test(path) || path.endsWith("/SKILL.md") || (force && action !== "create")) console.log(`  ${action.padEnd(6)} ${path}`);
   for (const path of conflicts) console.log(`  kept   ${path} (changed by hand${force === false ? "; --force replaces it" : ""})`);
-  for (const problem of problems) console.log(`\nNote: ${problem}`);
+  for (const note of [...problems, ...(unused ? [unused] : [])]) console.log(`\nNote: ${note}`);
 }
 
 const syncNow = (store, timeout = 4000) => { const sync = store.sync({ connect: connectWith(toscaniniHome(), { timeout }) }); sync.touch(); return sync.now().then(() => sync.status(), (error) => ({ ...sync.status(), problem: error.message })); };
@@ -84,6 +84,8 @@ async function fromElsewhere(store, root, values, talk) {
   console.log(`This folder ${values["dry-run"] ? "would be" : "will be"} connected to "${found.name}", from another computer.`);
   return found;
 }
+/** The names of the flows of a project, for the person: the main one, and in a line each one that only some types of work use. */
+const flowNames = (config) => [config.flow.name, ...(config.others ?? []).map(({ types, flow }) => `For ${typeNames(config, types).join(", ")}: ${flow.name}`)];
 /** The skills for the technologies of the project, for who writes the code. With nobody to ask, they are only named. Returns the accepted ones. */
 async function suggested({ flow, config }, talk) {
   if (!flow || !config) return [];
@@ -142,8 +144,10 @@ export async function initCommand(args) {
       if (!pick) { const studio = project && studioConfig(store, project); return { project, studio: studio && flowDigest(studio), config: keep || state === "same" ? readFlow(root) : studio }; }
       const flow = store.flows().items.find((item) => item.id === pick), members = store.team().items;
       if (flow?.project && flow.project !== project?.id) throw new Error("This flow belongs to another project");
-      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: project?.types ?? null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
-      return { project, flow, config };
+      // The other flows of the project stay, for the types that the new main one has too.
+      const next = flow && project && tidyPlaces({ ...project, flow: pick, base: flow, changes }), others = next?.others ? store.projectFlows(project.id, next).slice(1) : [];
+      const config = flow && projectConfig({ flow: applyChanges(mapAgents(flow, (agent) => whole(agent, members)), changes), others, areas: project?.areas ?? (here ? readFlow(root) : inspectFolder(root)).areas, types: next ? typesOn(next) : null, tests: project ? project.tests : here ? readFlow(root).tests : undefined, ...more(project) });
+      return { project, flow, config, left: (project?.others ?? []).filter((other) => !next?.others.some((one) => one.flow === other.flow)), waits: next ? waitingIn(next).filter((other) => !waitingIn(project).some((one) => one.flow === other.flow)) : [] };
     };
     // A question may have waited for long, so what it was about must still be there.
     const seen = look();
@@ -152,16 +156,21 @@ export async function initCommand(args) {
     const offers = pick ? await suggested(seen, talk && !seen.flow.project) : [];
     if (pick) { const now = look(); if (!now.config || moved(now) || flowDigest(now.config) !== flowDigest(seen.config)) throw new Error(changed("written")); }
     for (const { agent, ...offer } of offers) changes.agents[agent.id] = withSuggestion({ ...agent, ...changes.agents[agent.id] }, offer);
-    const { project, studio, flow, config } = look();
+    const { project, studio, flow, config, left = [], waits = [] } = look();
     const planning = (collected) => planned(root, config, store, { tools: toolsFrom(values.for), force: values.force, collected });
     const next = await planning();
-    console.log(`\nToscanini in ${root}\nFlow: ${config.flow.name}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
+    console.log(`\nToscanini in ${root}\nFlow: ${flowNames(next.config).join("\n")}\nFor: ${next.tools.map((tool) => (tool === "claude" ? "Claude Code" : "Codex")).join(" and ")}\n`);
     // One changed by hand stays without --force. One that cannot be read is replaced, and nobody can say what it had.
-    const gone = (() => { try { return here && !keep && !next.conflicts.includes(FLOW) ? goneFrom(readFlow(root), config) : []; } catch { return []; } })();
+    const gone = (() => { try { return here && !keep && !next.conflicts.includes(FLOW) ? [...goneFrom(readFlow(root), config), ...flowsGone(readFlow(root), next.config)] : []; } catch { return []; } })();
     if (gone.length) console.log(`This is only in the repository, and goes away:\n${gone.map((text) => `- ${text}\n`).join("")}`);
     if (old) show({ ...old, changes: old.changes.filter(({ action, path }) => action !== "remove" || !next.uses.includes(path)) });
     show(next, values);
-    if (pick && project && project.flow !== pick && (Object.keys(project.changes.agents).length || project.changes.added.length || project.changes.layout)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
+    if (pick && project && project.flow !== pick && isChanged(project)) console.log(`\nNote: "${project.name}" has changes of its own in the flow it follows now, "${project.base.name}". They do not go to the other flow, and are gone from Studio after this.`);
+    // The main flow does not have the types of one that waits, so their names are in the flow itself.
+    const its = ({ base, types }) => `Note: "${project.name}" has changes of its own in the flow it uses for ${types.map((type) => [...project.base.types, ...base.types].find(({ id }) => id === type)?.name ?? type).join(", ")}, "${base.name}".`;
+    // Only the one that becomes the main flow leaves with changes. Any other stays, or waits.
+    for (const other of left) if (isChanged(other)) console.log(`\n${its(other)} It becomes the main flow without them, and they are gone from Studio after this.`);
+    for (const other of waits) console.log(`\n${its(other)} "${flow.name}" does not have these types of work, so they wait in Studio and count again when it does.`);
     if (values["dry-run"]) return console.log("\nNothing was written.");
     if (talk && !(await yes("\nWrite these files?"))) return console.log("Nothing was written.");
     const now = look();
@@ -179,11 +188,11 @@ export async function initCommand(args) {
     // The other flow that the repository has shows in Studio too. One from Studio is there already.
     if (!keep) saw(store, root, config);
     else if (project && await heard(store)) arrive(store, root);
-    apply(root, { changes: [], config: next.config }, studioConfig(store, saved));
+    apply(root, { changes: [], config: next.wanted }, studioConfig(store, saved));
     installShim();
     // The web, and the other computers, know about it from now on.
     await syncNow(store);
-    const out = ignored(root, next.changes.map((change) => change.path));
+    const out = ignored(root, next.changes.map((change) => change.path).filter((path) => path !== COPY));
     if (out.length) console.log(`\nNote: Git ignores ${out.length} of these files, so other developers and computers do not get them: ${out.slice(0, 4).join(", ")}${out.length > 4 ? "..." : ""}`);
     console.log(`\nReady. Start a new conversation in this project and ask for work as usual.${next.tools.includes("claude") ? "\nClaude Code: accept the project if it asks whether you trust the folder." : ""}${next.tools.includes("codex") ? "\nCodex: open it here once, trust the project, then run /hooks and trust the Toscanini hooks. Until then it does not load your agents and can skip steps." : ""}`);
     // A person in a terminal has nothing to do: the first task asks their coding agent.
@@ -224,21 +233,21 @@ export async function updateCommand(root, { dryRun, from, force }) {
       const found = studioProject(store, root), differs = found && stateOf(store, root, found) !== "same";
       const { project: chosen, kept, replaced } = found ? takeArrived(store, root) : {};
       studio = chosen && studioConfig(store, chosen);
-      if (differs) console.log(`Studio uses the repository's flow for "${chosen.name}" too.${kept ? ` What it had there stays in Studio as "${kept}", only for this project.` : ""}${replaced.length ? `\nThis was only in Studio, and the repository's took its place. To have it back, change it there, in Projects:\n${replaced.map((text) => `- ${text}\n`).join("")}` : ""}`);
+      if (differs) console.log(`Studio uses the repository's flow for "${chosen.name}" too.${kept?.length ? ` What it had there stays in Studio as ${kept.map((name) => `"${name}"`).join(" and ")}, only for this project.` : ""}${replaced.length ? `\nThis was only in Studio, and the repository's took its place. To have it back, change it there, in Projects:\n${replaced.map((text) => `- ${text}\n`).join("")}` : ""}`);
       await syncNow(store);
     }
-    const next = dryRun ? await planned(root, config, store, { force }) : await bring(root, config, store, studio, { force });
+    const next = dryRun ? await planned(root, config, store, { force, choice: state === "both" }) : await bring(root, config, store, studio, { force });
     if (!next.changes.length && !next.conflicts.length) console.log(next.problems.length ? "Nothing to change." : "This project is up to date.");
     show(next, { force });
-    if (state === "project" && !from) console.log("\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.");
+    if (state === "project" && !from) console.log(`\nNote: the repository has a different flow from your Studio, because it was changed there. The repository's stays.${dryRun ? "" : " To use Studio's here, first make sure that .toscanini is committed, or keep a copy of it, because the repository's flow is replaced. Then run 'toscanini update --from studio'."}`);
   });
 }
 
 /** What the coding agent says about the project, or the question for it when there is no answer yet. */
 export async function testsCommand(root, texts, own = "toscanini tests") {
   if (!texts.length) return console.log(question(readFlow(root), own));
-  const { kept, replaced } = await keepTests(root, texts), { tests } = readFlow(root);
-  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}`);
+  const { kept, replaced, unused } = await keepTests(root, texts), { tests } = readFlow(root);
+  console.log(`Kept. Toscanini runs these tests in this project:\n${testLines(tests) || "- none"}${replaced.length ? `\nReplaced, so tell the person: ${replaced.join("; ")}.` : ""}\nThe person is asked before a command runs here for the first time, and can change this in Studio, in the project's settings.${kept.length ? `\n\nNot changed: ${kept.join("; ")}. If that is wrong, tell the person, who can change it in Studio.` : ""}${unused ? `\n\nNote: ${unused} Tell the person.` : ""}`);
 }
 
 const TASK_HELP = `toscanini task start "<title>" --type <type>    start a task in the flow
@@ -334,11 +343,16 @@ export async function taskCommand(args) {
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
     const note = await freshen(root), hidden = hiding(root, values.session), own = hidden ?? strange(root, values.session), early = unstarted(root, session);
-    const task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root) }));
+    let task;
+    try { task = tasks.inTurn(root, () => tasks.start(root, { title: rest.join(" "), type: values.type, session, tool, lessons: lessonsFor(root, values.type) })); } catch (error) {
+      // What the note asks for comes first: without it, what the refusal asks for may not work. With a file that cannot be used, both say the same.
+      if (!note.includes(error.message)) error.message = `${note}${error.message}`;
+      throw error;
+    }
     const warning = own ? `Warning: this task was started with --session ${values.session}, but this conversation is ${own}.${hidden ? " Toscanini's hooks look for that one, so they will not find the task and will refuse the edits." : ""}\nIf the task is for this conversation, run now: toscanini task take ${task.id} --session ${own}\n\n`
       : early ? `Warning: Toscanini did not see this conversation start, so the agents of this project may not be loaded in it. If they are not found, do not do their work yourself: ask the person to resume this conversation, which loads them, or to start a new one and run there: toscanini task take ${task.id}.\n\n` : "";
     const unproven = tasks.watched(root, task) || hidden ? "" : "Note: Toscanini's hooks do not see this conversation, so nothing here can prove that an agent ran, and the report will say so. Tell the person.\nTo have proof, open the conversation in the project's folder; in Codex, trust the project and then /hooks.\n\n";
-    return console.log(`${warning}${unproven}${note}${await goOn(root, task)}\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${task.id} <address>. If you do not know one, go on. Never invent it.`);
+    return console.log(`${tasks.firstLines(task)}${warning}${unproven}${note}${await goOn(root, task)}\n\nIf this conversation has a web address that the person can open, run: toscanini task link --conversation --task ${task.id} <address>. If you do not know one, go on. Never invent it.`);
   }
   if (action === "tests") return testsCommand(root, rest, "toscanini task tests");
   if (action === "skip") {
@@ -393,7 +407,7 @@ export async function taskCommand(args) {
     if (action === "ask") { tasks.ask(root, task, rest.join(" ")); return "Ask the person now and end your turn. After they answer, run 'toscanini task next'."; }
     if (action === "cancel") { tasks.cancel(root, task, rest.join(" ")); return `Cancelled.${hint(task)}`; }
     if (action === "done" || action === "without") {
-      const own = hiding(root, values.session), id = String(rest[0] ?? "").replaceAll("_", "-").replace(/^toscanini-/, "");
+      const own = hiding(root, values.session), id = idFrom(rest[0], task.slot);
       if (own) throw new Error(`This conversation is ${own}, not ${values.session}, and Toscanini sees its agents only in a task of its own. Take this one first: toscanini task take ${task.id} --session ${own}`);
       if (action === "without") { going = tasks.leaveOut(root, task, id, rest.slice(1).join(" ")); return ""; }
       tasks.declare(root, task, id, rest[1], rest.slice(2).join(" "), { run: values.run, own: ownIds() });
@@ -471,7 +485,8 @@ export async function historyCommand(args) {
       const task = rest.length === 1 && (away ? mine.find(({ id }) => id === rest[0] || refOf(id) === rest[0]) : oneTask(store, project.id, rest[0]));
       if (!task) throw new Error(`${project.name} has no task ${rest.join(" ") || "without a name"}. See them with: toscanini history${away ? "" : ` --project "${project.name}"`}`);
       const agents = new Map(agentsIn(task.flow).map((agent) => [agent.id, agent.name]));
-      const named = (item) => { const at = item.indexOf("="); return { at, id: item.slice(0, at).trim().replaceAll("_", "-").replace(/^toscanini-/, "") }; };
+      // The record does not say how the agents of a flow for some types are called, so what is before their id is taken away.
+      const named = (item) => { const at = item.indexOf("="), id = idFrom(item.slice(0, at)); return { at, id: agents.has(id) ? id : id.replace(/^[a-z0-9][a-z0-9-]*?--/, "") }; };
       const missed = values.agent.map((item) => {
         const { at, id } = named(item);
         if (at < 1 || !agents.has(id)) throw new Error(`--agent needs "<id>=<why>", and the agents of this task are: ${[...agents.keys()].join(", ")}`);
@@ -489,7 +504,9 @@ export async function historyCommand(args) {
         if (proposed.some(({ id }) => id)) console.log("Note: Studio on this machine does not have this project, so nobody can accept a lesson there, and its words do not go to the account. Tell it to the person.");
       } else {
         const kept = [], problem = store.keepMiss(miss);
-        for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
+        // History has the name of the type, and the lesson goes to the flow that this type uses.
+        const typeOf = ({ flow, type }) => [...(flow.types ?? []), ...(store.readProject(project.id).base.types ?? [])].find(({ name }) => name === type)?.id;
+        for (const { id, text } of proposed) if (id) { const { name, face, color } = agentsIn(task.flow).find((agent) => agent.id === id); const told = store.propose({ project: project.id, task: task.id, type: typeOf(task), agent: id, name, face, color, text, why: values.title, at, problem }); kept.push(told); if (!told) console.log(`Note: the lesson for ${name} is only code, so it is not suggested in Studio. Say it in words.`); }
         store.retold({ project: project.id, problem, kept });
       }
       // In Studio it is safe already, so there only the account may not hear of it.
@@ -517,7 +534,8 @@ export function doctorCommand(root) {
   const problems = check(root), lock = readLock(root);
   if (!existsSync(shim())) problems.push("Toscanini's own command is not set up on this computer. Run 'toscanini setup'.");
   if (lock?.toscanini !== version) problems.push(`This project was written by Toscanini ${lock?.toscanini}, and this computer has ${version}. Run 'toscanini update'.`);
-  console.log(`Flow: ${readFlow(root).flow.name} (${flowDigest(readFlow(root)).slice(0, 8)})\n${problems.map((problem) => `- ${problem}`).join("\n") || "Everything is in place."}`);
+  const config = readFlow(root), [main, ...others] = flowNames(config);
+  console.log(`${[`Flow: ${main} (${flowDigest(config).slice(0, 8)})`, ...others].join("\n")}\n${problems.map((problem) => `- ${problem}`).join("\n") || "Everything is in place."}`);
   if (problems.length) process.exitCode = 1;
 }
 

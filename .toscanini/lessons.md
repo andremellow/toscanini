@@ -99,3 +99,15 @@ From pull request 54, P2. A rule that hides secrets was put ahead of another and
 Count the fixes of the same place, over all the rounds. When the second one also opens a new case, do not write a third of the same kind. Say what makes the cases come back, and choose between another way, going back to what main has, and taking that part out of the change to its own task. Ask also whether the thing is needed at all: what is not sent, saved or shown needs no filter. When the way out changes what the person gets, the person chooses. The new way is new code too: before building it, try on it every case of the earlier rounds.
 
 From the fix of pull request 54, before it was sent again. Three versions of a filter in a row each closed the cases found and opened others. It ended when the rules went back to those of main and the new texts stopped leaving the computer.
+
+## An empty result can have more than one reason
+
+When code reads an empty list, or nothing at all, as "there is none", write down every way it can become empty: there never was one, all were filtered out or turned off, or it could not be read. For each one, say what should happen. When they differ, the code must look at what was there before the filter. Test each reason alone, and never let the empty case quietly take the ordinary path: when the person has turned something off, stop and say so.
+
+From pull request 55, P2. "The flow has no types of work" and "it has types, but none is on" gave the same empty list, so a type that was off ran the main flow. Four reviewers of the branch did not ask what the empty list meant.
+
+## An instruction in a message must work in every state where it appears
+
+A message that says what to do is a promise. Before writing it, list the states in which it can appear: the two sides differ, one cannot be read, something is not committed or pushed, an older branch, a dry run, an edit by hand. In each one, do what the text says, to the letter, until the problem is gone or the next message takes over, and check that nothing is lost on the way. When one text cannot be right in all of them, do not add a sentence for each case: send the person to the command that knows the state, and let that command say the next step.
+
+From the fix of pull request 55, before it was sent again. The text of one refusal came back in four rounds, because each new sentence promised a step that did not work in some state. It ended when `toscanini update`, which knows what differs, said the next step.

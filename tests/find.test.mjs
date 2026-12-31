@@ -187,6 +187,13 @@ test("a flow that cannot be read is said, and the files say the technologies", (
   assert.ok(names(out).includes("swift-testing-pro"));
 });
 
+test("when only the flows of the types cannot be read, that file is the one that is named", () => {
+  const here = place(flowOf(["other"])); mkdirSync(join(here.root, ".toscanini/flows"), { recursive: true });
+  writeFileSync(join(here.root, ".toscanini/flows/types.json"), "{ broken"); writeFileSync(join(here.root, "Package.swift"), "");
+  const out = here.skills(["search", "testing"]);
+  assert.match(out, /Note: \.toscanini\/flows\/types\.json cannot be used, so the technologies come from the files\./); assert.match(techOf(out), /Swift, from the project/);
+});
+
 test("a skill that an agent already follows is said, whatever its id and version", () => {
   const { repo, path, sha, title } = item("Swift Testing Pro"), at = (version) => ({ id: `github:${repo}/${path}@${version.slice(0, 12)}`, title, source: "github", repo, path, sha: version });
   const out = place(flowOf(["swift"], [agent("QA", at("a".repeat(40))), agent("Rev", at(sha))])).skills(["search", "swift testing"]);

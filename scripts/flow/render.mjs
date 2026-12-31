@@ -2,11 +2,11 @@
 
 import { following, REST, skillKey } from "../studio/changes.mjs";
 import { subjectOf, technologiesOf } from "./join.mjs";
-import { PREFIX } from "./common.mjs";
+import { calledAs } from "./common.mjs";
 
 export const START = "<!-- toscanini:flow:start -->";
 export const END = "<!-- toscanini:flow:end -->";
-const line = (value) => String(value).replace(/\s+/g, " ").trim();
+export const line = (value) => String(value).replace(/\s+/g, " ").trim();
 const names = (items) => items.map((item) => `\`${item}\``).join(", ");
 
 function skillLines(agent, technologies, skills) {
@@ -41,12 +41,12 @@ export function agentText(flow, step, agent, { areas, skills }) {
 
 const about = (step, agent) => line(`${agent.name}, from the ${step.name} step of the Toscanini flow. ${agent.about} Use only when \`toscanini task next\` names it.`);
 
-export const claudeAgent = (step, agent, text) => `---\nname: ${PREFIX}${agent.id}\ndescription: ${JSON.stringify(about(step, agent))}\n---\n\n${text}`;
+export const claudeAgent = (step, agent, text, slot) => `---\nname: ${calledAs(slot, agent.id)}\ndescription: ${JSON.stringify(about(step, agent))}\n---\n\n${text}`;
 // A JSON string is also a valid TOML basic string, except for the one control character JSON leaves alone.
 const toml = (value) => JSON.stringify(value).replaceAll("\u007f", "\\u007f");
 /** Codex asks for a task name without hyphens, so the agent has the same one and there is only one name to use. */
-export const codexName = (id) => `${PREFIX}${id}`.replaceAll("-", "_");
-export const codexAgent = (step, agent, text) => `name = ${toml(codexName(agent.id))}\ndescription = ${toml(about(step, agent))}\ndeveloper_instructions = ${toml(text)}\n`;
+export const codexName = (id, slot) => calledAs(slot, id).replaceAll("-", "_");
+export const codexAgent = (step, agent, text, slot) => `name = ${toml(codexName(agent.id, slot))}\ndescription = ${toml(about(step, agent))}\ndeveloper_instructions = ${toml(text)}\n`;
 
 function joins(flow, agent) {
   const skips = (agent.when.skips ?? []).map((id) => flow.types.find((type) => type.id === id)?.name ?? id);
@@ -66,22 +66,26 @@ function rejects(flow, agent) {
 /** Two agents that change code never work at the same time, or one would write over the other. Studio says the same. */
 export const inTurn = (agents) => agents.filter((agent) => agent.edits).length > 1;
 
-export function flowText(flow, { types }) {
+/** `slot` is of a flow that only some types of work use, and those are its `types`. */
+export function flowText(flow, { types, slot }) {
   const steps = flow.steps.map((step, at) => [
     `## ${at + 1}. ${line(step.name)}`,
     step.agents.length ? (step.mode === "pick-one" ? "Only one of these agents runs: the first that fits, the most specific first. A task that touches folders with different technologies gets one for each folder, and those that change code run one after the other." : step.agents.length > 1 ? `These agents run ${inTurn(step.agents) ? "one after the other" : "at the same time"}.` : "") : step.approval ? "" : "Nobody works here yet, so this step is passed over.",
-    ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${PREFIX}${agent.id}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.${["before", "after"].map((side) => { const runs = runsIn(agent[side]); return runs.length ? `\n  - ${side === "before" ? "Before" : "After"} it, Toscanini runs ${runs.join(" and ")}.` : ""; }).join("")}\n  - If it rejects: ${rejects(flow, agent)}.`),
+    ...step.agents.map((agent) => `- **${line(agent.name)}** (\`${calledAs(slot, agent.id)}\`${agent.edits ? ", changes code" : ""})${agent.about ? `: ${line(agent.about)}` : ""}\n  - Joins: ${joins(flow, agent)}.${["before", "after"].map((side) => { const runs = runsIn(agent[side]); return runs.length ? `\n  - ${side === "before" ? "Before" : "After"} it, Toscanini runs ${runs.join(" and ")}.` : ""; }).join("")}\n  - If it rejects: ${rejects(flow, agent)}.`),
     ...["before", "after"].map((side) => { const runs = runsIn(step[side]), text = step[side]?.text; return text || runs.length ? `${side === "before" ? "Before" : "After"} this step: ${[text ? "every agent in it reads an instruction" : "", runs.length ? `Toscanini runs ${runs.join(" and ")}` : ""].filter(Boolean).join(", and ")}.` : ""; }),
     step.approval ? "Then the task stops until the person approves." : "",
   ].filter(Boolean).join("\n\n").replace(/\n\n- /g, "\n- ").replace(/\n- /, "\n\n- "));
-  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from flow.json. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\nOnly the person leaves an agent out, or lets the main agent do its work.\n\n${steps.join("\n\n")}\n`;
+  return `# ${line(flow.name)}\n\n${flow.about ? `${line(flow.about)}\n\n` : ""}<!-- Written by Toscanini from ${slot ? "types.json" : "flow.json"}. Change the flow in Toscanini Studio, not here. -->\n\nTypes of work: ${types.map((type) => `${line(type.name)} (\`${type.id}\`)`).join(", ")}.\n\nOnly the person leaves an agent out, or lets the main agent do its work.\n\n${steps.join("\n\n")}\n`;
 }
 
-export function policy(flow, { types }) {
+const listed = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+/** `others` has the flows that only some types of work use, each with these types and the file with its steps. */
+export function policy(flow, { types, others = [] }) {
+  const more = others.map((other) => ` Another flow is used for ${listed(other.types.map((type) => line(type.name)))}: "${line(other.flow.name)}", in \`${other.file}\`.`).join("");
   return `${START}
 ## Toscanini
 
-This project follows the "${line(flow.name)}" flow. The steps are in \`.toscanini/flow.md\`.
+This project follows the "${line(flow.name)}" flow. The steps are in \`.toscanini/flow.md\`.${more && `${more} Toscanini chooses it by the type.`}
 
 For every request that changes code, in any size:
 

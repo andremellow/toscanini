@@ -98,7 +98,7 @@ You can also ask Claude Code or Codex to "start Toscanini in this project". Comm
 Implement customer invitations with expiring links.
 ```
 
-The coding agent goes through your flow: the same steps, in the same order, every time. The type of work decides who joins, so in the Toscanini Flow a small fix takes a shorter path. See [Using a flow in a project](docs/flows.md).
+The coding agent goes through your flow: the same steps, in the same order, every time. The type of work decides who joins, so in the Toscanini Flow a small fix takes a shorter path. A type can also have a flow of its own, for example one for bugs. See [Using a flow in a project](docs/flows.md).
 
 ## Toscanini Studio
 
