@@ -180,6 +180,9 @@ export function createSync({ records, freeId, adopt = () => {}, connect, untouch
       // The same for links. The note has the mark of this text, and of how earlier versions write it.
       const [linked, ...without] = !passing && before && kind === "run" ? JSON.parse(records.note(`linked:${key}`) || "[]") : [];
       if (linked === markOf(change.body) && without.includes(before.mark)) { records.setMark(kind, record.id, before.seq, linked); continue; }
+      // An earlier version on this computer writes the record again without the rest of a long text, and sends that. It passes on what the
+      // record has, so the record gets all of it again too, or each one would answer the other for ever.
+      if (!passing && kind === "run" && change.body.includes('"more":"')) { const { texts, from, ...all } = JSON.parse(change.body); if (from === records.note("computer")) records.put(kind, record.id, all, record.parent); }
       // The account may have flows, and then these are not needed.
       if (isUntouched(change) && (passing || !met)) waiting.push({ ...change, base: 0 });
       else if (Buffer.byteLength(change.body) > BIGGEST) { aside.set(key, `${nameOf(kind, record.id)} is too big to keep in your account`); if (passing) throw new Error(aside.get(key)); }

@@ -20,7 +20,7 @@ import { applyChanges, apart, dress, dressProject, follows, keepChosen, keepChos
 import { cleanAgent, cleanFlow, cleanLesson, cleanMember, cleanProject, isId, markOfFlow, slugify, takenOut } from "./flow.mjs";
 import { inspectFolder } from "./projects.mjs";
 import { openRecords } from "./records.mjs";
-import { ASKED, cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, withWords } from "./runs.mjs";
+import { ASKED, cleanMiss, cleanRun, filtered, freshKey, goodLinks, keyOf, nameIn, RECORDS, refOf, wholeText, withWords } from "./runs.mjs";
 import { suggestionsIn } from "./suggestions.mjs";
 import { Conflict, createSync, flowBody, markOf } from "./sync.mjs";
 
@@ -233,6 +233,8 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
   const waitsFor = ({ visits }) => { const last = visits.at(-1), about = last?.agents.find(({ why }) => why?.startsWith(ASKED)); return `${visits.length} ${last?.state} ${last?.question} ${last?.checked} ${about?.id}`; };
   /** What 0.11.0 and before tell in another way: who did the work of an agent and why, an answer about one as if it was any other, and a stop in place of that answer with no reason. */
   const whoWorked = ({ visits, reason }) => [reason, visits.map(({ agents, answers }) => [agents.map(({ id, why }) => [id, why]), answers.length])];
+  /** What a version before this one cut, where a task was long. */
+  const textsIn = ({ visits, notes }) => [notes, visits.map(({ agents, answers }) => [agents.map(wholeText), answers.map(({ words }) => words)])];
   const noteOf = (stamp, links) => (links ? `${stamp} ${JSON.stringify(links)}` : String(stamp)), linksIn = (note) => JSON.parse(/ (\[.*)$/.exec(note ?? "")?.[1] ?? "[]");
 
   function flowRev(id) {
@@ -570,8 +572,10 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
     /** The same, each with where it ran. */
     placedRuns: () => { adopt(); const place = ranIn(); return recordsOf("run").map((record) => ({ ...withOwn("run", record).body, place: place(record) })); },
     /** `stamp` is when the record of the task last changed. An earlier version writes the first note too, and leaves the links out, also from
-        what was kept before. So the second one, which only this version writes, has the links of the record, which must still be there. */
+        what was kept before. So the second one, which only this version writes, has the links of the record, which must still be there.
+        Before `whole` every long text was cut, so a record without that note is read once more. */
     hasRun(project, task, stamp) {
+      if (records.note(`whole:${project}:${task}`) !== String(stamp)) return false;
       const links = records.note(`links:${project}:${task}`);
       if (records.note(`words:${project}:${task}`) !== String(stamp)) return false;
       const words = links !== String(stamp) && records.words("run", project, refOf(task));
@@ -589,12 +593,13 @@ export function openStore(home = process.env.TOSCANINI_HOME || join(homedir(), "
       // When the task went further on another computer, only the links here are news.
       const { links: _, ...most } = !sameLinks && words && RECORDS.run.ahead(words.body, told) ? words.body : told, run = { ...most, ...(links ? { links } : {}) };
       const before = recordsOf("run").find(({ body }) => RECORDS.run.same(body, run));
-      // An earlier version read this very record. Without other links there is nothing to say again, unless it does not know
-      // that the task waits for an answer, or what the person decided about an agent.
-      if (stamp !== undefined && sameLinks && !(run.status === "waiting" && before?.body.status === "open") && !(before && !isDeepStrictEqual(whoWorked(before.body), whoWorked(run))) && records.note(read("words")) === String(stamp)) { records.setNote(read("links"), noteOf(stamp, given)); return false; }
+      const noteRead = () => { records.setNote(read("links"), noteOf(stamp, given)); records.setNote(read("whole"), String(stamp)); };
+      // An earlier version read this very record. Without other links there is nothing to say again, unless it cut a text, or
+      // does not know that the task waits for an answer, or what the person decided about an agent.
+      if (stamp !== undefined && sameLinks && (!words || isDeepStrictEqual(textsIn(words.body), textsIn(run))) && !(run.status === "waiting" && before?.body.status === "open") && !(before && !isDeepStrictEqual(whoWorked(before.body), whoWorked(run))) && records.note(read("words")) === String(stamp)) { noteRead(); return false; }
       if (before && sameLinks && words?.own && before.body.status === run.status && (run.status === "open" || (run.status === "waiting" && waitsFor(run) === waitsFor(before.body))) && Date.now() - Date.parse(before.updatedAt) < OFTEN) return false;
       const news = keepRecord("run", run);
-      if (stamp !== undefined) { records.setNote(read("words"), String(stamp)); records.setNote(read("links"), noteOf(stamp, given)); }
+      if (stamp !== undefined) { records.setNote(read("words"), String(stamp)); noteRead(); }
       return news;
     }),
     misses: () => { adopt(); return wholeOf("miss").map(({ id, body }) => ({ id, ...body })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },
