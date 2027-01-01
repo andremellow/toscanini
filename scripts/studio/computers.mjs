@@ -1,10 +1,14 @@
 // The computers of a person, on the server. `toscanini login` makes a secret that never leaves that computer except to talk to
 // this server, and opens a page here with its fingerprint. When the person says yes, the fingerprint is kept with their account.
 //
-// A machine in the cloud gets a key instead. It adds to the history of one project (`POST /api/history`) and opens nothing else. It is
-// kept among the computers as `key-<fingerprint>`, a name no computer has, so whoever asks as a computer never finds it.
+// A machine in the cloud gets a key instead. It adds to the history of the projects the person chose for it (`POST /api/history`) and
+// opens nothing else. It is kept among the computers as `key-<fingerprint>`, a name no computer has, so whoever asks as
+// a computer never finds it.
+//
+// The page of the account in Studio shows both, and changes them through `/api/account`, which needs nothing of Studio itself: it also
+// answers when the reads of the day are used up.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { isId, slugify } from "./flow.mjs";
 import { readBody } from "./limits.mjs";
 import { AT_ONCE, bare, cleanMiss, cleanRun, nameIn, RECORDS } from "./runs.mjs";
@@ -13,9 +17,20 @@ import { faultIn, isKind } from "./sync.mjs";
 export const fingerprint = (secret) => createHash("sha256").update(secret).digest("base64url");
 /** What the person compares between the terminal and the page. */
 export const wordsOf = (mark) => createHash("sha256").update(mark).digest("hex").slice(0, 8).toUpperCase().replace(/(.{4})/, "$1-");
-const isMark = (value) => /^[\w-]{43}$/.test(value ?? "");
-const isListed = (value) => /^(key-)?[\w-]{43}$/.test(value ?? "");
-const safe = (text) => String(text).slice(0, 80).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
+const isMark = (value) => typeof value === "string" && /^[\w-]{43}$/.test(value);
+const isListed = (value) => typeof value === "string" && /^(key-)?[\w-]{43}$/.test(value);
+/** Whether this is the name of a key among the computers. The one of a computer is only a fingerprint, which can begin like that by chance. */
+export const isKey = (mark) => mark.startsWith("key-") && mark.length !== 43;
+/** The ids of the projects a key may add to. One from before there could be several has only its `project`. */
+export const projectsOf = ({ projects, project }) => (projects === undefined ? [project].filter(Boolean) : JSON.parse(projects));
+/** What a name that nobody can read becomes here. `slugify` alone would say "item", and a project can really be called that. */
+export const NAMELESS = "";
+/** What a key is called while its projects cannot be read. */
+export function namesOf(projects) {
+  const names = projects.map(({ name }) => name), all = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+  return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
+}
+const safe = (text, most = 80) => String(text).slice(0, most).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 
 function cleanChanges(value) {
   const { since, changes, account } = JSON.parse(value);
@@ -34,7 +49,10 @@ function cleanChanges(value) {
   return { since, account, wrong, changes: good.map(({ kind, id, base, body, at }) => ({ kind, id, base, body, at })) };
 }
 
-/** A record from a key as it is kept: in the project of the key, and without any text, whatever it says. Nothing when it is not right. */
+const MOST_PROJECTS = 20, WRONG = `Choose from 1 to ${MOST_PROJECTS} projects for a key.`;
+const areIds = (value, least) => Array.isArray(value) && value.length >= least && value.length <= MOST_PROJECTS && value.every(isId) && new Set(value).size === value.length;
+
+/** A record from a key as it is kept: in its project, and without any text, whatever it says. Nothing when it is not right. */
 function cleanAdded(kind, value, project) {
   try {
     const { texts, from, taken, ...rest } = value, record = bare(kind, (kind === "run" ? cleanRun : cleanMiss)({ ...rest, project })), body = JSON.stringify(record);
@@ -54,25 +72,61 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
     body: page(...words),
   });
 
-  /** Makes the key whose secret came in the form of the page. The same form sent again shows the same key, so there is never a second one. */
-  async function makeKey(form, person) {
-    const secret = form.get("secret"), no = (why, status = 409) => html(status, "The key was not made", why, "/auth/computers", "Go back");
-    if (!isMark(secret)) return no("The form was not complete.", 400);
-    const mark = `key-${fingerprint(secret)}`, used = "This key was cancelled. Go back to make a new one.";
-    let key = await hub.computer(mark, true);
-    if (!key) {
-      let project;
-      try { project = await hub.project(person.account, form.get("project")); } catch (error) { return no(`${safe(error.message)}.`, 429); }
-      if (!project) return no("This project is not in your account.");
-      const problem = await hub.addComputer(mark, { account: person.account, email: person.email, name: project.name, at: new Date().toISOString(), project: project.id, kept: "[]" }, person.born, used);
-      if (problem) return no(problem);
-      key = await hub.computer(mark, true);
+  // The cookie is of the whole browser, and a page may still show who was there before. So each form says for whom it was opened.
+  const whose = (person) => `<input type="hidden" name="email" value="${safe(person.email, 400)}">`;
+  const elsewhere = (email, person, nothing, again) => html(409, "Another account is open in this browser now", `<p>The page you came from was for ${safe(email, 400)}. This browser is now signed in as ${safe(person.email, 400)}. ${nothing}</p>`, again, "Open the page again");
+
+  const keyAs = (id, key) => ({ id, name: key.name, at: key.at, code: wordsOf(id), projects: projectsOf(key) });
+
+  /** Everything the page of the account shows. Without `projects` the reads of the day are used up. */
+  async function read(person) {
+    const all = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at)), projects = await hub.projects(person.account);
+    // With one of these the name alone does not say which project it is, so the page also shows the id. A machine needs it too.
+    const words = projects?.map(({ name }) => slugify(name, NAMELESS)), twin = (word) => word === NAMELESS || words.filter((other) => other === word).length > 1;
+    return {
+      email: person.email, computers: all.filter(({ id }) => !isKey(id)).map(({ id, name, at }) => ({ id, name, at, code: wordsOf(id) })), keys: all.filter(({ id }) => isKey(id)).map((key) => keyAs(key.id, key)),
+      projects: projects?.map((project, at) => ({ ...project, twin: twin(words[at]) })) ?? null,
+    };
+  }
+
+  const no = (status, error) => json(status, { error });
+  /** The projects with these ids, or what to answer when one of them is not in the account. */
+  async function chosen(person, ids) {
+    const projects = await hub.projectsWith(person.account, ids);
+    return projects.length === ids.length ? { projects } : { problem: no(409, "One of these projects is not in your account anymore.") };
+  }
+
+  /** Makes the key whose secret came from the page. The same secret sent again answers with the same key, so there is never a second one. */
+  async function makeKey({ secret, projects: ids }, person) {
+    if (!isMark(secret)) return no(400, "This key is not complete. Reload the page and try again.");
+    if (!areIds(ids, 1)) return no(400, WRONG);
+    const mark = `key-${fingerprint(secret)}`, used = "This key was disconnected. Make a new one.";
+    let { found: key, taken } = await hub.look(person.account, mark);
+    if (!key && !taken) {
+      const { projects, problem } = await chosen(person, ids);
+      if (problem) return problem;
+      const wrong = await hub.addComputer(mark, { account: person.account, email: person.email, name: namesOf(projects), at: new Date().toISOString(), projects: JSON.stringify(ids), kept: "[]" }, person.born, used);
+      if (wrong) return no(409, wrong);
+      ({ found: key } = await hub.look(person.account, mark));
     }
-    if (key?.account !== person.account) return no(used);
-    return html(200, "Your key is ready", `Paste this line in the environment variables of your cloud environment. It is shown only now.</p>
-<p><code style="overflow-wrap: anywhere; user-select: all">TOSCANINI_HISTORY_KEY=${slugify(key.name)}:${secret}</code></p>
-<p>That environment must also be allowed to reach <strong>${safe(new URL(origin).host)}</strong>. The name before the <code>:</code> must be the one of the repository. If yours has another name, change it there.</p>
-<p>The key only adds to the history of ${safe(key.name)}: verdicts, times and tokens, without titles, links or texts. Cancel it in your account, where it has the code <strong>${wordsOf(mark)}</strong>.`, "/auth/computers", "Back to your account");
+    return key ? json(200, { key: keyAs(mark, key), line: `TOSCANINI_HISTORY_KEY=${secret}`, host: new URL(origin).host }) : no(409, used);
+  }
+
+  /** Gives a key other projects. What it added stays. `was` is what the page had, so an old window never brings back what another one took away. */
+  async function changeKey({ id, projects: ids, was }, person) {
+    if (!isListed(id) || !isKey(id)) return no(400, "This is not a key.");
+    if (!areIds(ids, 1)) return no(400, WRONG);
+    if (!areIds(was, 0)) return no(400, "Say which projects the key had.");
+    const { projects, problem } = await chosen(person, ids);
+    if (problem) return problem;
+    const key = await hub.changeKey(id, person.account, projects, was);
+    return key ? json(200, keyAs(id, key)) : no(409, "This key was changed or disconnected somewhere else. Look at it again before you change it.");
+  }
+
+  async function disconnect({ id }, person) {
+    if (!isListed(id)) return no(400, "This is not a computer or a key.");
+    if ((await hub.look(person.account, id)).found) await hub.removeComputer(id, person.account);
+    return json(200, {});
   }
 
   /** What a machine in the cloud sends with its key. The answer has one word for each record, and nothing of what is in the account. */
@@ -89,15 +143,15 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
     let sent;
     try { sent = JSON.parse(await readBody(request, AT_ONCE.all, "Too much at once")); } catch (error) { return json(400, { error: error instanceof SyntaxError ? "This is not a list of tasks" : error.message }); } finally { here(); }
     if (!Array.isArray(sent?.runs) || !Array.isArray(sent.misses) || sent.runs.length + sent.misses.length > AT_ONCE.many) return json(400, { error: "This is not a list of tasks" });
+    if (!isId(sent.repository)) return json(400, { error: "This does not say which repository it is from. Run toscanini upgrade" });
     const over = turn(name);
     if (!over) return wait();
     try {
-      const all = [...sent.runs.map((run) => cleanAdded("run", run, key.project)), ...sent.misses.map((miss) => cleanAdded("miss", miss, key.project))];
-      const kept = await hub.add(mark, key.account, all.filter(Boolean)), words = all.map((item) => (item ? kept.shift() : "left"));
+      const words = await hub.add(mark, key.account, sent.repository, (project) => [...sent.runs.map((run) => cleanAdded("run", run, project)), ...sent.misses.map((miss) => cleanAdded("miss", miss, project))]);
       return json(200, { runs: words.slice(0, sent.runs.length), misses: words.slice(sent.runs.length) });
     } catch (error) {
       if (error.stale) return no();
-      if (error.status) return json(error.status, { error: error.message });
+      if (error.status) return json(error.status, { error: error.message, why: error.why });
       throw error;
     } finally { over(); }
   }
@@ -105,52 +159,63 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
   return {
     /** The page where the person says yes. */
     async link(request, query, person) {
+      const ask = (status, mark, given) => {
+        const name = given || "A computer";
+        return html(status, `Connect ${safe(name)}?`, `<p>It will be connected to the account of <strong>${safe(person.email, 400)}</strong>.</p>
+<p>Your terminal shows <strong>${wordsOf(mark)}</strong>. If it shows something else, or you did not run <code>toscanini login</code> just now, close this page: whoever sent you here would get your flows.</p>
+<p>From the history of your tasks, only verdicts, times, tokens and names of the flow come here. Titles, links and texts stay on that computer until you turn them on there.</p>`, "/", "Not now", { to: "/auth/link", fields: `<input type="hidden" name="id" value="${mark}"><input type="hidden" name="name" value="${safe(name)}">${whose(person)}`, button: "Connect" });
+      };
       if (request.method === "GET") {
-        const mark = query.get("id"), name = query.get("name") || "A computer";
-        if (!isMark(mark)) return html(400, "This link is not complete", "Run <code>toscanini login</code> again and open the whole link.", "/", "Open Studio");
-        return html(200, `Connect ${safe(name)}?`, `Your terminal shows <strong>${wordsOf(mark)}</strong>. If it shows something else, or you did not run <code>toscanini login</code> just now, close this page: whoever sent you here would get your flows.</p>
-<p>From the history of your tasks, only verdicts, times, tokens and names of the flow come here. Titles, links and texts stay on that computer until you turn them on there.</p><form method="post" action="/auth/link"><input type="hidden" name="id" value="${mark}"><input type="hidden" name="name" value="${safe(name)}"><button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #1a1a1a; color: #fff">Connect</button></form><p>`, "/", "Not now");
+        const mark = query.get("id");
+        if (!isMark(mark)) return html(400, "This link is not complete", "<p>Run <code>toscanini login</code> again and open the whole link.</p>", "/", "Open Studio");
+        return ask(200, mark, query.get("name"));
       }
       // A browser always says where a form comes from.
       if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
-      const form = new URLSearchParams(await readBody(request, 2000, "Too much at once")), mark = form.get("id");
+      const form = new URLSearchParams(await readBody(request, 2000, "Too much at once")), mark = form.get("id"), name = (form.get("name") ?? "").slice(0, 80), email = form.get("email");
       if (!isMark(mark)) return json(400, { error: "This link is not complete" });
-      const problem = await hub.addComputer(mark, { account: person.account, email: person.email, name: (form.get("name") ?? "").slice(0, 80), at: new Date().toISOString() }, person.born);
-      if (problem) return html(409, "This computer was not connected", problem, "/auth/computers", "See your computers");
-      return html(200, "Connected", "Go back to the terminal. Your flows, team and lessons are on their way.", "/", "Open Studio");
+      if (!email) return ask(400, mark, name);
+      if (email !== person.email) return elsewhere(email, person, "The computer was not connected.", `/auth/link?${new URLSearchParams({ id: mark, name })}`.replaceAll("&", "&amp;"));
+      const problem = await hub.addComputer(mark, { account: person.account, email: person.email, name, at: new Date().toISOString() }, person.born);
+      if (problem) return html(409, "This computer was not connected", `<p>${problem}</p>`, "/#/account", "See your computers");
+      return html(200, "Connected", "<p>Go back to the terminal. Your flows, team and lessons are on their way.</p>", "/", "Open Studio");
     },
-    /** The page of the account, with the computers of this person, where each one can be disconnected. */
-    async mine(request, person) {
-      if (request.method !== "GET") {
-        if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
-        const form = new URLSearchParams(await readBody(request, 2000, "Too much at once")), mark = form.get("id");
-        if (form.has("secret")) return makeKey(form, person);
-        if (isListed(mark) && (await hub.computer(mark, true))?.account === person.account) await hub.removeComputer(mark, person.account);
-        return { status: 303, headers: { Location: "/auth/computers" } };
+    /** What the page of the account reads and changes, for the person who is signed in. */
+    async account(request, person) {
+      const act = { GET: read, POST: makeKey, PUT: changeKey, DELETE: disconnect }[request.method];
+      if (!act) return no(405, "Not allowed");
+      try {
+        if (act === read) return json(200, await read(person));
+        // A browser always says where such a request comes from.
+        if (request.headers.origin !== origin) return no(403, "Requests from other sites are refused");
+        if (!/^application\/json\b/.test(request.headers["content-type"] ?? "")) return no(415, "Send JSON");
+        let given;
+        try { given = JSON.parse(await readBody(request, 4000, "Too much at once")); } catch (error) { return no(400, error instanceof SyntaxError ? "This is not JSON" : error.message); }
+        // The cookie is of the whole browser, and the page may still show who was there before.
+        if (typeof given?.email !== "string") return no(400, "This does not say which account it is for. Reload the page.");
+        if (given.email !== person.email) return no(409, "Another account is open in this browser now. Reload the page.");
+        return await act(given, person);
+      } catch (error) {
+        if (error.status) return no(error.status, `${error.message}.`);
+        console.error(`The account could not be read or changed: ${error.message}`);
+        return no(503, "This did not finish. Try again in a while.");
       }
-      const all = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at)), items = all.filter(({ project }) => project === undefined), keys = all.filter(({ project }) => project !== undefined);
-      const projects = await hub.projects(person.account), twice = ({ name }) => projects.filter((other) => other.name === name).length > 1;
-      const row = ({ id, at }, what, name, how) => `<form method="post" action="/auth/computers" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: .8rem 0"><span><strong>${what}</strong><br><small>${how} on ${safe(at.slice(0, 16).replace("T", " at "))} UTC, with the code ${wordsOf(id)}</small></span><input type="hidden" name="id" value="${id}"><button aria-label="Disconnect ${name}" style="font: inherit; padding: .4rem 1rem; border: 1px solid #1a1a1a; border-radius: 2rem; background: none">Disconnect</button></form>`;
-      const rows = items.map((item) => row(item, safe(item.name || "A computer"), safe(item.name || "a computer"), "Connected")).join("");
-      const made = keys.map((key) => row(key, `Only adds to the history of ${safe(key.name)}`, `the key of ${safe(key.name)}`, "Made")).join("");
-      // The secret is in the form, and counts only when the person sends it.
-      const make = !projects ? "<p>Your account did too much today, so its projects cannot be shown to make a key. Try again in a while.</p>" : projects.length ? `<form method="post" action="/auth/computers"><input type="hidden" name="secret" value="${randomBytes(32).toString("base64url")}"><label>Project<br><select name="project" style="font: inherit; padding: .4rem; margin: .4rem 0 1rem; max-width: 100%">${projects.map((project) => `<option value="${safe(project.id)}">${safe(project.name)}${twice(project) ? ` (${safe(project.id)})` : ""}</option>`).join("")}</select></label><br><button style="font: inherit; padding: .4rem 1rem; border: 1px solid #1a1a1a; border-radius: 2rem; background: none">Make a key</button></form>` : "<p>To make one, first add a project: run <code>toscanini init</code> in it, on a connected computer.</p>";
-      return html(200, "Your account", `You are signed in as ${safe(person.email)}.</p><h2 style="font-size: 1.1rem">Your computers</h2><p>${items.length ? "They keep their Studio equal to this account. A disconnected one keeps what it already has." : "None yet. Run <code>toscanini login</code> on a computer to connect it."}</p>${rows}<h2 style="font-size: 1.1rem">Keys for the cloud</h2><p>With a key, the tasks that run on a machine in the cloud go to your history by themselves. What a key added stays when you disconnect it.</p>${made}${make}<p><a href="/auth/delete">Delete your account</a></p><p>`, "/", "Open Studio");
     },
     /** The page where a person deletes their account. `close` does it, and says if everything is already gone. */
     async remove(request, person, close, out) {
-      const gone = (all) => html(200, "Your account is deleted", all ? "Everything of it on the web is gone." : "It is closed, and what is left of it is being deleted now.", out, "Sign out of WorkOS too");
+      const gone = (all) => html(200, "Your account is deleted", `<p>${all ? `Everything of ${safe(person.email, 400)} on the web is gone.` : `The account of ${safe(person.email, 400)} is closed, and what is left of it is being deleted now.`}</p>`, out, "Sign out of WorkOS too");
       // The button pressed twice, or in another window.
       if (hub.wasClosed(person.account, person.born)) return { ...gone(false), closed: true };
-      const ask = (note = "") => html(note ? 400 : 200, "Delete your account?", `Everything of ${safe(person.email)} on the web is deleted for good: flows, team, lessons and projects. Nobody can bring it back.</p>
-<p>Your computers are disconnected, and keep what they have. Your sign-in with WorkOS stays, and signing in again starts an empty account.</p>
-<form method="post" action="/auth/delete"><label>Write <strong>delete</strong> to confirm<br><input name="sure" required autocomplete="off" autocapitalize="none" style="font: inherit; padding: .5rem .8rem; margin: .4rem 0 1rem; border: 1px solid #767676; border-radius: .6rem"></label><br>${note && `<strong role="alert">${note}</strong><br><br>`}<button style="font: inherit; padding: .6rem 1.2rem; border: 0; border-radius: 2rem; background: #b3261e; color: #fff">Delete my account</button></form><p>`, "/", "Keep my account");
+      const ask = (note = "") => html(note ? 400 : 200, "Delete your account?", `<p>Everything of ${safe(person.email, 400)} on the web is deleted for good: flows, team, lessons and projects. Nobody can bring it back.</p>
+<p>Your computers are disconnected, and keep what they have. Your sign-in with WorkOS stays, and signing in again starts an empty account.</p>`, "/", "Keep my account", { to: "/auth/delete", fields: `${whose(person)}<label><span>Write <strong>delete</strong> to confirm</span><input name="sure" required autocomplete="off" autocapitalize="none"></label>${note && `<p class="problem" role="alert">${note}</p>`}`, button: "Delete my account", danger: true });
       if (request.method === "GET") return ask();
       if (request.headers.origin !== origin) return json(403, { error: "Requests from other sites are refused" });
-      const sure = new URLSearchParams(await readBody(request, 2000, "Too much at once")).get("sure") ?? "";
+      const form = new URLSearchParams(await readBody(request, 2000, "Too much at once")), sure = form.get("sure") ?? "", email = form.get("email");
+      if (!email) return ask("This page was open for too long. Look at the account above, and write the word again.");
+      if (email !== person.email) return elsewhere(email, person, "Nothing was deleted.", "/auth/delete");
       if (sure.trim().toLowerCase() !== "delete") return ask("Write the word delete first.");
       let all;
-      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "This did not finish", error.known ? `Your account was not deleted. ${error.message}` : "The server could not tell if your account was deleted. Try again in a while.", "/auth/delete", "Try again"); }
+      try { all = await close(); } catch (error) { console.error(`An account could not be deleted: ${error.message}`); return html(503, "This did not finish", `<p>${error.known ? `Your account was not deleted. ${error.message}` : "The server could not tell if your account was deleted. Try again in a while."}</p>`, "/auth/delete", "Try again"); }
       return { ...gone(all), account: person.account, closed: true };
     },
     /** What a computer asks, with its secret. */

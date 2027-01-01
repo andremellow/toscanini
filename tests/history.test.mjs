@@ -25,7 +25,7 @@ import { faultIn, markOf } from "../scripts/studio/sync.mjs";
 import { createWeb } from "../scripts/web.mjs";
 
 // The tests may run on a machine that has a key of its own.
-delete process.env.TOSCANINI_HISTORY_KEY;
+delete process.env.TOSCANINI_HISTORY_KEY; delete process.env.TOSCANINI_PROJECT;
 const temporary = (name) => realpathSync(mkdtempSync(join(tmpdir(), `toscanini-${name}-`)));
 const closing = [];
 after(() => closing.forEach((close) => close()));
@@ -161,7 +161,7 @@ test("two copies of a task that still runs both stay, so each key can write how 
     await mac.sync.now();
     for (let n = 0; n < 125; n += 1) mac.store.keepRun({ ...run, task: id(n), started: day(n) });
     await mac.sync.now();
-    for (const name of [first, second]) assert.deepEqual(await hub.add(`key-${name}`, "me", [{ kind: "run", name: id(500), date: Date.parse(day(500)), body: now("finished") }]), ["kept"], `${first} ${status} ${name}`);
+    for (const name of [first, second]) assert.deepEqual(await hub.add(`key-${name}`, "me", run.project, () => [{ kind: "run", name: id(500), date: Date.parse(day(500)), body: now("finished") }]), ["kept"], `${first} ${status} ${name}`);
     await mac.sync.now(); assert.deepEqual(allTasks(mac.store).tasks.filter(({ id: task }) => task === id(500)).map((task) => task.status), ["finished"]);
     // Now that both ended, one of them is spare and makes room.
     mac.store.keepRun({ ...run, task: id(200), started: day(200) }); assert.equal(mac.store.runs().filter(({ task }) => task === id(500)).length, 1);
@@ -1625,19 +1625,23 @@ const inGit = (root, ...args) => { const done = spawnSync("git", ["-c", "user.na
 async function online(names = ["Shop"], tls) {
   const drive = memoryDrive(), hub = createHub(drive), asked = [], store = openStore(temporary("mac")), sync = store.sync({ connect: () => ({ account: "me", exchange: (since, changes) => hub.exchange("me", since, changes) }) });
   const projects = names.map((name) => store.useProject({ path: temporary("project"), name })); await sync.now();
-  const site = { trouble: null, asked, hub, store, sync, drive }; let web;
+  const site = { trouble: null, asked, hub, store, sync, drive, names, projects }; let web;
   const front = (tls ? createSafeServer : createServer)(...(tls ? [tls] : []), (request, response) => { asked.push(`${request.method} ${request.url}`); if (site.trouble?.(request, response) !== undefined) return; web.emit("request", request, response); });
   await new Promise((done) => front.listen(0, "127.0.0.1", done));
   site.port = front.address().port; site.url = tls ? `https://studio.test:${site.port}` : `http://127.0.0.1:${site.port}`;
   web = createWeb({ url: site.url, clientId: "c", secret: "s".repeat(32), drive });
   closing.push(() => { front.closeAllConnections(); front.close(); web.close(); store.close(); });
-  site.key = async (name, letter = "k") => { const secret = letter.repeat(43), project = projects[names.indexOf(name)]; await hub.addComputer(`key-${fingerprint(secret)}`, { account: "me", email: "me@example.com", name, at: new Date().toISOString(), project: project.id, kept: "[]" }); return `${name.toLowerCase()}:${secret}`; };
+  /** A key for one of the projects, or for several. */
+  site.key = async (given, letter = "k") => { const secret = letter.repeat(43); assert.equal(await hub.addComputer(`key-${fingerprint(secret)}`, { account: "me", email: "me@example.com", name: String(given), at: new Date().toISOString(), projects: JSON.stringify([given].flat().map((name) => projects[names.indexOf(name)].id)), kept: "[]" }), ""); return secret; };
+  /** The projects of that key from now on, as the person chooses them in Account. */
+  site.mark = async (secret, ...names) => { const mark = `key-${fingerprint(secret)}`, [key] = await drive.read([`computers/${mark}`]), all = JSON.parse(JSON.stringify(projects)).filter(({ name }) => names.includes(name)); assert.ok(await hub.changeKey(mark, "me", all, JSON.parse(key.projects))); };
+  site.in = async (name) => (await site.things()).filter(({ project }) => project === projects[site.names.indexOf(name)].id);
   site.things = async (kind = "run") => (await drive.after("accounts/me/things", 0)).filter((item) => item.kind === kind && item.body !== null).map(({ id, body }) => ({ id, ...JSON.parse(body) }));
   return site;
 }
 /** A fresh machine with a checkout and an empty Studio, whose commands are real ones. */
 function machine(url, key, { origin = "https://git@github.com/acme/shop.git", env: more = {} } = {}) {
-  const home = temporary("cloud"), root = temporary("checkout"), env = { ...process.env, HTTPS_PROXY: "", https_proxy: "", NO_PROXY: "", no_proxy: "", TOSCANINI_HOME: home, TOSCANINI_URL: url, TOSCANINI_HISTORY_KEY: key, CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", ...more };
+  const home = temporary("cloud"), root = temporary("checkout"), env = { ...process.env, HTTPS_PROXY: "", https_proxy: "", NO_PROXY: "", no_proxy: "", TOSCANINI_HOME: home, TOSCANINI_URL: url, TOSCANINI_HISTORY_KEY: key, TOSCANINI_PROJECT: "", CLAUDE_CODE_SESSION_ID: "", CODEX_THREAD_ID: "", ...more };
   inGit(root, "init", "-q"); if (origin) inGit(root, "remote", "add", "origin", origin);
   mkdirSync(join(root, ".toscanini")); writeFileSync(join(root, ".toscanini", "flow.json"), JSON.stringify({ schemaVersion: 1, flow: FLOW, areas: [], types: null }));
   const cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url)), outputs = [];
@@ -1647,6 +1651,8 @@ function machine(url, key, { origin = "https://git@github.com/acme/shop.git", en
 }
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((item) => item.isFile()).map((item) => join(item.parentPath, item.name));
 const NOTE = /Note: .*/g;
+/** What a machine reads in its variables, in a folder whose name does not matter. */
+const keyOf = (value, more = {}, root = temporary("any")) => { const before = process.env.TOSCANINI_HOME; process.env.TOSCANINI_HOME = temporary("home"); try { return keyFor(root, { TOSCANINI_HISTORY_KEY: value, ...more }); } finally { if (before === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = before; } };
 
 test("a task on a new machine in the cloud reaches the account with only a key, which is written nowhere", async () => {
   const site = await online(), key = await site.key("Shop"), { root, home, task, outputs } = machine(site.url, key, { env: { CLAUDE_CODE_SESSION_ID: "cloud-1" } });
@@ -1662,7 +1668,7 @@ test("a task on a new machine in the cloud reaches the account with only a key, 
   assert.equal(site.asked.length, length, "nothing is new");
   assert.doesNotMatch(outputs.join("").replace(/^Note: Toscanini's hooks do not see/m, ""), /Note:/, "nothing to say about the key");
   assert.doesNotMatch(JSON.stringify(await site.drive.after("accounts/me/things", 0)), /Maria/);
-  const secret = key.split(":")[1], all = [...filesIn(root), ...filesIn(home)];
+  const secret = key, all = [...filesIn(root), ...filesIn(home)];
   assert.ok(all.some((file) => file.endsWith("runtime/history.json")));
   for (const text of [...outputs, ...all.map((file) => readFileSync(file, "latin1"))]) assert.ok(!text.includes(secret) && !text.includes(fingerprint(secret)));
   // The computer of the person has it too, and a folder copied from there is the same task, now with its texts.
@@ -1716,19 +1722,23 @@ test("without an answer the work goes on the same, one line says so once, and al
   assert.match(await task("next"), new RegExp(`Note: ${host.replaceAll(".", "\\.")} could not`));
 });
 
-test("a key that is cancelled, not whole or for another repository says one line, without any of it, and the task goes on", async () => {
-  const site = await online(["Shop", "Other"]), key = await site.key("Shop"), secret = key.split(":")[1], other = await site.key("Other", "o");
-  for (const [value, wanted] of [[secret, /not a whole key/], [`${key.slice(0, -3)}`, /not a whole key/], [other, /"shop"/], [`shop:${"x".repeat(43)}`, /cancelled or is not right/]]) {
-    const { task } = machine(site.url, value); await task("start", "One", "--type", "feature");
+const shopOf = (name) => `https://github.com/acme/${name}.git`;
+
+test("a key that is cancelled, not whole or not for this repository says one line, without any of it, and the task goes on", async () => {
+  const site = await online(["Shop", "Other"]), key = await site.key("Shop"), other = await site.key("Other", "o"), whole = /^Note: TOSCANINI_HISTORY_KEY is not a whole key, so what runs here does not go to your account\. Make a new one on the web, in Account, and paste its line\.$/;
+  const may = 'Note: the key in TOSCANINI_HISTORY_KEY may not add to "shop", so what runs here does not go to your account. Mark the project for this key on the web, in Account. If it has another name in Studio, say that name in TOSCANINI_PROJECT, or its id when Account shows one.';
+  for (const [value, wanted, asks] of [[`shop:${key}`, whole, false], [key.slice(0, -3), whole, false], [`${key} ${other}`, whole, false], [other, { test: (text) => text === may }, true], ["x".repeat(43), /cancelled or is not right/, true]]) {
+    const { task } = machine(site.url, value), { length } = site.asked; await task("start", "One", "--type", "feature");
     const text = await task("next"), notes = text.match(NOTE);
-    assert.equal(notes?.length, 1, text); assert.match(notes[0], wanted);
+    assert.equal(notes?.length, 1, text); assert.ok(wanted.test(notes[0]), notes[0]); assert.equal(site.asked.length > length, asks);
     assert.ok(!text.includes(value.slice(-20)) && !/\bother\b/.test(text), text);
     assert.doesNotMatch(await task("cancel", "No"), /Note:/, "not said again");
   }
   assert.equal((await site.things()).length, 0);
-  // Two keys, one line pasted whole, and the same name twice.
-  const { root, task } = machine(site.url, `shop:${"x".repeat(43)} ${other}  TOSCANINI_HISTORY_KEY=${key}`); await task("start", "One", "--type", "feature"); await task("next");
-  assert.equal((await site.things())[0].project, site.store.projects().items.find(({ name }) => name === "Shop").id);
+  // The whole line, as it is pasted.
+  for (const value of [`TOSCANINI_HISTORY_KEY=${key}`, `"TOSCANINI_HISTORY_KEY=${key}"`, `TOSCANINI_HISTORY_KEY='${key}' `, `export TOSCANINI_HISTORY_KEY=${key}`, `  export  TOSCANINI_HISTORY_KEY = "${key}"`, `"export TOSCANINI_HISTORY_KEY=${key}"`, `TOSCANINI_HISTORY_KEY =${key}`, `'${key}'`]) assert.equal(keyOf(value).secret, key);
+  const { root, task } = machine(site.url, ` TOSCANINI_HISTORY_KEY="${key}"`); await task("start", "One", "--type", "feature"); await task("next");
+  assert.equal((await site.in("Shop")).length, 1);
   // Another key in the same checkout: its tasks go again, and count once.
   const { env } = machine(site.url, await site.key("Shop", "n")), cli = fileURLToPath(new URL("../scripts/toscanini.mjs", import.meta.url));
   await new Promise((done) => spawn(process.execPath, [cli, "task", "next"], { cwd: root, env, stdio: "ignore" }).on("close", done));
@@ -1737,7 +1747,76 @@ test("a key that is cancelled, not whole or for another repository says one line
   const shop = (await site.drive.after("accounts/me/things", 0)).find(({ kind, body }) => kind === "project" && JSON.parse(body).name === "Shop");
   await site.hub.exchange("me", 0, [{ kind: "project", id: shop.id, base: shop.seq, body: null }]);
   const last = machine(site.url, key); await last.task("start", "One", "--type", "feature");
-  assert.match(await last.task("next"), /Note: the project of the key/);
+  assert.match(await last.task("next"), /Note: no project of the key in TOSCANINI_HISTORY_KEY is in your account anymore, so what runs here does not go there\./);
+});
+
+test("one key serves the projects that are marked for it, and the work of one that is marked later arrives whole", async () => {
+  const site = await online(["Shop", "api", "website"]), key = await site.key(["Shop", "api"]), [shop, api, web] = ["shop", "api", "website"].map((name) => machine(site.url, key, { origin: shopOf(name) }));
+  for (const { task } of [shop, api]) { await task("start", "One", "--type", "feature"); assert.doesNotMatch(await task("next"), /Note:/); }
+  await web.task("start", "One", "--type", "feature"); assert.match(await web.task("next"), /may not add to "website"/); await web.task("cancel", "Later");
+  await web.task("start", "Two", "--type", "feature"); assert.doesNotMatch(await web.task("next"), /Note:/, "said once");
+  const count = async () => [(await site.in("Shop")).length, (await site.in("api")).length, (await site.in("website")).length];
+  assert.deepEqual(await count(), [1, 1, 0]);
+  await site.mark(key, "Shop", "website"); assert.doesNotMatch(await web.task("next"), /Note:/); assert.deepEqual(await count(), [1, 1, 2]);
+  // The one that was taken out keeps what it has, and goes on when it is marked again.
+  await api.task("cancel", "No"); assert.deepEqual((await site.in("api")).map(({ status }) => status), ["open"]);
+  await site.mark(key, "Shop", "api"); await api.task("start", "Two", "--type", "feature"); await api.task("next");
+  assert.deepEqual((await site.in("api")).map(({ status }) => status).sort(), ["cancelled", "open"]);
+});
+
+test("TOSCANINI_PROJECT says which project it is, by its name or its id, when the repository has another name or two have one", async () => {
+  const site = await online(["Shop", "My Site", "my-site"]), key = await site.key(["Shop", "My Site", "my-site"]); let turn = 0; const go = async (origin, said) => { const { task } = machine(site.url, key, { origin: shopOf(origin), env: { TOSCANINI_PROJECT: said } }); await task("start", `Task ${turn += 1}`, "--type", "feature"); return (await task("next")).match(NOTE)?.join() ?? ""; };
+  assert.match(await go("web-shop", ""), /may not add to "web-shop"/); assert.match(await go("shop", "Nothing here"), /may not add to "nothing-here"/);
+  for (const said of ["Shop", ' "Shop" ', "shop", site.projects[0].id]) assert.equal(await go("web-shop", said), "", said);
+  assert.equal((await site.in("Shop")).length, 4);
+  assert.equal(await go("my-site", ' "" '), 'Note: two projects of the key in TOSCANINI_HISTORY_KEY are called "my-site", so what runs here does not go to your account. Put the id of one in TOSCANINI_PROJECT. Account shows it beside the name.');
+  assert.equal(await go("my-site", site.projects[2].id), ""); assert.deepEqual([(await site.in("My Site")).length, (await site.in("my-site")).length], [0, 1]);
+});
+
+test("a task whose project changes while it runs leaves the record it had as it was", async () => {
+  const site = await online(["Shop", "api"]), { env, task } = machine(site.url, await site.key(["Shop", "api"]));
+  await task("start", "One", "--type", "feature"); await task("next"); const [first] = await site.in("Shop");
+  env.TOSCANINI_PROJECT = "api"; await task("cancel", "No");
+  assert.deepEqual([await site.in("Shop"), (await site.in("api")).map(({ status }) => status)], [[first], ["cancelled"]]);
+});
+
+test("after the name of the project is corrected, what had already gone to another one goes to the right one too, once", async () => {
+  const site = await online(["Shop", "api"]), { root, env, run, task } = machine(site.url, await site.key(["Shop", "api"]), { env: { CLAUDE_CODE_SESSION_ID: "cloud-1" } }); await task("start", "One", "--type", "feature");
+  await task("done", "dev", "approve", "Fine", "--run", "dev-1"); await task("next"); await task("done", "reviewer", "approve", "Fine", "--run", "reviewer-1"); assert.match(await task("next"), /finished/);
+  const [id] = readdirSync(join(root, ".toscanini/runtime/tasks")), told = await run("history", "missed", id, "--title", "Seen", "--why", "Nobody looked"); assert.equal(told.status, 0, told.text);
+  const of = async () => Promise.all(["Shop", "api"].map(async (name, at) => [(await site.in(name)).length, (await site.things("miss")).filter(({ project }) => project === site.projects[at].id).length]));
+  assert.deepEqual(await of(), [[1, 1], [0, 0]]); const before = await site.in("Shop");
+  // The server is away right after the correction: it goes with the next command.
+  env.TOSCANINI_PROJECT = "api"; site.trouble = (request, response) => { response.writeHead(503).end(); return true; }; await task("next"); site.trouble = null; assert.deepEqual(await of(), [[1, 1], [0, 0]]);
+  await task("next"); assert.deepEqual([await of(), await site.in("Shop")], [[[1, 1], [1, 1]], before]);
+  // Nothing is new, with this name or with the one before.
+  const { length } = site.asked; await task("next"); env.TOSCANINI_PROJECT = ""; await task("next"); assert.equal(site.asked.length, length);
+  // The id of the same project is another word for it: it goes again and is there once.
+  env.TOSCANINI_PROJECT = site.projects[1].id; await task("next"); assert.deepEqual(await of(), [[1, 1], [1, 1]]);
+});
+
+test("a repository whose name has no letter from a to z is told by its name to use the id, and with the id it works", async () => {
+  const site = await online(["商店"]), key = await site.key("商店"), { env, run, task } = machine(site.url, key, { origin: shopOf("商店") }), says = (name) => `Note: the name "${name}" has no letter or number from a to z, so what runs here does not go to your account. Mark its project for this key on the web, in Account, and put the id that Account shows beside the name in TOSCANINI_PROJECT.`;
+  await task("start", "One", "--type", "feature"); assert.deepEqual((await task("next")).match(NOTE), [says("商店")]); assert.doesNotMatch(await task("next"), /Note:/, "said once"); assert.deepEqual(site.asked, []);
+  assert.match((await run("history")).text, /open {2}One/);
+  env.TOSCANINI_PROJECT = "'餐厅'"; assert.deepEqual((await task("next")).match(NOTE), [says("餐厅")]);
+  env.TOSCANINI_PROJECT = site.projects[0].id; assert.doesNotMatch(await task("next"), /Note:/); assert.equal((await site.things()).length, 1);
+});
+
+test("a repository called item adds to the project Item, and one whose name nobody can read adds to it only when told", async () => {
+  const site = await online(["Item"]), key = await site.key("Item"), [item, shop] = ["item", "商店"].map((name) => machine(site.url, key, { origin: shopOf(name) }));
+  await item.task("start", "One", "--type", "feature"); assert.doesNotMatch(await item.task("next"), /Note:/); assert.equal((await site.in("Item")).length, 1);
+  const { length } = site.asked; await shop.task("start", "Two", "--type", "feature"); assert.match(await shop.task("next"), /Note: the name "商店" has no letter/); assert.equal(site.asked.length, length, "nothing is sent");
+  shop.env.TOSCANINI_PROJECT = "Item"; assert.doesNotMatch(await shop.task("next"), /Note:/); assert.equal((await site.in("Item")).length, 2);
+});
+
+test("only Studio itself can say that a key may not add to a project", async () => {
+  const site = await online(), { task } = machine(site.url, await site.key("Shop")); await task("start", "One", "--type", "feature");
+  for (const [status, body] of [[403, "<html>Blocked"], [409, '{"error":"No"}'], [403, "null"]]) {
+    site.trouble = (request, response) => { response.writeHead(status).end(body); return true; };
+    const text = await task("next"); assert.doesNotMatch(text, /may not add|are called/); if (body.startsWith("<")) assert.match(text, /could not be reached/);
+  }
+  site.trouble = null; await task("next"); assert.equal((await site.things()).length, 1, "nothing counted as sent");
 });
 
 test("a computer that is signed in uses only its login, also with a key", async () => {
@@ -1757,8 +1836,9 @@ test("the name of a repository comes from its origin, or its main folder, or the
   for (const origin of ["https://ana@github.com/acme/My.Shop.git", "https://github.com/acme/My.Shop", "git@github.com:acme/My.Shop.git", "git@github.com:My.Shop.git", "ssh://git@host:22/acme/My.Shop/", "http://proxy@127.0.0.1:99/git/acme/My.Shop"]) assert.equal(name(origin), "my-shop", origin);
   assert.equal(repositoryName(tree), "my-shop");
   mkdirSync(join(root, "Web App")); assert.equal(repositoryName(join(root, "Web App")), "web-app");
-  const before = process.env.TOSCANINI_HOME; process.env.TOSCANINI_HOME = temporary("home");
-  try { assert.deepEqual(keyFor(root, { TOSCANINI_HISTORY_KEY: `My Shop:${"k".repeat(43)}`.replace(" ", "-") }), { name: "my-shop", secret: "k".repeat(43) }); assert.equal(keyFor(root, {}), null); } finally { if (before === undefined) delete process.env.TOSCANINI_HOME; else process.env.TOSCANINI_HOME = before; }
+  const secret = "k".repeat(43), long = `${"p".repeat(57)}-a1b2c3`;
+  assert.deepEqual([keyOf(secret, {}, root), keyOf("", {}, root)], [{ name: "my-shop", secret }, null]);
+  for (const [said, wanted] of [["Web Shop", "web-shop"], [" 'Web Shop' ", "web-shop"], ["web-shop-a1b2c3", "web-shop-a1b2c3"], [long, long], [" ", "my-shop"], ['""', "my-shop"]]) assert.equal(keyOf(secret, { TOSCANINI_PROJECT: said }, root).name, wanted, said);
 });
 
 test("the proxy of the machine is used, unless the address is one that goes direct", () => {
@@ -1890,7 +1970,7 @@ test("the command ends when the time is over, also when the name of the server o
   // looks up gets no options, so there the program itself is one that stays.
   const folder = temporary("stuck"), stuck = join(folder, "stuck.mjs"), sleeper = join(folder, "sleeper"); writeFileSync(sleeper, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
   writeFileSync(stuck, `process.execPath = ${JSON.stringify(sleeper)};\n` + 'import dns from "node:dns";\nimport { pbkdf2 } from "node:crypto";\ndns.lookup = () => { pbkdf2("a", "b", 60_000_000, 64, "sha512", () => {}); };\n');
-  const NODE_OPTIONS = `--import ${pathToFileURL(stuck)}`, key = `shop:${"k".repeat(43)}`;
+  const NODE_OPTIONS = `--import ${pathToFileURL(stuck)}`, key = "k".repeat(43);
   for (const env of [{}, { HTTPS_PROXY: "http://proxy.invalid:3128" }]) {
     const { task } = machine("https://studio.invalid", key, { env: { ...env, NODE_OPTIONS } }); await task("start", "One", "--type", "feature");
     const start = Date.now(), text = await task("next"), took = Date.now() - start;
@@ -1918,12 +1998,13 @@ test("an address that is not one, or not safe, says one line without it, and not
   assert.deepEqual(site.asked, []);
 });
 
-test("the history says why a key does not count here", async () => {
-  const site = await online(["Shop", "Other"]), other = await site.key("Other");
-  for (const [value, wanted] of [[other, /no key in TOSCANINI_HISTORY_KEY is for this repository, "shop"/], ["shop:half", /not a whole key/]]) {
-    const { run } = machine(site.url, value);
-    for (const args of [["history"], ["history", "missed", "x", "--title", "x", "--why", "y"]]) { const { status, text } = await run(...args); assert.equal(status, 1); assert.match(text, wanted); assert.ok(!text.includes(value), text); }
-  }
+test("the history of a checkout shows there with any whole key, and says when a key is not whole", async () => {
+  const site = await online(["Shop", "Other"]), other = machine(site.url, await site.key("Other")); await other.task("start", "One", "--type", "feature");
+  assert.match((await other.run("history")).text, /open {2}One/);
+  const [id] = readdirSync(join(other.root, ".toscanini/runtime/tasks")), told = await other.run("history", "missed", id, "--title", "x", "--why", "y");
+  assert.equal(told.status, 0); assert.match(told.text, /Note: the key in TOSCANINI_HISTORY_KEY may not add to "shop"/); assert.equal((await site.things("miss")).length, 0);
+  const half = machine(site.url, "shop:half");
+  for (const args of [["history"], ["history", "missed", "x", "--title", "x", "--why", "y"]]) { const { status, text } = await half.run(...args); assert.equal(status, 1); assert.match(text, /not a whole key/); assert.ok(!text.includes("half"), text); }
   const { run } = machine(site.url, ""), { text } = await run("history"); assert.match(text, /not a project in Studio/); assert.doesNotMatch(text, /KEY/);
 });
 
@@ -1943,7 +2024,7 @@ test("only the bare record leaves the machine, and what was left is not sent aga
   await task("cancel", "Maria said no");
   assert.deepEqual([heard.at(-1).runs[0].status, heard.flatMap(({ misses }) => misses).length], ["cancelled", 1]);
   assert.doesNotMatch(JSON.stringify(heard), /maria|login/i);
-  for (const { runs, misses } of heard) for (const one of [...runs, ...misses]) assert.equal(one.bare, true);
+  for (const { repository, runs, misses } of heard) { assert.equal(repository, "shop"); for (const one of [...runs, ...misses]) assert.equal(one.bare, true); }
 });
 
 test("an open task goes at most once a minute while only its time changed", async () => {
@@ -1959,10 +2040,10 @@ test("an open task goes at most once a minute while only its time changed", asyn
 });
 
 test("a task that is too long does not go and says so once, and what the machine lets through always gets in", async () => {
-  const site = await online(), [key, next] = ["k", "n"].map((letter) => `shop:${letter.repeat(43)}`), { root, env, task } = machine(site.url, key), LONG = "Note: this task is too long for a history key. Add it later on a computer: toscanini history add <folder>";
+  const site = await online(), [key, next] = ["k", "n"].map((letter) => letter.repeat(43)), { root, env, task } = machine(site.url, key), LONG = "Note: this task is too long for a history key. Add it later on a computer: toscanini history add <folder>";
   // The id of the project in the account is as long as one can be, and the machine only knows the name of the repository.
   const [{ id: before, ...project }] = await site.things("project"), long = "p".repeat(64); await site.hub.exchange("me", 0, [{ kind: "project", id: long, base: 0, body: JSON.stringify(project) }]);
-  for (const given of [key, next]) assert.equal(await site.hub.addComputer(`key-${fingerprint(given.split(":")[1])}`, { account: "me", email: "me@example.com", name: "Shop", at: new Date().toISOString(), project: long, kept: "[]" }), "");
+  for (const given of [key, next]) assert.equal(await site.hub.addComputer(`key-${fingerprint(given)}`, { account: "me", email: "me@example.com", name: "Shop", at: new Date().toISOString(), projects: JSON.stringify([long]), kept: "[]" }), "");
   await task("start", "One", "--type", "feature"); await task("done", "dev", "approve", "Fine", "--run", "dev-1"); await task("next");
   const folder = join(root, ".toscanini/runtime/tasks"), [own] = readdirSync(folder), read = () => JSON.parse(readFileSync(join(folder, own, "task.json"), "utf8")), saved = read();
   const sized = (path) => sizeOf("run", JSON.stringify({ ...bare("run", recordsIn(path, "shop").runs[0]), project: long }));

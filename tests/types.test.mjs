@@ -495,7 +495,7 @@ test("types: a search for skills says who follows one in each flow of the projec
 test("types 44: a machine in the cloud with a key and no Studio runs the flow of the type from the repository", () => {
   const here = hunting(); here.git(here.root, "add", "."); here.git(here.root, "commit", "-qm", "flows");
   const cloud = computer(), root = join(cloud.top, "shop"); cloud.git(cloud.top, "clone", "-q", here.root, root);
-  const env = { ...cloud.env, TOSCANINI_HISTORY_KEY: `shop:${"k".repeat(43)}`, TOSCANINI_URL: "http://127.0.0.1:9" };
+  const env = { ...cloud.env, TOSCANINI_HISTORY_KEY: "k".repeat(43), TOSCANINI_URL: "http://127.0.0.1:9" };
   const out = spawnSync(process.execPath, ["--import", resolve("tests/offline.mjs"), resolve("scripts/toscanini.mjs"), "task", "start", "X", "--type", "bug-fix", "--session", "a"], { cwd: root, encoding: "utf8", env });
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /^Type of work: Bug fix\. Flow: Bug hunt\.\n[\s\S]*toscanini-bug-fix--dev/);

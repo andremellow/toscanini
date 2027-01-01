@@ -99,7 +99,7 @@ export const FILE_KINDS = [
 export const fileKind = (globs: string[]) => FILE_KINDS.find((kind) => same(kind.globs, globs));
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-export const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+export const listed = (items: string[], last = "and") => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`);
 export const agentsOf = (flow: Flow) => [...flow.steps.flatMap((step) => step.agents), ...flow.bench];
 export const findAgent = (flow: Flow, id: string | null) => agentsOf(flow).find((agent) => agent.id === id);
 

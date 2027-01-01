@@ -198,7 +198,7 @@ test("a computer is connected by the person, on the web, and both Studios show t
   assert.ok(page.text.includes(shown.words) && /form-action 'self'/.test(page.headers.get("content-security-policy")));
   assert.ok(!(await call(url, "GET", `/auth/link?id=${id}&name=${encodeURIComponent('"><script>x')}`, { cookie })).text.includes("<script"));
   for (const headers of [{}, { origin: "https://other.example" }]) assert.equal((await call(url, "POST", "/auth/link", { cookie, form: { id }, ...headers })).status, 403);
-  assert.equal((await call(url, "POST", "/auth/link", { cookie, origin: url, form: { id, name: "Mac" } })).status, 200);
+  assert.equal((await call(url, "POST", "/auth/link", { cookie, origin: url, form: { id, name: "Mac", email: "me@example.com" } })).status, 200);
   assert.deepEqual(await waiting, { account: "user_1", email: "me@example.com" });
   if (process.platform !== "win32") assert.equal(statSync(join(home, "account.json")).mode & 0o777, 0o600);
 

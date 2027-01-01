@@ -46,6 +46,14 @@ export type Suggestion = { id: string; project: string; task: string; /** The ty
 /** What the person chose: to use it in one project, or everywhere with no `project`, to discard it, or to put it back. */
 export type Decision = { action: "use"; text: string; project: string } | { action: "discard" | "back" };
 export type AgentOver = { name: string; face: string; color: string; ran: number; unseen?: number; rejected: number; missed: number; took: number; tokens: number; counted: number };
+/** `twin`: another project has the same name, so its id is shown too. */
+export type AccountProject = { id: string; name: string; twin: boolean };
+/** A key for machines in the cloud. `projects` has the ids, also of projects that are gone. `name` is only for when the projects cannot be read. */
+export type CloudKey = { id: string; name: string; at: string; code: string; projects: string[] };
+/** What is connected to the account of the web. `projects` is null when its reads of the day are used up. */
+export type AccountPage = { email: string; computers: Omit<CloudKey, "projects">[]; keys: CloudKey[]; projects: AccountProject[] | null };
+/** `line` has the secret, which no other answer has. */
+export type NewKey = { key: CloudKey; line: string; host: string };
 export type Incoming = { flow: Flow; scripts: string[] };
 
 /** Studio answered, and the answer is no. Without one of these, nobody knows if what was asked was done. */
@@ -54,6 +62,10 @@ export class Refused extends Error { constructor(message: string, readonly statu
 /** Called with the number the state had before a save of this page, and the one it has now. */
 export const saves = { heard: (_before: number, _now: number) => {} };
 
+let leftAt = 0;
+/** Signs in and comes back to Account. Two at the same time would take each other's place, and neither would end well. */
+function signInAgain() { if (Date.now() - leftAt < 5000) return; leftAt = Date.now(); location.assign("/auth/computers"); }
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -61,10 +73,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   } catch {
     throw new Error(location.protocol === "https:" ? "Studio could not be reached. Check your connection." : "Studio is not running anymore. Start it again with toscanini studio.");
   }
-  const result = await response.json().catch(() => ({ error: "Studio gave an answer this page does not understand" }));
-  // The address of the page goes to the login when nobody is signed in.
-  if (response.status === 401 && path === "/api/state") location.reload();
+  const unread = "Studio gave an answer this page does not understand", result = await response.json().catch(() => ({ error: unread, cut: true }));
+  // The address of the page goes to the login when nobody is signed in. It forgets where the person was, and Account has an address that does not.
+  if (response.status === 401 && method === "GET" && (path === "/api/account" || (path === "/api/state" && location.hash.split("/")[1] === "account"))) signInAgain();
+  else if (response.status === 401 && path === "/api/state") location.reload();
   if (!response.ok) throw new Refused(result.error, response.status);
+  // It was done, and what came of it got lost on the way.
+  if (result?.cut) throw new Error(unread);
   const [before, now] = (response.headers.get("Toscanini-Changed") ?? "").split(" ").map(Number);
   if (now) saves.heard(before, now);
   return result as T;
@@ -75,6 +90,12 @@ export const api = {
   /** What is new, up to a number of the account. Without it, whatever there is. */
   news: (seq?: number) => call<Sync>("GET", `/api/news${seq === undefined ? "" : `?seq=${seq}`}`),
   pass: () => call<{ pass: Pass | null }>("GET", "/api/listen"),
+  account: () => call<AccountPage>("GET", "/api/account"),
+  /** Each change says whose page it comes from: another account may be signed in meanwhile, in another window. */
+  makeKey: (email: string, { secret, projects }: { secret: string; projects: string[] }) => call<NewKey>("POST", "/api/account", { email, secret, projects }),
+  /** `was` is what this page had, as it came. */
+  changeKey: (email: string, id: string, projects: string[], was: string[]) => call<CloudKey>("PUT", "/api/account", { email, id, projects, was }),
+  disconnect: (email: string, id: string) => call("DELETE", "/api/account", { email, id }),
   activity: () => call<Activity>("GET", "/api/activity"),
   history: () => call<{ tasks: PastTask[]; misses: Miss[]; shared: number; suggestions: Suggestion[] }>("GET", "/api/history"),
   eval: (project: string) => call<{ tasks: number; agents: AgentOver[] }>("GET", `/api/eval?project=${encodeURIComponent(project)}`),

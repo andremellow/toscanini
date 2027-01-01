@@ -20,7 +20,7 @@ import { history } from "../scripts/studio/history.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
 
 // The tests may run on a machine that has a key of its own.
-delete process.env.TOSCANINI_HISTORY_KEY;
+delete process.env.TOSCANINI_HISTORY_KEY; delete process.env.TOSCANINI_PROJECT;
 const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 const read = (...path) => readFileSync(join(...path), "utf8");
 const noTerminal = process.platform === "win32" ? "needs a Unix terminal" : spawnSync("python3", ["-c", "import pty"]).status !== 0 ? "needs python3" : false;

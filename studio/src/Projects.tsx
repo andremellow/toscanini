@@ -47,7 +47,7 @@ export function Projects({ state, settle, reload, onProject }: { state: State; s
       <ul className="projects">{state.projects.map((project) => <Row key={project.id} state={state} project={project} now={activity[project.id]} settle={settle} reload={async () => { await reload(); setLooks((now) => now + 1); }} onProject={onProject} />)}</ul>
       {found.length > 0 && <section className="well found"><h3>Toscanini is installed here too</h3><p className="quiet">Bring them in to choose their flow. Nothing changes in the folder.</p>
         <ul>{found.map((folder) => <li key={folder.path}><span><strong>{folder.name}</strong> <span className="quiet path">{folder.path}</span></span><button type="button" className="outline" disabled={busy} aria-label={`Bring in ${folder.name}`} onClick={() => bring(folder)}>Bring in</button></li>)}</ul></section>}
-      {state.web && state.sync.kept && <p className="quiet foot-note"><a href="/auth/computers">Your computers</a> that are connected to this account.</p>}
+      {state.web && state.sync.kept && <p className="quiet foot-note"><a href="#/account">Your computers</a> that are connected to this account.</p>}
       {!state.web && <p className="quiet foot-note">Studio keeps everything in {state.folder}, on this computer{state.sync.on ? <>, and the same in the account of {state.sync.email}: <a href={state.sync.address}>{state.sync.address?.replace("https://", "")}</a></> : <>. To use it on the web too, run <code>toscanini login</code></>}.</p>}
     </main>
   );

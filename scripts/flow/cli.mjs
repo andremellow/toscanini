@@ -445,7 +445,7 @@ toscanini history texts on|off [--project NAME]  whether titles, links and what 
 
 Studio shows it all in History. Your account gets verdicts, times, tokens and how many problems got through. Titles, links and texts stay on this computer until a person turns them on.
 
-A machine in the cloud needs no login: with TOSCANINI_HISTORY_KEY, a key that a person makes on the web, in Account, its tasks go to that history by themselves, without titles, links or texts.`;
+A machine in the cloud needs no login: with TOSCANINI_HISTORY_KEY, a key that a person makes on the web, in Account, for the projects they choose, its tasks go to that history by themselves, without titles, links or texts. The project is the one with the name of the repository, or the name or id in TOSCANINI_PROJECT.`;
 /** The project with this name or id, or without one the project of this folder. It never guesses. */
 function projectCalled(store, name) {
   const root = projectRoot("."), projects = store.projects().items, wanted = name?.toLowerCase();
@@ -467,7 +467,7 @@ export async function historyCommand(args) {
     collect(store);
     // What ran on another computer counts too, and so does a project from there. Without a connection, what is here has to do.
     await syncNow(store);
-    // A machine in the cloud has the key of the project, and a Studio that does not know it. There the records in this folder are the history.
+    // A machine in the cloud has a key, and a Studio that does not know it. There the records in this folder are the history.
     const root = projectRoot("."), asked = values.project || undefined, unknown = root && !asked && !studioProject(store, root);
     const key = root && !asked && ["list", "missed"].includes(action) ? keyFor(root) : null, away = unknown && key?.name ? toldHere(root, key.name) : null;
     if (unknown && key?.wrong) throw new Error(`This folder is not a project in Studio, and with a key it would not need to be: ${key.wrong}`);

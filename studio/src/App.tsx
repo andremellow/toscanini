@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Account } from "./Account";
 import { AddAgent } from "./AddAgent";
 import { AgentPanel } from "./AgentPanel";
 import { api, Refused, saves, type Decision, type State } from "./api";
 import { Canvas } from "./Canvas";
+import { useKeyMaker } from "./CloudKeys";
 import { Column } from "./Column";
 import { ApplyDialog, Leaving, BlocksDialog, PublishDialog, ValidateDialog } from "./FlowDialogs";
 import { Flows, FlowSettings, Tech } from "./Flows";
@@ -16,11 +18,11 @@ import { StepPanel } from "./StepPanel";
 import { TypeDialog } from "./TypeDialog";
 import { Face, Icon, messageOf, SaveState, usePhone, type Saving } from "./ui";
 
-/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills/<skill>, #/flow/<id>, #/project/<id>, #/project/<id>/<flow of some types>, #/history/<project>/<task> */
-type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history"; id: string; /** What comes after the id. */ task: string };
+/** What is on screen, kept in the address so reload and Back work: #/projects, #/flows, #/team/<id>, #/skills/<skill>, #/flow/<id>, #/project/<id>, #/project/<id>/<flow of some types>, #/history/<project>/<task>, #/account on the web */
+type Route = { page: "projects" | "flows" | "team" | "skills" | "flow" | "project" | "history" | "account"; id: string; /** What comes after the id. */ task: string };
 function readRoute(): Route {
   const [, page, id = "", task = ""] = location.hash.split("/");
-  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" || page === "history" ? { page, id, task } : { page: "projects", id: "", task: "" };
+  return page === "flow" || page === "project" || page === "flows" || page === "team" || page === "skills" || page === "history" || page === "account" ? { page, id, task } : { page: "projects", id: "", task: "" };
 }
 /** A made-up task to try the flow with. Its parts are independent: a new screen can come with a database change. */
 type Sample = { type: string; technology: string; changes: string[] };
@@ -44,6 +46,7 @@ export function App() {
   const [auto, setAutoState] = useState(() => localStorage.getItem(AUTO) !== "off");
   const autoNow = useRef(auto);
   const [version, setVersion] = useState(0); // a new number forgets the undo steps
+  const maker = useKeyMaker();
   const latest = useRef<State | null>(null);
   const queue = useRef({ dirty: new Set<string>(), sending: "", busy: false, timer: 0, halted: false, unsure: new Map<string, Item>() });
   const touched = useRef(createTouched());
@@ -193,20 +196,25 @@ export function App() {
   const setAuto = (on: boolean) => { autoNow.current = on; setAutoState(on); localStorage.setItem(AUTO, on ? "on" : "off"); if (on && queue.current.dirty.size) saveNow(); };
   const saving: Saving = { status, auto, setAuto, save: saveNow, discard };
 
+  const top = (tab: string, web: boolean) => (
+    <header className="top">
+      <strong className="brand">Toscanini</strong>
+      <nav aria-label="Main">
+        {(["projects", "flows", "history", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
+      </nav>
+      {/* Nothing of the account is saved on its own, so only what is still on its way shows there. */}
+      {tab === "account" && (!status || status === "saved") ? <span className="space" /> : <SaveState saving={saving} full />}
+      {web && <a className="pill" href="#/account" aria-current={tab === "account" ? "page" : undefined}>Account</a>}
+    </header>
+  );
+  if (!state && problem && route.page === "account") return <>{top("account", true)}<Account maker={maker} /></>;
   if (!state) return <main className="page">{problem ? <><h1>Studio could not open</h1><p className="problem">{problem}</p><button className="solid" onClick={load}>Try again</button></> : <p className="quiet">Opening…</p>}</main>;
   const { project, flow } = opened({ ...route, place: route.task }, state.flows, state.projects);
-  const onFlow = route.page === "flow" || !!project, tab = project ? "projects" : onFlow ? "flows" : route.page === "project" ? "projects" : route.page;
+  const onFlow = route.page === "flow" || !!project, tab = project ? "projects" : onFlow ? "flows" : route.page === "project" || (route.page === "account" && !state.web) ? "projects" : route.page;
   const go = (hash: string) => { location.hash = hash; };
   return (
     <>
-      <header className="top">
-        <strong className="brand">Toscanini</strong>
-        <nav aria-label="Main">
-          {(["projects", "flows", "history", "team", "skills"] as const).map((page) => <a key={page} className="pill" href={`#/${page}`} aria-current={tab === page ? "page" : undefined}>{{ projects: "Projects", flows: "Flows", history: "History", team: "Team", skills: "Skills" }[page]}</a>)}
-        </nav>
-        <SaveState saving={saving} full />
-        {state.web && <><a className="link" href="/auth/computers">Account</a><a className="link" href="/auth/logout">Sign out</a></>}
-      </header>
+      {top(tab, state.web)}
       {state.web && !state.sync.kept && <div className="bar"><span>This is a trial. What you change here is not kept yet, and does not reach your computer.</span></div>}
       {!state.web && state.sync.problem && <div className="bar"><span>Not synced with the web: {state.sync.problem}. Everything is safe on this computer.</span></div>}
       <TextsNotice state={state} choose={tellTexts} />
@@ -214,7 +222,7 @@ export function App() {
       {state.kept.map((item) => <div key={item.id} className="bar" role="status"><span>{item.name} was changed here on {new Date(item.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}, and somewhere else at the same time. The other version is in use now.</span><button type="button" className="outline" onClick={() => choose(item.id, true)}>Use the one from here</button><button type="button" className="outline" onClick={() => choose(item.id, false)}>Keep the other one</button></div>)}
       {state.problems.map((item) => <div key={item.name} className="bar bad"><span>{item.name} could not be opened: {item.message}.{state.folder && ` The file is still in ${state.folder}.`}</span></div>)}
       {onFlow && flow ? <FlowPage key={`${project?.id ?? ""}/${flow.id}`} version={version} team={team} saving={saving} state={state} flow={flow} project={project} onFlow={saveFlow} onView={saveView} onType={(id, type) => editProject(id, (now) => turnOn(now, type))} reload={load} go={go} />
-        : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} decide={decide} /> : <Projects state={state} settle={settle} reload={load} onProject={editProject} />}
+        : route.page === "flows" ? <Flows state={state} settle={settle} reload={load} go={go} /> : route.page === "team" ? <Team state={state} id={route.id} team={team} saving={saving} onFlow={saveFlow} go={go} /> : route.page === "skills" ? <Skills state={state} id={route.id} go={go} /> : route.page === "history" ? <History state={state} project={route.id} task={route.task} go={go} reload={load} decide={decide} /> : tab === "account" ? <Account maker={maker} /> : <Projects state={state} settle={settle} reload={load} onProject={editProject} />}
     </>
   );
 }
