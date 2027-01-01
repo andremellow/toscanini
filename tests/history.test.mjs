@@ -1804,6 +1804,13 @@ test("a repository whose name has no letter from a to z is told by its name to u
   env.TOSCANINI_PROJECT = site.projects[0].id; assert.doesNotMatch(await task("next"), /Note:/); assert.equal((await site.things()).length, 1);
 });
 
+test("a repository called item adds to the project Item, and one whose name nobody can read adds to it only when told", async () => {
+  const site = await online(["Item"]), key = await site.key("Item"), [item, shop] = ["item", "商店"].map((name) => machine(site.url, key, { origin: shopOf(name) }));
+  await item.task("start", "One", "--type", "feature"); assert.doesNotMatch(await item.task("next"), /Note:/); assert.equal((await site.in("Item")).length, 1);
+  const { length } = site.asked; await shop.task("start", "Two", "--type", "feature"); assert.match(await shop.task("next"), /Note: the name "商店" has no letter/); assert.equal(site.asked.length, length, "nothing is sent");
+  shop.env.TOSCANINI_PROJECT = "Item"; assert.doesNotMatch(await shop.task("next"), /Note:/); assert.equal((await site.in("Item")).length, 2);
+});
+
 test("only Studio itself can say that a key may not add to a project", async () => {
   const site = await online(), { task } = machine(site.url, await site.key("Shop")); await task("start", "One", "--type", "feature");
   for (const [status, body] of [[403, "<html>Blocked"], [409, '{"error":"No"}'], [403, "null"]]) {
