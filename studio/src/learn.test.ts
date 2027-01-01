@@ -5,7 +5,11 @@ import starter from "../data/default-flow.json";
 import type { Decision, PastTask, PastTaskDetail, State, Suggestion, Visit } from "./api";
 import { applyChanges, asMember, clashes, diff, dressProject, findAgent, follow, patchAgent, removeAgent, type Flow, type Member, type Project, type SavedFlow } from "./model";
 
-vi.stubGlobal("matchMedia", () => ({ matches: false }));
+const kept = new Map<string, string>();
+/** What every test finds of a browser. A test that adds to it gives it back as it was. */
+const browser = () => { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } }); };
+browser();
+vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false }));
 /** There is no browser here. `given` is what the server would have answered, for the states that start as null or as an empty list, in their
     order. `play` keeps the state of one component between its drawings, so a test can press its buttons. `due` has the effects of the last
     drawing that must run, and `asked` counts how often the component asked to be drawn again. */
@@ -31,8 +35,8 @@ vi.mock("react", async (original) => {
   };
 });
 const { createLook, decided, decideInOrder, Learn, learner, One, ToDecide, whatToLearn } = await import("./Learn");
-const { History, Row } = await import("./History");
-beforeEach(() => { Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [], due: [], asked: 0 }); });
+const { History, Nameless, Opened, Row, Texts } = await import("./History");
+beforeEach(() => { kept.clear(); browser(); Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [], due: [], asked: 0 }); });
 
 const flow = starter as unknown as Flow, NONE = { agents: {}, added: [] };
 const visit = (verdict: "approve" | "reject"): Visit => ({ step: "review", state: "passed", worked: 0, waited: 0, out: [], answers: [], agents: [{ id: "code-review", verdict, accepted: false, seen: true, text: "", took: 0 }] });
@@ -114,6 +118,7 @@ describe("what to learn from a task", () => {
     const draw = (all: Suggestion[], more = state()) => text(renderToStaticMarkup(createElement(Learn, { state: more, onDecide, detail: detail(), all })));
     expect(draw([item("a")])).toBe(" What to learn Code review Lesson a What happened: It happened Code review is not in your team yet, and joins it if you accept. It works as before, and remembers this. Only this project Everywhere Edit Discard ");
     expect(draw([item("a", { state: "discarded" })])).toBe(" What to learn Code review discarded Lesson a What happened: It happened Put back ");
+    expect(renderToStaticMarkup(createElement(Learn, { state: state(), onDecide, detail: detail(), all: [item("a", { why: "**Nobody** read `a.ts`" })] }))).toContain("What happened: <strong>Nobody</strong> read <code>a.ts</code></p>");
     expect(draw([item("a", { state: "used", used: "Said better" })])).toMatch(/forgotten since Said better/);
     expect(draw([item("a", { state: "used", used: "x", now: { text: "As it is now", project: "", works: true } })])).toMatch(/in use: wherever this teammate works As it is now/);
     const gone = renderToStaticMarkup(createElement(Learn, { state: state({ projects: [project({ base: removeAgent(flow, "code-review") })] }), onDecide, detail: detail(), all: [item("a")] }));
@@ -272,7 +277,7 @@ describe("what runs now, in History", () => {
   const draw = (tasks: PastTask[], web = false) => { Object.assign(given, { nulls: [tasks], lists: [] }); return renderToStaticMarkup(createElement(History, props("eval", web))); };
   const headings = (html: string) => [...html.matchAll(/<h2 id="(\w+)">([^<]+)<\/h2><ul aria-labelledby="(\w+)">(.*?)<\/ul>/g)].map(([, id, words, by, list]) => [id, words, by, [...list.matchAll(/data-task="([^"]+)"/g)].map(([, task]) => task)]);
   beforeEach(() => { vi.useFakeTimers({ now: at }); });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); });
+  afterEach(() => { vi.useRealTimers(); });
 
   it("has its own list over the others, and each task is only in one of them", () => {
     expect(headings(draw([over, login, search]))).toEqual([["running", "Running now", "running", ["shop.search", "shop.login"]], ["earlier", "Earlier", "earlier", ["shop.over"]]]);
@@ -330,6 +335,50 @@ describe("what runs now, in History", () => {
     expect(await focused(() => {})).toEqual([]);
     expect(await focused((page, aside) => { aside.onBlur(); page.activeElement = page.body; })).toEqual([]);
     expect(await focused((page, aside) => { aside.onFocus({ target: { dataset: {} } }); page.activeElement = page.body; })).toEqual([]);
+  });
+  it("says above the list, and before what runs, how many of the chosen project came without a name", () => {
+    const bare = (id: string, project = "shop", more: Partial<PastTask> = {}) => ({ ...over, id, project, bare: true, ...more }), some = [bare("a"), bare("b", "shop", { ...login, id: "b", bare: true }), bare("c", "blog"), over];
+    const page = (chosen: string, tasks: PastTask[] = some, web = true) => { Object.assign(given, { nulls: [tasks], lists: [] }); return renderToStaticMarkup(createElement(History, { ...props("eval", web), project: chosen, state: state({ web, projects: [project(), project({ id: "blog", name: "Blog" })], sync: { on: true, email: "me@example.com", changed: 0, problem: "", retry: false } }) })); };
+    const shop = page("shop"), all = page("all");
+    expect(shop).toMatch(/<h3>2 tasks came without their name<\/h3>.*Choose <strong>Shop<\/strong>.*Running now/); expect(all).toMatch(/<h3>3 tasks came without their name<\/h3>.*Choose the project\..*Running now/);
+    expect(page("blog")).toContain("<h3>1 task came without its name</h3>");
+    // The line about the texts says the same, so it is there only when every task has its name. On a computer it has the switch, and stays.
+    const LINE = "Texts are not in your account"; for (const html of [shop, all, page("blog")]) expect(html).not.toContain(LINE);
+    const named = page("shop", [over, bare("c", "blog")]); expect(named).toContain(LINE); expect(named).not.toContain("without its name"); expect(page("shop", some, false)).toMatch(/2 tasks came without their name.*role="switch"/);
+  });
+  it("sends the keyboard to the box about names when the texts leave the web, and never on a computer", async () => {
+    const after = async (web: boolean, lost: boolean) => {
+      Object.assign(play, { at: 0, kept: [], due: [] });
+      const one = live([{ ...over, bare: true }], "eval", web), { main, parts } = await one.start(), found: string[] = [];
+      expect(parts.some(({ type }) => type === Nameless)).toBe(true);
+      main.ref.current = { querySelector: (which: string) => ({ focus: () => found.push(which) }) }; one.page.activeElement = lost ? one.page.body : {};
+      const done = parts.find(({ type }) => type === Texts)!.props.done(); await vi.advanceTimersByTimeAsync(100); await done; await vi.advanceTimersByTimeAsync(100); return found;
+    };
+    expect(await after(true, true)).toEqual([".away summary"]); expect(await after(true, false)).toEqual([]);
+    // Safari gives no keyboard to a switch that is clicked, so there it is nowhere, and it must stay so.
+    expect(await after(false, true)).toEqual([]);
+  });
+  it("draws the whole flow when it is opened, goes to the part that is lit, and keeps it open", () => {
+    vi.stubGlobal("innerHeight", 1000);
+    const given = { detail: detail({ visits: [visit("reject")] }), state: { projects: [], flows: [] }, misses: [], live: false }, went: unknown[] = [], at = (left: number, right: number) => ({ getBoundingClientRect: () => ({ left, right, width: right - left, height: 300 }) });
+    const redraw = () => {
+      const parts: { type: unknown; props: Record<string, any> }[] = [], walk = (node: ReactNode) => { if (Array.isArray(node)) node.forEach(walk); else if (isValidElement<Record<string, any>>(node)) { parts.push(node); walk(node.props.children); } };
+      play.on = true; play.at = 0; try { walk(Opened(given)); } finally { play.on = false; }
+      const drawing = parts.find(({ props }) => props.className === "drawing over")?.props;
+      // The window shows 0 to 500, and what is lit is from 900 to 1,100.
+      if (drawing) drawing.ref.current = { ...at(0, 500), offsetWidth: 500, scrollLeft: 0, querySelectorAll: () => [at(900, 1000), at(1000, 1100)], scrollTo: (to: unknown) => went.push(to) };
+      for (const run of play.due.splice(0)) run();
+      return { drawing, fold: parts.find(({ props }) => props.className === "whole-flow")!.props, pick: parts.find(({ props }) => props.onPick)!.props };
+    };
+    const box = (open: boolean) => ({ currentTarget: { open, ...at(0, 500), scrollIntoView() {} } }), first = redraw();
+    expect([first.drawing, first.fold.open, went]).toEqual([undefined, false, []]);
+    first.fold.onToggle(box(true)); const second = redraw();
+    expect([!!second.drawing, second.fold.open, went]).toEqual([true, true, [{ left: 750, behavior: "smooth" }]]);
+    // Another drawing of the same page moves nothing.
+    redraw(); expect(went).toHaveLength(1);
+    Object.assign(play, { at: 0, kept: [], due: [] }); expect(redraw().fold.open).toBe(true);
+    redraw().fold.onToggle(box(false)); expect(redraw().drawing).toBeUndefined();
+    Object.assign(play, { at: 0, kept: [], due: [] }); expect(redraw().fold.open).toBe(false);
   });
   it("goes to what was opened when it is under the list, and stays when it is beside it", async () => {
     const one = live([over, login], "eval"), { main, rows, parts } = await one.start(), scrolled: unknown[] = [];

@@ -6,9 +6,11 @@ import type { Miss, PastTask, PastTaskDetail, State, Visit } from "./api";
 import { findAgent, type Flow, type Project } from "./model";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
+const kept = new Map<string, string>(), storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
+vi.stubGlobal("localStorage", storage);
 // Without a browser there is no screen to measure.
 vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false }));
-const { apart, ByAgent, Card, Elsewhere, Empty, Facts, findTask, FlowName, heightOf, History, long, noProof, Opened, outcome, placeVisits, placeName, ranIn, Row, Said, sameWords, short, standing, stops, Texts, TextsNotice, Through, titleOf, whatRan, Who, whoRan } = await import("./History");
+const { apart, ByAgent, Card, Elsewhere, Empty, Facts, findTask, FlowName, heightOf, History, long, Nameless, noProof, Opened, outcome, placeVisits, placeName, ranIn, Row, Said, sameWords, short, standing, stops, Texts, TextsNotice, Through, titleOf, whatRan, Who, whoRan } = await import("./History");
 
 const { Canvas } = await import("./Canvas");
 
@@ -184,7 +186,7 @@ describe("the way a task took", () => {
         const parts = partsOf(() => Opened({ detail, state: { projects: [], flows: [] }, misses: [], live: false })), scrolled: unknown[] = [];
         parts.find(({ props }) => props.className === "chosen-words")!.props.ref.current = { getBoundingClientRect: () => ({ height }), scrollIntoView: (how: unknown) => scrolled.push(how) };
         act(parts.find(({ props }) => props.onPick)!.props); vi.runAllTimers(); return scrolled;
-      } finally { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); }
+      } finally { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); }
     };
     expect(click(300)).toEqual([{ behavior: "smooth", block: "nearest" }]); expect(click(300, true)).toEqual([{ behavior: "auto", block: "nearest" }]);
     // Longer than the window: its title is what is seen first.
@@ -193,6 +195,38 @@ describe("the way a task took", () => {
     // The page moves under a still mouse, and the step that stops there must not light in place of the clicked one.
     const card = partsOf(() => Card({ flow, visits: again, at: 0, finished: true, shown: 2, picked: 2, onOver: nothing, onPick: nothing })).find(({ type }) => type === "button")!.props;
     expect([card.onMouseEnter, typeof card.onMouseMove]).toEqual([undefined, "function"]);
+  });
+  it("keeps the drawing of the flow closed under the words, and remembers what was chosen", () => {
+    kept.clear(); vi.stubGlobal("innerHeight", 1000);
+    const detail = { id: "a", project: "shop", title: "Task", type: "Bug fix", status: "finished", started: "2026-12-28T16:15:33.000Z", finished: "2026-12-28T17:15:33.000Z", reason: "", notes: [], links: [], flow, visits: again } as unknown as PastTaskDetail, given = { detail, state: { projects: [], flows: [] }, misses: [], live: false };
+    const page = () => renderToStaticMarkup(createElement(Opened, given)), fold = () => partsOf(() => Opened(given)).find(({ props }) => props.className === "whole-flow")!.props;
+    expect(page()).toMatch(/class="chosen-words".*<details class="whole-flow"><summary><strong>The whole flow<\/strong>.*<\/summary><\/details><div class="who-ran"/); expect(page()).not.toContain('class="drawing over"');
+    const scrolled: unknown[] = [], box = (open: boolean) => ({ currentTarget: { open, getBoundingClientRect: () => ({ height: 400 }), scrollIntoView: (how: unknown) => scrolled.push(how) } });
+    vi.useFakeTimers();
+    try {
+      fold().onToggle(box(true)); vi.runAllTimers(); expect(scrolled).toEqual([{ behavior: "smooth", block: "nearest" }]);
+      expect(page()).toMatch(/<details class="whole-flow" open="">.*class="drawing over"/);
+      // The browser tells of one that arrives open too, and the page stays where it is.
+      fold().onToggle(box(true)); vi.runAllTimers(); expect(scrolled).toHaveLength(1);
+      fold().onToggle(box(false)); vi.runAllTimers(); expect(scrolled).toHaveLength(1); expect(page()).not.toContain('class="drawing over"');
+    } finally { vi.useRealTimers(); kept.clear(); }
+    expect(renderToStaticMarkup(createElement(Opened, { ...given, detail: { ...detail, visits: [] } }))).not.toContain("whole-flow");
+  });
+  it("shows the Markdown of what agents wrote, also of an approval, and leaves the words of the person as they are", () => {
+    const text = "**[P2] Title**\n- one", back = again[2], html = renderToStaticMarkup(createElement(Said, { flow, visit: { ...back, agents: back.agents.map((agent, at) => ({ ...agent, text: `${text} ${at}` })), answers: [{ go: "on", words: text, heard: true }] as Visit["answers"] }, title: "" }));
+    expect(html.match(/<div class="wrote"><p><b class="level">P2<\/b> <strong>Title<\/strong><\/p><ul><li><p>one \d<\/p><\/li><\/ul><\/div>/g)).toHaveLength(2);
+    expect(html).toContain(`<blockquote><strong>You</strong> ${text}</blockquote>`);
+    const miss = { id: "1", run: "r", project: "shop", task: "Totals", title: "Problem", level: "P2", by: "", link: "", at: "2026-12-28T16:15:33.000Z", why: "**Nobody** looked", agents: [{ id: "x", name: "QA", why: "saw `a.ts` only" }], learned: [] } as Miss;
+    expect(renderToStaticMarkup(createElement(Through, { miss, look: () => undefined }))).toMatch(/<p><strong>Nobody<\/strong> looked<\/p>.*<strong>QA<\/strong> saw <code>a\.ts<\/code> only/);
+    const asks = visit("plan", "waiting", [["designer", ""]]); asks.agents[0].why = "asked to go on without it: **No** `opus` here";
+    expect(renderToStaticMarkup(createElement(Said, { flow, visit: asks, title: "" }))).toContain("<p>The reason given: <strong>No</strong> <code>opus</code> here</p>");
+  });
+  it("keeps a text in sight when it is closed from its name, stuck at the top, and moves nothing in other cases", () => {
+    const moved: unknown[] = [], name = partsOf(() => Said({ flow, visit: { ...again[2], agents: again[2].agents.map((agent) => ({ ...agent, text: "Words" })) }, title: "" })).find(({ type }) => type === "summary")!;
+    const click = (open: boolean, top: number, nameTop: number) => name.props.onClick({ currentTarget: { getBoundingClientRect: () => ({ top: nameTop }), parentElement: { open, getBoundingClientRect: () => ({ top }), scrollIntoView: (how: unknown) => moved.push(how) } } });
+    click(true, 300, 301); click(true, 57, 58); click(false, 300, 301); click(false, -40, -39); expect(moved).toEqual([]);
+    // Under the bar, far above, and on a phone, where the bar goes away.
+    click(true, 30, 57); click(true, -900, 57); click(true, -5, 0); expect(moved).toEqual(Array(3).fill({ block: "start" }));
   });
   it("writes a time in few words", () => {
     expect([4_000, 59_900, 60_000, 3_600_000, 5_400_000, 200_000_000].map(long)).toEqual(["4 s", "1 min", "1 min", "1 h", "1 h 30 min", "2 days"]);
@@ -364,6 +398,10 @@ describe("whether the texts go", () => {
     expect(texts({ ...here, sync: { ...sync, on: false } })).toContain("Titles, links and texts stay here until you say so."); expect(texts(web)).toContain("Titles, links and texts stay there until you turn them on");
     expect(texts(web, 2)).toContain("Take the texts out of my account"); expect(texts(web)).not.toContain("button"); expect(texts(web, 2)).not.toContain("checkbox"); expect(texts(here, 2)).not.toContain("Take the texts");
   });
+  it("leaves the place to the box about names, on the web when no text is there", () => {
+    const at = (state: typeof here | typeof web, shared: number, nameless: number) => renderToStaticMarkup(createElement(Texts, { state: { ...state, projects }, project: "", shared, nameless, done: async () => {} }));
+    expect(at(web, 0, 3)).toBe(""); expect(at(web, 0, 0)).toContain("Texts are not in your account"); expect(at(web, 2, 3)).toContain("Take the texts out of my account"); expect(at(here, 0, 3)).toContain("checkbox");
+  });
   it("is for the project chosen above it, or for all", () => {
     const all = "Send titles, links and texts of all projects too", of = (more: object, project?: string) => { const { says, on, label } = choice(more, project); return [says, on, label]; };
     expect(of({ texts: true })).toEqual(["Texts go to your account", true, all]);
@@ -391,11 +429,13 @@ describe("whether the texts go", () => {
       expect(await click("shop", true)).toEqual([["PUT", "/api/texts", { on: true, project: "shop" }]]); expect(await click("shop", false, here, { textsOf: ["shop"] })).toEqual([["PUT", "/api/texts", { on: false, project: "shop" }]]);
       expect(await click("", true)).toEqual([["PUT", "/api/texts", { on: true }]]); expect(await click("", false, here, { texts: true })).toEqual([["PUT", "/api/texts", { on: false }]]);
       expect(await click("shop", false, web)).toEqual([["PUT", "/api/texts", { on: false }]]);
-    } finally { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); }
+    } finally { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); }
   });
   it("belongs to the project chosen in History, and starts anew with another one", () => {
     const state = { ...here, sync: { ...sync, textsOf: ["shop"] }, projects, flows: [] } as unknown as State, at = (project: string) => partsOf(() => History({ state, project, task: "", go: nothing, reload: async () => {}, decide: async () => {} })).find(({ type }) => type === Texts)!;
     expect(["shop", "bank", "all", ""].map((project) => [at(project).key, at(project).props.project])).toEqual([["shop", "shop"], ["bank", "bank"], ["all", ""], ["all", ""]]);
+    // The box about names is above it, and knows the project too.
+    const names = (project: string) => partsOf(() => History({ state, project, task: "", go: nothing, reload: async () => {}, decide: async () => {} })).filter(({ type }) => type === Nameless || type === Texts); expect([names("shop").map(({ type }) => type), names("shop")[0].props.where, names("all")[0].props.where]).toEqual([[Nameless, Texts], "Shop", ""]);
     expect(renderToStaticMarkup(createElement(History, { state, project: "shop", task: "", go: nothing, reload: async () => {}, decide: async () => {} }))).toContain("Send titles, links and texts of Shop too");
   });
   it("says with which account an empty history was opened", () => {
@@ -422,15 +462,50 @@ describe("a task whose texts stayed where it ran", () => {
   });
   it("says where the reason is and how to bring it", () => {
     const back = visit("review", "back", [["p1-hunter", "reject"]], { to: "build" }), said = (bare: boolean, one = back) => renderToStaticMarkup(createElement(Said, { flow, visit: one, title: "", bare }));
-    expect(said(true)).toContain("The reason is on the computer that sent this task."); expect(said(false)).not.toContain("The reason is"); expect(said(true, visit("plan", "passed", [["architect", "approve"]]))).not.toContain("The reason is");
-    expect(renderToStaticMarkup(createElement(Elsewhere, { where: "Shop" }))).toMatch(/The title, the links and what everyone wrote are on the computer that sent this task.*in the cloud.*choose Shop, and turn on its texts/);
+    const why = "Why it was rejected is on the computer that sent this task.";
+    expect(said(true)).toContain(why); expect(said(false)).not.toContain(why); expect(said(true, visit("plan", "passed", [["architect", "approve"]]))).not.toContain(why);
+    const box = (where: string, rejected: boolean) => renderToStaticMarkup(createElement(Elsewhere, { where, rejected })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ \./g, ".").trim();
+    expect(box("Shop", true)).toBe("Only numbers came here The name and the reasons are on the computer that sent this task. To see them here, on that computer: Open Studio, then History. Choose Shop. Open “Texts … stay on this computer” and turn on the switch. It ran in the cloud? First add its record on a computer: toscanini history add <folder>".replace("<folder>", "&lt;folder&gt;"));
+    expect(box("", false)).toMatch(/The name and the texts are on .* Choose its project\./);
+    // The keyboard can be sent to its title, and the Tab key does not stop there.
+    expect(renderToStaticMarkup(createElement(Elsewhere, { where: "", rejected: true }))).toContain('<h3 tabindex="-1">Only numbers came here</h3>');
+  });
+  it("leads from a step that was rejected to the box that says how, with the keyboard", () => {
+    const back = visit("review", "back", [["p1-hunter", "reject"]], { to: "build" }), done: unknown[] = [];
+    vi.stubGlobal("innerHeight", 1000);
+    const parts = partsOf(() => Opened({ detail: { id: "a", project: "shop", title: "Task", type: "", status: "finished", started, finished: started, reason: "", notes: [], links: [], flow, visits: [back], bare: true } as unknown as PastTaskDetail, state: { projects: [], flows: [] }, misses: [], live: false }));
+    const facts = parts.find(({ type }) => type === Facts)!.props, said = parts.find(({ type }) => type === Said)!.props;
+    facts.away.current = { getBoundingClientRect: () => ({ height: 200 }), scrollIntoView: (how: unknown) => done.push(how), querySelector: (what: string) => ({ focus: (how: unknown) => done.push([what, how]) }) };
+    const button = partsOf(() => Said(said as Parameters<typeof Said>[0])).find(({ type }) => type === "button")!;
+    expect(button.props.children).toBe("How to see it here"); button.props.onClick();
+    expect(done).toEqual([["h3", { preventScroll: true }], { behavior: "smooth", block: "nearest" }]);
+  });
+  it("says once above the list how many came without a name, and how to see them", () => {
+    const one = (bare: boolean, marks = ["back", "passed"]) => ({ bare, marks }) as PastTask, box = (tasks: PastTask[], where = "") => renderToStaticMarkup(createElement(Nameless, { tasks, where }));
+    expect(box([])).toBe(""); expect(box([one(false)])).toBe("");
+    expect(box([one(true), one(false)])).toMatch(/1 task came without its name.*The name and the reasons are on the computer that sent it\./);
+    const two = box([one(true), one(false), one(true)], "Shop");
+    expect(two).toMatch(/2 tasks came without their name.*on the computer that sent them\..*<details><summary>How to see them here<.*Choose <strong>Shop<\/strong>\./); expect(box([one(true)])).toContain("Choose the project.");
+    // Without a rejection there is no reason to speak of, and one of a task that has its name does not count.
+    expect(box([one(true, ["passed"]), one(false)])).toContain("The name and the texts are on the computer that sent it."); expect(box([one(true, ["passed"]), one(true, [])])).toContain("The names and the texts are on the computer that sent them.");
+  });
+  it("gives the date no weight of a name in the list, also of what runs now, and a known name always has it", () => {
+    const item = { id: "t", project: "p", title: "Totals", type: "Bug fix", status: "open", started, finished: null, marks: ["open"], now: { step: "Build", number: 1, of: 2, who: [], news: new Date().toISOString(), place: "here" } } as unknown as PastTask;
+    const row = (bare: boolean, top: boolean) => renderToStaticMarkup(createElement(Row, { item: { ...item, bare }, home: "Shop", web: true, top, at: Date.now(), chosen: false, misses: [], toDecide: 0, onOpen: nothing }));
+    for (const top of [true, false]) { expect(row(true, top)).toContain(`<span class="no-name">Bug fix, ${when}</span>`); expect(row(true, top)).not.toContain("<strong>"); expect(row(false, top)).toContain("<strong>Totals</strong>"); }
+    // Eval names the task of what got through.
+    const miss = { id: "1", run: "r", project: "shop", task: "Totals", title: "Problem", level: "P2", by: "", link: "", at: started, why: "", agents: [], learned: [] } as Miss;
+    expect(renderToStaticMarkup(createElement(Through, { miss, look: () => undefined, task: "#/x" }))).toContain('<a href="#/x">Totals</a>');
   });
   it("says all of it on its page: its flow, where the texts are and where the reason is", () => {
     const detail = { id: "20261228-161533-r-a5f3", project: "shop", title: "Task", type: "Bug fix", status: "finished", started, finished: started, reason: "", notes: [], links: [], flow, visits: [visit("review", "back", [["p1-hunter", "reject"]], { to: "build" })], bare: true } as unknown as PastTaskDetail;
     const page = (more: object, flows: string[]) => renderToStaticMarkup(createElement(Opened, { detail: { ...detail, ...more }, state: { projects: [{ id: "bank", name: "Bank" }, { id: "shop", name: "Shop" }], flows: flows.map((name) => ({ name })) } as unknown as State, misses: [], live: false }));
     const bare = page({}, ["Other"]), whole = page({ bare: undefined, title: "Login" }, [flow.name]);
-    for (const words of [`Flow: ${flow.name}, not in your Studio`, "choose Shop, and turn on its texts", "The reason is on the computer that sent this task."]) { expect(bare).toContain(words); expect(whole).not.toContain(words); }
+    for (const words of [`Flow: ${flow.name}, not in your Studio`, "Choose <strong>Shop</strong>.", "Why it was rejected is on the computer that sent this task."]) { expect(bare).toContain(words); expect(whole).not.toContain(words); }
+    // Where the words are comes before what has no proof.
+    const hidden = { ...detail.visits[0], agents: detail.visits[0].agents.map((agent) => ({ ...agent, seen: false })) }; expect(page({ visits: [hidden] }, [])).toMatch(/class="facts".*Only numbers came here.*unproven/);
     expect(whole).toContain(`<span>Flow: ${flow.name}</span>`); expect(whole).toContain("Login");
+    expect(bare).toContain("The name and the reasons are on the computer"); expect(page({ visits: [visit("review", "passed", [["p1-hunter", "approve"]])] }, [])).toContain("The name and the texts are on the computer");
   });
   it("names its flow, and says when Studio has none with that name", () => {
     const name = (flows: string[]) => renderToStaticMarkup(createElement(FlowName, { name: "Mine", flows: flows.map((name) => ({ name })) }));

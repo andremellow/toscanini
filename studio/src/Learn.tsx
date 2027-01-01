@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { Decision, PastTask, PastTaskDetail, State, Suggestion } from "./api";
 import { findAgent, runs, viewFor } from "./model";
 import { Face, messageOf, Problem } from "./ui";
+import { Line } from "./Wrote";
 
 // What a task can teach: the lessons the coding agent suggested, and the choice of the person about each one.
 
@@ -87,7 +88,7 @@ export function One({ item, state, onDecide, link }: Deciding & { item: Suggesti
         <p className="for"><strong>{item.name}</strong>{name !== item.name && <span className="quiet">now {name}</span>}{!waiting && <span className={item.now?.works ? "learned" : "learned past-one"}>{decided(item, state.projects)}</span>}{link && <a href={link}>{item.title || "See the task"}</a>}</p>
         {waiting && mode ? <textarea autoFocus aria-label={`Lesson for ${name}`} rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)} /> : <p className="lesson">{waiting ? text : item.now?.text ?? (item.used || item.text)}</p>}
         {waiting && mode === "everywhere" && <p>It will count in every project where this teammate works. Take out names and details that belong only to {home}.{who === "joins" && ` ${name} joins your team only in ${home} now. A project where it is still an ordinary agent does not get this lesson.`}</p>}
-        {item.why && <p className="quiet">What happened: {item.why}</p>}
+        {item.why && <p className="quiet">What happened: <Line text={item.why} /></p>}
         {item.now && !item.now.works && <p className="quiet">{item.now.project ? `No step of ${state.projects.find(({ id }) => id === item.now!.project)?.name ?? "that project"} has this teammate now, so nobody reads it there` : "No step of your projects has this teammate now, so nobody reads it"}. The lesson is still in <a href="#/team">Team</a>.</p>}
         {waiting && item.problem && <p className="quiet">These words are also part of the texts of the problem that got through. They go to your account only when you turned on titles, links and texts.</p>}
         {waiting && who === "joins" && mode !== "everywhere" && <p className="quiet">{name} is not in your team yet, and joins it if you accept. It works as before, and remembers this.</p>}
