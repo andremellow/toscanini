@@ -336,7 +336,8 @@ test("every text of a task is cleaned, with the names, the reasons and the answe
   whole.history = Array(12).fill(whole.history).flat(); whole.answers = [];
   writeFileSync(join(folder, "x", "task.json"), JSON.stringify(whole));
   const [long] = recordsIn(folder, mac.project.id).runs;
-  assert.ok(JSON.stringify(long).length <= 40_000);
+  // The account has room for 70,000 bytes of each task, so that the rejections of a normal one are whole there.
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) <= 70_000);
   assert.deepEqual([long.visits.length, long.visits.flatMap(({ agents }) => agents).filter(({ verdict }) => verdict === "reject").length], [48, 12]);
   assert.ok(sizeOf("run", JSON.stringify(run)) > JSON.stringify(run).length, "its flow counts in the account");
 });

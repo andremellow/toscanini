@@ -10,12 +10,12 @@ import { inTurn } from "../flow/render.mjs";
 import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, stoppedFor, usable } from "../flow/task.mjs";
 import { decided } from "../flow/subjects.mjs";
 import { cleanFlow, isId } from "./flow.mjs";
-import { ASKED, DOING, goodLinks, linkName, plain, refOf, runFrom } from "./runs.mjs";
+import { ASKED, DOING, ended, goodLinks, linkName, plain, refOf, runFrom, wholeText } from "./runs.mjs";
 
 const TASKS = ".toscanini/runtime/tasks", LARGEST = 10_000_000, MOST = 1000;
 const STATUS = ["open", "waiting", "finished", "cancelled"];
 const time = (at) => Date.parse(at) || 0;
-const said = (text) => String(text ?? "").replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
+const said = (text) => ended(String(text ?? "")).replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
 
 const known = new Map(), read = new Map();
 /** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
@@ -221,7 +221,7 @@ export function oneTask(store, project, id) {
   const run = store.run(project, id);
   // Studio may know a link that the record here does not have, as after a backup.
   if (here) return { ...here, visits: asked(here.status, here.visits), links: run?.links ? named(run.links) : here.links };
-  return run && { ...fromRun(run), flow: run.flow, visits: asked(run.status, run.visits), notes: run.notes, reason: run.reason, links: named(run.links ?? []) };
+  return run && { ...fromRun(run), flow: run.flow, visits: asked(run.status, run.visits).map((visit) => ({ ...visit, agents: visit.agents.map(({ more, ...agent }) => ({ ...agent, text: wholeText({ ...agent, more }) })) })), notes: run.notes, reason: run.reason, links: named(run.links ?? []) };
 }
 /** What each agent did in all the tasks together. The same agent has another id in another flow, so its name tells who it is. */
 export function agentsOver(store, project = "") {

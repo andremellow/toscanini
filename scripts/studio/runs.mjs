@@ -15,14 +15,19 @@
 //   taken   which time the person took the texts out of the account on the web. Each computer that hears of a new one stops sending.
 //           It is on every record that was there, also without texts, and on the one that takes the place of another
 //   links   the pull requests and the conversation of a task, `{ what, address }`. They go with the texts, and an earlier version leaves them out
+//   more    of an agent: what comes after the first 4,000 characters of its `text`, which then ends with "…". An earlier version refuses a
+//           longer `text`, and passes this one on without showing it. `wholeText` joins the two
 
 import { createHash, randomBytes } from "node:crypto";
 import { cleanFlow, isId } from "./flow.mjs";
 
 /** What `plain` writes in the place of what it takes out. */
 export const TAKEN_OUT = /\[(?:code(?: left out)?|secret|email|number)\]/g;
-const LEFT_OUT = "[code left out]", BIGGEST = 40_000;
+const LEFT_OUT = "[code left out]";
 const VISITS = 1000, AGENTS = 200, LONGEST = 4000;
+/** The most of one text, as much as the task itself keeps, and of all of one task, in bytes: 120 tasks of this size, with what their steps and
+    agents count, leave about 1 MB of the account for the flows (MOST_BYTES in hub.mjs). */
+const WHOLE = 20_000, BIGGEST = 70_000;
 
 /** What is known to be a secret by its form, or by the name before it: `DB_PASSWORD=`, `"client_secret": "`, `**API key**: `, `--token `, `Bearer `. */
 const NAMED = /(?<![\w-])(?:[\w-]{0,60}?(?:passw(?:or)?d|passphrase|passcode|senha|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)[\w-]{0,30}|[\w-]{1,60}[-_](?:pass|pwd|key)|pwd|pass(?==))/;
@@ -116,6 +121,20 @@ function lastPart(path) {
   return parts.at(-1) ?? "~";
 }
 
+/** What an agent said, as the task keeps it. The task ends it at `WHOLE`, and there the last word can be half of a secret or of an address, which
+    the filter does not know. */
+export const ended = (text) => (text.length < WHOLE ? text : `${text.slice(0, Math.max(0, text.search(/\s\S*$/))).trimEnd()}…`);
+/** The start of a text, where no character ends in two halves. */
+const startOf = (text, length) => text.slice(0, /[\ud800-\udbff]/.test(text[length - 1] ?? "") ? length - 1 : length);
+const cut = (text, longest) => (text.length > longest ? `${startOf(text, longest).trimEnd()}…` : text);
+/** All that an agent said. What does not follow a full `text` is the end of another one. */
+export const wholeText = ({ text, more }) => (more && text.endsWith("…") && text.length >= LONGEST ? text.slice(0, -1) + more : text);
+/** The agent with this text, in its two parts. They are always in the same place, so the same record gives the same bytes. */
+function saying({ more: _, ...agent }, whole) {
+  const first = whole.length > LONGEST + 1 || (whole.length > LONGEST && !whole.endsWith("…")) ? startOf(whole, LONGEST) : whole;
+  return Object.fromEntries(Object.entries(agent).flatMap(([field, value]) => (field !== "text" ? [[field, value]] : first === whole ? [[field, whole]] : [[field, `${first}…`], ["more", whole.slice(first.length)]])));
+}
+
 /** What an agent wrote, without the code, the folders of the computer and what looks like a secret. It goes by the looks of each line, so a
     piece of code inside a sentence can still get through. */
 export function plain(value, longest = LONGEST) {
@@ -130,8 +149,7 @@ export function plain(value, longest = LONGEST) {
   }
   // Addresses on the web are not paths.
   text = lines.join("\n").replace(/(?<![\w./:~-])(?:file:\/\/|~|[A-Za-z]:)?(?:[\\/][\w.@+-]+)+[\\/]?/g, lastPart);
-  text = text.replace(/\n{3,}/g, "\n\n").trim();
-  return text.length > longest ? `${text.slice(0, longest).trimEnd()}…` : text;
+  return cut(text.replace(/\n{3,}/g, "\n\n").trim(), longest);
 }
 
 /** What history.mjs says of an agent that gave no verdict yet. Its work is done by the main agent, or the person is asked to go on without it,
@@ -158,7 +176,7 @@ function cleanVisit(value, steps, agents) {
   return {
     step: step(value.step), state, ...(state === "back" ? { to: step(value.to) } : {}), ...(value.checked === true ? { checked: true } : {}), ...(value.question === undefined ? {} : { question: oneOf(value.question, ["approval", "rejected"], "a question") }),
     worked: time(value.worked, "a time"), waited: time(value.waited, "a time"),
-    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, ...(one.below === true ? { below: true } : {}), seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
+    agents: ran.map((one) => ({ id: agent(one.id), verdict: oneOf(one.verdict, VERDICTS, "a verdict"), accepted: one.accepted === true, ...(one.below === true ? { below: true } : {}), seen: one.seen === true, text: words(one.text, "a text", LONGEST + 1), ...(one.more === undefined ? {} : { more: words(one.more, "a text", WHOLE) }), took: time(one.took, "a time"), ...(one.why === undefined ? {} : { why: words(one.why, "a reason", 500) }), ...(one.tokens === undefined ? {} : { tokens: time(one.tokens, "tokens") }) })),
     out: many(value.out, "who stayed out", 200).map((one) => ({ id: agent(one.id), why: words(one.why, "a reason", 500) })),
     answers: many(value.answers, "answers", VISITS).map((one) => ({ words: words(one.words, "an answer", LONGEST + 1), go: words(one.go, "an answer", 100), ...(one.heard === undefined ? {} : { heard: oneOf(one.heard, [true, false], "an answer") }) })),
   };
@@ -234,7 +252,8 @@ const BARE = {
   }),
 };
 export const bare = (kind, body) => ({ ...BARE[kind](body), bare: true, ...(body.taken ? { taken: body.taken } : {}) });
-/** The text of a task as a version writes it that does not know `heard` or `below`. */
+/** The text of a task as a version writes it that does not know `heard` or `below`. It does not know `more` either, but that stays here: who is
+    compared with this never counts as the same without the rest of a text, and the whole one goes again. */
 export function unheard(text) {
   const body = JSON.parse(text);
   for (const visit of body.visits) { for (const answer of visit.answers) delete answer.heard; for (const agent of visit.agents) delete agent.below; }
@@ -245,7 +264,7 @@ export function unlinked(text) { const { links, ...body } = JSON.parse(text); re
 /** The filter again over every text, for a record that an earlier version wrote with a shorter list of what to take out. */
 export const filtered = (kind, body) => (kind === "miss"
   ? { ...body, task: plain(body.task, 300), title: plain(body.title, 300) || "Problem", by: plain(body.by, 100), link: plainLink(body.link), why: plain(body.why, 2000), agents: body.agents.map((agent) => ({ ...agent, why: plain(agent.why, 1000) })), learned: body.learned.map((lesson) => ({ ...lesson, text: plain(lesson.text, 1000) })) }
-  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), ...(body.links ? { links: goodLinks(body.links) } : {}), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
+  : { ...body, title: plain(body.title, 300), notes: body.notes.map((note) => plain(note, 2000)), reason: plain(body.reason, 2000), ...(body.links ? { links: goodLinks(body.links) } : {}), visits: body.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...saying(agent, plain(wholeText(agent), WHOLE)), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map((one) => ({ ...one, why: plain(one.why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) })) });
 /** What the account may have: with texts only when the person said yes for this very account. */
 export const shared = (kind, body, account) => (body.texts === markFor(account) ? body : bare(kind, body));
 /** For the server, which has them as text. An earlier version sends them whole without asking. */
@@ -281,16 +300,26 @@ export function withWords(kind, body, words) {
     visits: body.visits.map((visit, at) => {
       const mine = words.visits[at];
       if (mine?.step !== visit.step) return visit;
-      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...agent, text: own.text, ...(own.why && stillSo(own.why, mine, visit) ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
+      return { ...visit, agents: visit.agents.map((agent) => { const own = textOf(mine.agents, agent.id); return own?.verdict === agent.verdict ? { ...saying(agent, wholeText(own)), ...(own.why && stillSo(own.why, mine, visit) ? { why: own.why } : {}) } : agent; }), out: visit.out.map((one) => ({ ...one, why: textOf(mine.out, one.id)?.why ?? "" })), answers: visit.answers.map((answer, turn) => ({ ...answer, words: mine.answers[turn]?.words ?? "" })) };
     }),
   };
 }
 
-/** What is kept of a task, from the detail that history.mjs reads. A long one gives up the end of its texts, never a verdict. */
-export function runFrom(detail) {
-  for (const longest of [LONGEST, 1200, 300, 0]) {
-    const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, text: plain(agent.text, longest), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words, longest) })) }));
-    const run = cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, longest ? 1000 : 200)), reason: plain(detail.reason, 1000), links: detail.links });
-    if (!longest || Buffer.byteLength(JSON.stringify(run)) <= BIGGEST) return run;
+const CUTS = [12_000, 8000, 5000, 3000, 2000, 1200, 600, 300];
+/** The same task in at most `BIGGEST` bytes. What is longest gives up its end first: of who did not reject, and only when that is not enough, of
+    the rejections and the answers of the person too. A verdict always stays. */
+function fitted(run) {
+  const fits = (one) => Buffer.byteLength(JSON.stringify(one)) <= BIGGEST;
+  if (fits(run)) return run;
+  const least = CUTS.at(-1), texts = new Map(run.visits.flatMap(({ agents }) => agents.map((agent) => [agent, wholeText(agent)])));
+  for (const [others, rejected] of [...CUTS.map((length) => [length, WHOLE]), ...CUTS.map((length) => [least, length]), [0, 0]]) {
+    const visits = run.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => saying(agent, cut(texts.get(agent), agent.verdict === "reject" ? rejected : others))), answers: visit.answers.map((answer) => ({ ...answer, words: cut(answer.words, rejected) })) }));
+    const less = { ...run, visits, ...(rejected ? {} : { notes: run.notes.map((note) => cut(note, 200)) }) };
+    if (!rejected || fits(less)) return less;
   }
+}
+/** What is kept of a task, from the detail that history.mjs reads. A text goes through the filter whole, and is cut after it: a secret can be where it is cut. */
+export function runFrom(detail) {
+  const visits = detail.visits.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...saying(agent, plain(agent.text, WHOLE)), ...(agent.why ? { why: plain(agent.why, 490) } : {}) })), out: visit.out.map(({ id, why }) => ({ id, why: plain(why, 490) })), answers: visit.answers.map((answer) => ({ ...answer, words: plain(answer.words) })) }));
+  return fitted(cleanRun({ task: detail.id, project: detail.project, title: plain(detail.title, 300), type: detail.type.slice(0, 200), status: detail.status, started: detail.started, finished: detail.finished, flow: slim(detail.flow), visits, notes: detail.notes.slice(0, 20).map((note) => plain(note, 1000)), reason: plain(detail.reason, 1000), links: detail.links }));
 }
