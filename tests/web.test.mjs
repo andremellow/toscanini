@@ -828,6 +828,13 @@ test("when the server cannot read or write, the account says so, and the same ke
   assert.equal((await change("POST", { secret, projects: [project.id] })).status, 200); assert.equal((await look()).keys.length, 1);
 });
 
+test("a project called Item is told by its name, beside one that nobody can read, until another one has that name too", async () => {
+  const site = await cloud(), twins = async () => Object.fromEntries((await site.look()).projects.map(({ name, twin }) => [name, twin]));
+  await another(site, "Item"); assert.deepEqual(await twins(), { Shop: false, Item: false });
+  await another(site, "商店"); assert.deepEqual(await twins(), { Shop: false, Item: false, 商店: true });
+  await another(site, "item"); assert.deepEqual(await twins(), { Shop: false, Item: true, item: true, 商店: true });
+});
+
 test("projects whose name does not tell them apart are marked, and there are never more than 20 computers and keys", async () => {
   const site = await cloud(), { look, change, fresh, project, hub } = site;
   for (const name of ["shop", "shop!", "商店", "api"]) await another(site, name);
@@ -891,6 +898,17 @@ test("two projects of a key with one name add nothing until the id says which, a
   // The id of a project that is not marked is not read as the name of one that is, however long both are.
   const long = "a very long name for a project that nobody would ever write", [first, second] = [await another(site, long), await another(site, long)];
   const next = await make([first]); assert.deepEqual([(await send(next.secret, { repository: second, ...only(ranTask(1)) })).status, (await send(next.secret, { repository: first, ...only(ranTask(1)) })).status], [403, 200]);
+});
+
+test("a key finds a project called Item by its name, and never takes one that nobody can read for it", async () => {
+  const site = await cloud(), { make, send, things, change, project } = site, [item, shop] = [await another(site, "Item"), await another(site, "商店")], { secret, id } = await make([item]); let turn = 0;
+  /** What the server answers, and in which projects there is something new. */
+  const to = async (repository) => { const before = (await things()).map((one) => one.id), { status, body } = await send(secret, { repository, ...only(ranTask(turn += 1)) }); return [status, body.why, ...(await things()).filter((one) => !before.includes(one.id)).map((one) => one.body.project)]; };
+  for (const word of ["item", "item-", "item--"]) assert.deepEqual(await to(word), [200, undefined, item], word);
+  await change("PUT", { id, projects: [item, shop], was: [item] }); assert.deepEqual(await to("item"), [200, undefined, item]);
+  await change("PUT", { id, projects: [shop], was: [item, shop] }); assert.deepEqual(await to("item"), [403, "project"]); assert.deepEqual(await to(shop), [200, undefined, shop]);
+  const second = await another(site, "item"); await change("PUT", { id, projects: [item, second], was: [shop] });
+  assert.deepEqual([await to("item"), await to(item), await to(second)], [[409, "two"], [200, undefined, item], [200, undefined, second]]);
 });
 
 test("the projects of a key change only from what the page saw, and a name from before serves while they cannot be read", async () => {

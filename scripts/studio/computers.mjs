@@ -23,8 +23,8 @@ const isListed = (value) => typeof value === "string" && /^(key-)?[\w-]{43}$/.te
 export const isKey = (mark) => mark.startsWith("key-") && mark.length !== 43;
 /** The ids of the projects a key may add to. One from before there could be several has only its `project`. */
 export const projectsOf = ({ projects, project }) => (projects === undefined ? [project].filter(Boolean) : JSON.parse(projects));
-/** What `slugify` makes of a name it cannot read. */
-export const NAMELESS = slugify("");
+/** What a name that nobody can read becomes here. `slugify` alone would say "item", and a project can really be called that. */
+export const NAMELESS = "";
 /** What a key is called while its projects cannot be read. */
 export function namesOf(projects) {
   const names = projects.map(({ name }) => name), all = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
@@ -82,7 +82,7 @@ export function createComputers({ hub, origin, mayEnter, within, strangers, arri
   async function read(person) {
     const all = (await hub.computers(person.account)).sort((a, b) => a.at.localeCompare(b.at)), projects = await hub.projects(person.account);
     // With one of these the name alone does not say which project it is, so the page also shows the id. A machine needs it too.
-    const words = projects?.map(({ name }) => slugify(name)), twin = (word) => word === NAMELESS || words.filter((other) => other === word).length > 1;
+    const words = projects?.map(({ name }) => slugify(name, NAMELESS)), twin = (word) => word === NAMELESS || words.filter((other) => other === word).length > 1;
     return {
       email: person.email, computers: all.filter(({ id }) => !isKey(id)).map(({ id, name, at }) => ({ id, name, at, code: wordsOf(id) })), keys: all.filter(({ id }) => isKey(id)).map((key) => keyAs(key.id, key)),
       projects: projects?.map((project, at) => ({ ...project, twin: twin(words[at]) })) ?? null,
