@@ -170,10 +170,10 @@ test("two copies of a task that still runs both stay, so each key can write how 
 
 /** A computer whose account has two copies of the task of hour 500, "a" and "b", each as it says. `others(from, to)` adds a task for each hour. */
 async function twoCopies(a, b) {
-  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`;
+  const hub = createHub(memoryDrive()), mac = computer(hub, { texts: false }), now = Date.now(), day = (n) => new Date(now + n * 3_600_000).toISOString(), id = (n) => `20270101-${String(100000 + n)}-r-abcd`;
   mac.run("Login", "No"); collect(mac.store); await mac.sync.now();
   const [run] = mac.store.runs(), [first] = (await hub.exchange("me", 0, [])).things.filter(({ kind }) => kind === "run"), base = { ...run, status: "finished", finished: day(501) };
-  // The task they are made from goes, so that only the two and the others count.
+  // The task they are made from comes back with its project. It is the oldest, so it makes room before the two and the others.
   await hub.exchange("me", 0, [{ kind: "run", id: first.id, base: first.seq, body: null }, ...Object.entries({ a, b }).map(([name, more]) => ({ kind: "run", id: name, base: 0, body: JSON.stringify(bare("run", { ...base, task: id(500), started: day(500), ...more })) }))]);
   await mac.sync.now();
   const keep = (n) => mac.store.keepRun({ ...base, task: id(n), started: day(n) });
@@ -414,7 +414,7 @@ test("what ran goes and stays together with its project", async () => {
 });
 
 test("a new task stays when the place it took was deleted elsewhere, and history comes back with its project", async () => {
-  const hub = createHub(memoryDrive()), mac = computer(hub), task = mac.run("Login", "No"), day = (n) => new Date(Date.UTC(2027, 0, 1) + n * 86_400_000).toISOString();
+  const hub = createHub(memoryDrive()), mac = computer(hub), task = mac.run("Login", "No"), day = (n) => new Date(Date.now() + (n + 1) * 86_400_000).toISOString();
   const second = mac.store.useProject({ path: temporary("second"), name: "Second" }); collect(mac.store);
   const [run] = mac.store.runs(); for (let n = 0; n < 119; n += 1) mac.store.keepRun({ ...run, project: second.id, task: `t-${n}`, started: day(n) });
   await mac.sync.now(); const other = place(hub); await other.sync.now();
