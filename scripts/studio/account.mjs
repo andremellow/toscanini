@@ -2,6 +2,7 @@
 // what is theirs. With a list of emails, only they come in.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { extname } from "node:path";
 import { createComputers } from "./computers.mjs";
 import { createLimit, createTurns, placeOf } from "./limits.mjs";
 
@@ -11,8 +12,22 @@ const DAY = 24 * 60 * 60, SESSION = 7 * DAY, SIGN_IN = 10 * 60, HOUR = 60 * 60_0
 const addressOf = (request) => placeOf(request.headers["cf-connecting-ip"] ?? request.headers["x-forwarded-for"]?.split(",").at(-1) ?? request.socket?.remoteAddress);
 const now = () => Math.floor(Date.now() / 1000);
 
-const page = (title, text, link, action) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
-<body style="font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 20vh auto; padding: 0 1.5rem"><h1 style="font-size: 1.4rem">${title}</h1><p>${text}</p><p><a href="${link}">${action}</a></p></body></html>`;
+// The small pages of the server look like Studio (studio/src/styles.css), without its script or its letters.
+const STYLE = `:root { --ink: #1a1a1a; --line: #d9d9dc; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); background: #fff; }
+* { box-sizing: border-box; } body, h1, p { margin: 0; } :focus-visible { outline: 2px solid #2f6bff; outline-offset: 2px; }
+header { display: flex; align-items: center; min-height: 57px; padding: 8px 24px; border-bottom: 1px solid #eaeaec; } .brand { font-size: 15px; font-weight: 600; color: inherit; text-decoration: none; }
+main { display: grid; gap: 12px; max-width: 588px; margin: 0 auto; padding: 56px 24px 60px; overflow-wrap: anywhere; } h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+code { padding: 2px 6px; border-radius: 6px; background: #ededf0; font: 12.5px ui-monospace, monospace; } form { display: grid; gap: 12px; } label { display: grid; gap: 6px; justify-items: start; }
+input { width: 190px; height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: inherit; } .problem { color: #a33a08; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .solid, .outline { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 8px; background: var(--ink); color: #fff; font: 500 13px system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+.outline { border-color: var(--line); background: #fff; color: var(--ink); } .outline:hover { border-color: var(--ink); } .danger { border-color: #b3261e; background: #b3261e; }
+@media (max-width: 700px) { header { padding: 8px 16px; } main { padding: 32px 16px 48px; } input { width: 100%; height: 44px; font-size: 16px; } label { justify-items: stretch; } .solid, .outline { height: 44px; border-radius: 22px; } }`;
+/** One thing to read, and where to go from there. With `form`, its button is the first thing to press. */
+const page = (title, text, link, action, form) => {
+  const row = `<div class="row">${form ? `<button class="solid${form.danger ? " danger" : ""}">${form.button}</button>` : ""}<a class="${form ? "outline" : "solid"}" href="${link}">${action}</a></div>`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>${STYLE}</style>
+<body><header><a class="brand" href="/">Toscanini</a></header><main><h1>${title}</h1>${text}${form ? `<form method="post" action="${form.to}">${form.fields}${row}</form>` : row}</main></body></html>`;
+};
 
 /** Answers for every request before Studio sees it, or says which `person` is signed in and may go on. */
 export function createAccount({ url, clientId, emails = [], secret, hub, perMinute = 300, fetcher = fetch }) {
@@ -76,7 +91,7 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
   const go = (location, cookies = []) => ({ status: 302, headers: { Location: location, "Set-Cookie": cookies } });
   const show = (status, ...words) => ({ status, headers: { "Content-Type": "text/html; charset=utf-8" }, body: page(...words) });
   const refuse = (status, error) => ({ status, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ error }) });
-  const failed = () => show(400, "You are not signed in", "Signing in did not finish. It may have taken too long, or started in another window.", "/auth/login", "Try again");
+  const failed = () => show(400, "You are not signed in", "<p>Signing in did not finish. It may have taken too long, or started in another window.</p>", "/auth/login", "Try again");
   const leaving = (session) => (session ? `${WORKOS}/sessions/logout?${new URLSearchParams({ session_id: session, return_to: origin })}` : "/auth/login");
   // It comes from the state, so it does not have to be kept anywhere.
   const verifierOf = (state) => sign("verifier", state);
@@ -102,7 +117,7 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     try { session = JSON.parse(Buffer.from(answer.access_token.split(".")[1], "base64url").toString("utf8")).sid ?? ""; } catch { /* signing out then only ends the visit here */ }
     const verified = answer.user?.email_verified === true;
     if (!verified || !mayEnter(email)) {
-      return { ...show(403, "This account cannot open Studio", verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet.", leaving(session).replaceAll("&", "&amp;"), "Use another account") };
+      return { ...show(403, "This account cannot open Studio", `<p>${verified ? "Studio on the web is not open to everyone yet." : "Its email is not confirmed yet."}</p>`, leaving(session).replaceAll("&", "&amp;"), "Use another account") };
     }
     if (!/^[\w-]{1,128}$/.test(answer.user.id ?? "")) return failed();
     const born = Date.now();
@@ -117,7 +132,7 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     if ((request.headers.host ?? "").toLowerCase() !== host) return refuse(403, "Open Studio at its own address");
     if (request.headers.origin && request.headers.origin !== origin) return refuse(403, "Requests from other sites are refused");
     if (reading && pathname === "/auth/login") return signIn();
-    if (reading && pathname === "/auth/callback") return signIns(addressOf(request)) ? arrive(request, searchParams) : show(429, "Too many tries", "Wait a minute and try again.", "/auth/login", "Try again");
+    if (reading && pathname === "/auth/callback") return signIns(addressOf(request)) ? arrive(request, searchParams) : show(429, "Too many tries", "<p>Wait a minute and try again.</p>", "/auth/login", "Try again");
     if (request.headers.authorization) return computers.ask(request, pathname);
     // The list counts on every request, so an old visit does not outlive it.
     const person = open(request, "session");
@@ -132,13 +147,16 @@ export function createAccount({ url, clientId, emails = [], secret, hub, perMinu
     // GitHub gives this server so many answers an hour, for everyone together.
     if (welcome && pathname.startsWith("/api/github/") && !looks(person.account)) return refuse(429, "You opened many links to GitHub. Wait a few minutes and try again.");
     if (pathname === "/auth/link" && (reading || welcome)) return welcome ? computers.link(request, searchParams, person) : signIn(`/auth/link?${searchParams}`.slice(0, 400));
-    if (pathname === "/auth/computers" && (reading || welcome)) return welcome ? computers.mine(request, person) : signIn("/auth/computers");
+    if (pathname === "/api/account" && welcome) return computers.account(request, person);
+    // Where the computers were before they had a page in Studio. A form that an old window still sends changes nothing.
+    if (pathname === "/auth/computers" && (reading || welcome)) return welcome ? { ...go("/#/account"), status: reading ? 302 : 303 } : signIn("/#/account");
     if (pathname === "/auth/delete" && (reading || welcome || (person && hub.wasClosed(person.account, person.born)))) {
       if (!welcome && reading) return signIn("/auth/delete");
       const answer = await computers.remove(request, person, () => close(person), leaving(person.session).replaceAll("&", "&amp;"));
       return answer.closed ? { ...answer, headers: { ...answer.headers, "Set-Cookie": [cookie("session", "", 0)] } } : answer;
     }
     if (welcome) return { person };
-    return reading && !/^\/(api|assets)\//.test(pathname) ? go("/auth/login") : refuse(401, "Your visit has ended. Reload the page to sign in again.");
+    // Only a page leads to the sign-in. A browser also asks for the icon by itself, and a second sign-in would take the place of the one that started.
+    return reading && !/^\/(api|assets)\//.test(pathname) && ["", ".html"].includes(extname(pathname)) ? go("/auth/login") : refuse(401, "Your visit has ended. Reload the page to sign in again.");
   };
 }

@@ -13,7 +13,7 @@ import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { openStore, readyFlows } from "../scripts/studio/store.mjs";
 
 // The tests may run on a machine that has a key of its own.
-delete process.env.TOSCANINI_HISTORY_KEY;
+delete process.env.TOSCANINI_HISTORY_KEY; delete process.env.TOSCANINI_PROJECT;
 export const cli = resolve("scripts/toscanini.mjs"), offline = pathToFileURL(resolve("tests/offline.mjs")).href;
 export const agent = (id, more = {}) => ({ id, name: id, color: "#000000", face: "plain", about: "", skill: null, skills: {}, when: {}, edits: false, onReject: "ask", instructions: `Do ${id}.`, rules: [], ...more });
 export const flowOf = (name, instructions = "Do dev.") => ({ schemaVersion: 1, name, about: "", origin: "", steps: [{ id: "build", name: "Build", kind: "build", mode: "together", agents: [agent("dev", { edits: true, instructions })] }, { id: "review", name: "Review", kind: "review", mode: "together", agents: [agent("rev")] }], bench: [] });

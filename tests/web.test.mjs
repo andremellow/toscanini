@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fingerprint } from "../scripts/studio/computers.mjs";
+import { fingerprint, wordsOf } from "../scripts/studio/computers.mjs";
 import { createAccount } from "../scripts/studio/account.mjs";
 import { createHub, memoryDrive } from "../scripts/studio/hub.mjs";
 import { createLimit, createOutbox, createTurns, placeOf, sizeOf } from "../scripts/studio/limits.mjs";
@@ -15,10 +15,14 @@ import { cleanFlow } from "../scripts/studio/flow.mjs";
 import { bare, cleanRun, markFor } from "../scripts/studio/runs.mjs";
 import { faultIn } from "../scripts/studio/sync.mjs";
 import { openStore } from "../scripts/studio/store.mjs";
+import { createStudio } from "../scripts/studio.mjs";
 import { addresses, createWeb } from "../scripts/web.mjs";
 
 const URL_HERE = "https://studio.example", HOST = "studio.example", secret = "s".repeat(32);
 const token = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`;
+/** The email of a visit, as the page that it opened says it. */
+const emailIn = (cookie) => { try { return JSON.parse(Buffer.from(cookie.split("=")[1].split(".")[0], "base64url")).email; } catch { return ""; } };
+const SURE = "sure=delete&email=me@example.com", SURE_1 = "sure=delete&email=user_1@example.com";
 const servers = [];
 after(() => servers.forEach((server) => server.close()));
 
@@ -44,16 +48,18 @@ async function web(user = { id: "user_1", email: "Me@Example.com", email_verifie
     sent.on("error", fail);
     sent.end(raw ?? (body && JSON.stringify(body)));
   });
-  const start = async () => {
-    const answer = await call("GET", "/auth/login"), to = new URL(answer.headers.location);
+  const start = async (from = "/auth/login") => {
+    const answer = await call("GET", from), to = new URL(answer.headers.location);
     challenge = to.searchParams.get("code_challenge");
     return { to, state: to.searchParams.get("state"), cookie: answer.cookies[0].split(";")[0], given: answer.cookies[0] };
   };
   // A visit from the same millisecond as a deletion counts as from before it. A real one takes longer than that to sign in.
   const later = async () => { const now = Date.now(); while (Date.now() <= now) await new Promise((done) => setTimeout(done, 1)); };
   const signIn = async () => { await later(); const { state, cookie } = await start(); return call("GET", `/auth/callback?code=good&state=${state}`, { cookie }); };
+  /** Where a person who signs in there ends. */
+  const arriveFrom = async (from) => { const { state, cookie } = await start(from); return (await call("GET", `/auth/callback?code=good&state=${state}`, { cookie })).headers.location; };
   const json = async (...given) => { const { status, text } = await call(...given); return { status, body: JSON.parse(text) }; };
-  return { port: () => server.address().port, call, json, start, signIn, asked, session: async () => (await signIn()).cookies.find((item) => item.includes("toscanini_session")).split(";")[0] };
+  return { port: () => server.address().port, call, json, start, signIn, arriveFrom, asked, session: async () => (await signIn()).cookies.find((item) => item.includes("toscanini_session")).split(";")[0] };
 }
 
 test("nobody sees Studio on the web before signing in", async () => {
@@ -262,7 +268,7 @@ test("a link connects one computer to one account, once, and the person can see 
   const drive = memoryDrive(), user = {}, { call, session } = await web(user, { drive, emails: [] }), people = [];
   for (const id of ["user_1", "user_2"]) { Object.assign(user, { id, email: `${id}@example.com`, email_verified: true }); people.push(await session()); }
   const [mine, other] = people, secret = "k".repeat(43), id = fingerprint(secret), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE };
-  const say = (path, cookie, headers = form) => new Promise((done) => { const text = `id=${id}&name=Mac`; call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text }).then(done); });
+  const say = (path, cookie, headers = form) => new Promise((done) => { const text = `id=${id}&name=Mac&email=${emailIn(cookie)}`; call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text }).then(done); });
   const asks = await call("GET", `/auth/link?id=${id}&name=Mac`, { cookie: mine }); assert.equal(asks.status, 200); assert.match(asks.text, /Titles, links and texts stay on that computer until you turn them on there/);
   const here = async () => { const answer = await call("GET", "/auth/computer", { headers: { authorization: `Bearer ${secret}` } }); return answer.status === 200 ? JSON.parse(answer.text).account : answer.status; };
   assert.equal(await here(), 401, "opening the page connects nothing");
@@ -270,11 +276,14 @@ test("a link connects one computer to one account, once, and the person can see 
   assert.equal((await say("/auth/link", mine)).status, 200);
   assert.equal((await say("/auth/link", other)).status, 409);
   assert.equal(await here(), "user_1");
-  assert.match((await call("GET", "/auth/computers", { cookie: mine })).text, /Mac/);
-  assert.doesNotMatch((await call("GET", "/auth/computers", { cookie: other })).text, /Mac/);
-  await say("/auth/computers", other); assert.equal(await here(), "user_1", "of someone else");
-  assert.equal((await say("/auth/computers", mine, { ...form, origin: "https://other.example" })).status, 403);
-  assert.equal((await say("/auth/computers", mine)).status, 303);
+  const names = async (cookie) => JSON.parse((await call("GET", "/api/account", { cookie })).text).computers.map(({ name }) => name), end = async (cookie, headers = { origin: URL_HERE }) => (await call("DELETE", "/api/account", { cookie, headers, body: { id, email: emailIn(cookie) } })).status;
+  assert.deepEqual([await names(mine), await names(other)], [["Mac"], []]);
+  assert.equal(await end(other), 200); assert.equal(await here(), "user_1", "of someone else");
+  for (const headers of [{ origin: "https://other.example" }, {}]) assert.equal(await end(mine, headers), 403);
+  // A form of the page that was there before, in an old window.
+  const old = await say("/auth/computers", mine); assert.deepEqual([old.status, old.headers.location, await here()], [303, "/#/account", "user_1"]);
+  for (let at = 0; at < 2; at += 1) assert.equal(await end(mine), 200);
+  assert.deepEqual(await names(mine), []);
   assert.equal(await here(), 401);
   assert.equal((await say("/auth/link", other)).status, 409, "a used link never works again");
   assert.equal(await here(), 401);
@@ -287,7 +296,7 @@ test("a link connects one computer to one account, once, and the person can see 
 
 test("the web shows what ran on a computer, right after it opens, and forgets it with the account", async () => {
   const drive = memoryDrive(), user = { id: "user_1", email: "me@example.com", email_verified: true }, options = { drive }, { call, session } = await web(user, options);
-  const cookie = await session(), key = "k".repeat(43), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE }, link = `id=${fingerprint(key)}&name=Mac`;
+  const cookie = await session(), key = "k".repeat(43), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE }, link = `id=${fingerprint(key)}&name=Mac&email=me@example.com`;
   await call("POST", "/auth/link", { cookie, headers: { ...form, "content-length": link.length }, raw: link });
   const store = openStore(mkdtempSync(join(tmpdir(), "toscanini-mac-"))), project = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" }), at = "2026-01-01T10:00:00.000Z";
   const flow = cleanFlow({ schemaVersion: 1, name: "Flow", types: [], steps: [{ id: "build", name: "Build", agents: [{ id: "dev", name: "Dev", color: "#112233", face: "plain", about: "", skill: null, when: { technologies: null, globs: null, skips: [] }, onReject: "ask", edits: true, instructions: "", rules: [] }] }], bench: [] });
@@ -312,7 +321,7 @@ test("the web shows what ran on a computer, right after it opens, and forgets it
   assert.doesNotMatch(JSON.stringify(await drive.after("accounts/user_1/things", 0)), /Login|Done|Nobody tried|Two windows|One only/);
   const after = await web(user, options), { body: { tasks: [task], misses: [problem], shared } } = await after.json("GET", "/api/history", { cookie: await after.session() });
   assert.deepEqual([task.bare, task.status, problem.level, problem.run === task.id, shared], [true, "finished", "P2", true, 0]);
-  await call("POST", "/auth/delete", { cookie: await session(), headers: { ...form, "content-length": 11 }, raw: "sure=delete" });
+  await call("POST", "/auth/delete", { cookie: await session(), headers: { ...form, "content-length": SURE.length }, raw: SURE });
   assert.deepEqual(await drive.after("accounts/user_1/things", 0), []);
 });
 
@@ -320,7 +329,7 @@ test("a person deletes their account: all of it goes, everywhere, and nobody els
   const drive = memoryDrive(), user = {}, options = { drive, emails: [] }, { call, json, session } = await web(user, options);
   const enter = async (id) => { Object.assign(user, { id, email: `${id}@example.com`, email_verified: true }); return session(); };
   const mine = await enter("user_1"), phone = await enter("user_1"), other = await enter("user_2"), key = "k".repeat(43), form = { "content-type": "application/x-www-form-urlencoded", origin: URL_HERE };
-  const say = (path, cookie, text, headers = form) => call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text });
+  const say = (path, cookie, given, headers = form) => { const text = `${given}&email=${emailIn(cookie)}`; return call("POST", path, { cookie, headers: { ...headers, "content-length": text.length }, raw: text }); };
   const team = async (cookie) => (await json("GET", "/api/state", { cookie })).body.members?.map(({ name }) => name);
   for (const cookie of [mine, other]) assert.equal((await call("POST", "/api/members", { cookie, body: { member: { name: "Ana" } } })).status, 200);
   for (const [cookie, secret] of [[mine, key], [other, "o".repeat(43)]]) await say("/auth/link", cookie, `id=${fingerprint(secret)}&name=Mac`);
@@ -330,19 +339,19 @@ test("a person deletes their account: all of it goes, everywhere, and nobody els
   assert.equal((await say("/auth/delete", undefined, "sure=delete")).status, 401);
   assert.equal((await say("/auth/delete", mine, "sure=delete", { ...form, origin: "https://other.example" })).status, 403);
   const { origin, ...quiet } = form; assert.equal((await say("/auth/delete", mine, "sure=delete", quiet)).status, 403);
-  assert.match((await call("GET", "/auth/delete", { cookie: mine })).text, /user_1@example.com/);
+  assert.match((await call("GET", "/auth/delete", { cookie: mine })).text, /Everything of user_1@example\.com on the web is deleted for good/);
   assert.equal((await say("/auth/delete", mine, "sure=")).status, 400);
   assert.deepEqual([await team(mine), await computer(key)], [["Ana"], 200], "asking deletes nothing");
 
   const gone = await say("/auth/delete", mine, "sure=Delete");
-  assert.deepEqual([gone.status, /web is gone/.test(gone.text)], [200, true]); assert.match(gone.cookies[0], /session=; .*Max-Age=0/);
+  assert.deepEqual([gone.status, /Everything of user_1@example\.com on the web is gone\./.test(gone.text)], [200, true]); assert.match(gone.cookies[0], /session=; .*Max-Age=0/);
   const again = await web(user, options);
   for (const server of [call, again.call]) for (const cookie of [mine, phone]) assert.equal((await server("GET", "/api/state", { cookie })).status, 401);
   assert.deepEqual([await computer(key), await computer("o".repeat(43)), await team(other)], [401, 200, ["Ana"]]);
   assert.deepEqual([(await drive.after("accounts/user_1/things", 0)).length, (await drive.where("computers", "account", "user_1")).length], [0, 0]);
   assert.doesNotMatch(JSON.stringify(await drive.read(["accounts/user_1", `computers/${fingerprint(key)}`])), /example|Mac|left/);
 
-  assert.match((await say("/auth/delete", mine, "sure=delete")).text, /is deleted/, "pressed twice");
+  assert.match((await say("/auth/delete", mine, "sure=delete")).text, /is deleted<.*The account of user_1@example\.com is closed, and what is left of it is being deleted now\./s, "pressed twice");
 
   const back = await enter("user_1"); assert.deepEqual(await team(back), []);
   assert.equal((await call("POST", "/api/members", { cookie: back, body: { member: { name: "Bia" } } })).status, 200);
@@ -360,7 +369,7 @@ test("a save that was still arriving stays out of the account that started after
   const late = connect(two.port(), "127.0.0.1"); let heard = ""; late.on("data", (part) => { heard += part; });
   late.write(`POST /api/members HTTP/1.1\r\nHost: ${HOST}\r\nCookie: ${old}\r\nContent-Type: application/json\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n${text.slice(0, 5)}`);
   await new Promise((done) => setTimeout(done, 50));
-  await one.call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": 11 }, raw: "sure=delete" });
+  await one.call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": SURE.length }, raw: SURE });
   const cookie = await one.session(); assert.equal((await two.call("POST", "/api/members", { cookie, body: { member: { name: "New" } } })).status, 200);
   late.write(text.slice(5)); await new Promise((done) => late.on("close", done)); assert.match(heard, /401/);
   for (const { json } of [one, two]) assert.deepEqual((await json("GET", "/api/state", { cookie })).body.members.map(({ name }) => name), ["New"]);
@@ -372,19 +381,19 @@ test("a save that waited for Firestore while its account was deleted stays out o
   assert.equal((await call("GET", "/api/state", { cookie: old })).status, 200);
   let go; slow = new Promise((done) => { go = done; });
   const late = call("POST", "/api/members", { cookie: old, body: { member: { name: "Old" } } }); while (slow) await new Promise((done) => setTimeout(done, 5));
-  await call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": 11 }, raw: "sure=delete" });
+  await call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": SURE.length }, raw: SURE });
   const cookie = await session(), members = async () => (await json("GET", "/api/state", { cookie })).body.members.length;
   assert.equal(await members(), 0); go(); assert.equal((await late).status, 401); assert.equal(await members(), 0);
 });
 
 test("a deletion that was still arriving takes nothing of the account that started after it", async () => {
-  const drive = memoryDrive(), { port, call, json, session } = await web(undefined, { drive }), old = await session(), late = connect(port(), "127.0.0.1"), text = "sure=delete";
+  const drive = memoryDrive(), { port, call, json, session } = await web(undefined, { drive }), old = await session(), late = connect(port(), "127.0.0.1"), text = SURE;
   let heard = ""; late.on("data", (part) => { heard += part; });
   late.write(`POST /auth/delete HTTP/1.1\r\nHost: ${HOST}\r\nOrigin: ${URL_HERE}\r\nCookie: ${old}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\nsure`);
   await new Promise((done) => setTimeout(done, 50));
   await call("POST", "/auth/delete", { cookie: old, headers: { origin: URL_HERE, "content-type": "application/x-www-form-urlencoded", "content-length": text.length }, raw: text });
   const cookie = await session(); assert.equal((await call("POST", "/api/members", { cookie, body: { member: { name: "New" } } })).status, 200);
-  late.write("=delete"); await new Promise((done) => late.on("close", done)); assert.match(heard, /200 OK/);
+  late.write(text.slice(4)); await new Promise((done) => late.on("close", done)); assert.match(heard, /200 OK/);
   assert.deepEqual((await json("GET", "/api/state", { cookie })).body.members.map(({ name }) => name), ["New"]);
 });
 
@@ -571,15 +580,14 @@ async function cloud(options = {}) {
   const cookie = await session(), store = openStore(mkdtempSync(join(tmpdir(), "toscanini-mac-"))), sync = store.sync({ connect: () => ({ account: "user_1", exchange: (since, changes) => hub.exchange("user_1", since, changes) }) });
   const project = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" });
   await sync.now();
-  const say = (body, by = cookie, headers = FORM) => { const raw = new URLSearchParams(body).toString(); return call("POST", "/auth/computers", { cookie: by, headers: { ...headers, "content-length": raw.length }, raw }); };
-  const page = async (by = cookie) => (await call("GET", "/auth/computers", { cookie: by })).text;
-  const offered = async (by) => /name="secret" value="([\w-]{43})"/.exec(await page(by))?.[1];
-  const lineIn = (text) => /TOSCANINI_HISTORY_KEY=([^<\s]+)/.exec(text)?.[1];
-  const make = async () => { const secret = await offered(), answer = await say({ secret, project: project.id }); assert.equal(answer.status, 200, answer.text); return { secret, id: `key-${fingerprint(secret)}`, line: lineIn(answer.text), text: answer.text }; };
-  const send = async (secret, body, method = "POST", path = "/api/history") => { const raw = body && JSON.stringify(body), answer = await call(method, path, { headers: { authorization: `Bearer ${secret}`, ...(raw ? { "content-type": "application/json", "content-length": Buffer.byteLength(raw) } : {}) }, raw }); return { status: answer.status, body: JSON.parse(answer.text) }; };
+  const change = async (method, body, by = cookie, headers = { origin: URL_HERE }) => { const answer = await call(method, "/api/account", { cookie: by, headers, body: body && { email: emailIn(by), ...body } }); return { status: answer.status, ...JSON.parse(answer.text) }; };
+  const look = (by = cookie) => change("GET", undefined, by);
+  const fresh = () => randomBytes(32).toString("base64url");
+  const make = async (projects = [project.id]) => { const secret = fresh(), answer = await change("POST", { secret, projects }); assert.equal(answer.status, 200, answer.error); return { secret, id: `key-${fingerprint(secret)}`, ...answer }; };
+  const send = async (secret, body, method = "POST", path = "/api/history") => { const raw = body && JSON.stringify(path === "/api/history" ? { repository: "shop", ...body } : body), answer = await call(method, path, { headers: { authorization: `Bearer ${secret}`, ...(raw ? { "content-type": "application/json", "content-length": Buffer.byteLength(raw) } : {}) }, raw }); return { status: answer.status, body: JSON.parse(answer.text) }; };
   const things = async (kind = "run") => (await drive.after("accounts/user_1/things", 0)).filter((item) => item.kind === kind && item.body !== null).map((item) => ({ ...item, body: JSON.parse(item.body) }));
   const counter = async () => (await drive.read(["accounts/user_1"]))[0];
-  return { ...site, drive, hub, cookie, enter, store, sync, project, say, page, offered, lineIn, make, send, things, counter };
+  return { ...site, drive, hub, cookie, enter, store, sync, project, change, look, fresh, make, send, things, counter };
 }
 const only = (...runs) => ({ runs, misses: [] });
 /** Limits give back a little with every millisecond, so what counts them has a clock that moves only when told: `pass(ms)`. */
@@ -590,87 +598,381 @@ async function still(work) {
 }
 /** A record as big as this, for the hub alone. */
 const bulk = (n, size, more = {}) => ({ kind: "run", name: `r-${n}`, date: n, body: JSON.stringify({ started: AT, status: "finished", visits: [], flow: { steps: [] }, n, fill: "x".repeat(size), ...more }) });
-const withKeys = async (hub, ...names) => { await hub.exchange("user_1", 0, [{ kind: "project", id: "shop", base: 0, body: '{"name":"Shop"}' }]); for (const name of names) assert.equal(await hub.addComputer(name, { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" }), ""); };
+const KEY = { account: "user_1", email: "", name: "Shop", at: AT, projects: '["shop"]', kept: "[]" };
+const withKeys = async (hub, ...names) => { await hub.exchange("user_1", 0, [{ kind: "project", id: "shop", base: 0, body: '{"name":"Shop"}' }]); for (const name of names) assert.equal(await hub.addComputer(name, KEY), ""); };
+/** Adds with a key of the hub alone, to its project "shop". */
+const adding = (hub, name, items) => hub.add(name, "user_1", "shop", () => items);
 
-test("a person makes a key for one project in Account, sees it once, and it can be cancelled there", async () => {
-  const { page, offered, say, make, lineIn, project, drive, enter, send, cookie } = await cloud();
-  assert.match(await page(), new RegExp(`<option value="${project.id}">Shop</option>`));
-  const key = await make(); assert.match(key.text, /verdicts, times and tokens, without titles, links or texts\./);
-  assert.equal(key.line, `shop:${key.secret}`);
-  assert.match(key.text, /studio\.example/);
-  assert.match(await page(), /Only adds to the history of Shop/);
-  assert.ok(!(await page()).includes(key.secret), "it is shown once");
-  assert.ok(!JSON.stringify(await drive.where("computers", "account", "user_1")).includes(key.secret), "it is not kept");
-  // The answer read again is the same key, also with another project in the form.
-  for (const wanted of [project.id, "none"]) assert.equal(lineIn((await say({ secret: key.secret, project: wanted })).text), key.line);
-  assert.equal((await drive.where("computers", "account", "user_1")).length, 1);
+/** Another project of the same computer, in the account. */
+const another = async ({ store, sync }, name) => { const { id } = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-more-")), name }); await sync.now(); return id; };
 
-  const secret = await offered();
-  assert.equal((await say({ secret, project: project.id }, cookie, { ...FORM, origin: "https://other.example" })).status, 403);
-  for (const body of [{ secret, project: "none" }, { secret: "short", project: project.id }]) assert.ok([400, 409].includes((await say(body)).status));
-  const other = await enter("user_2");
-  assert.match(await page(other), /first add a project/);
-  assert.equal((await say({ secret, project: project.id }, other)).status, 409, "a project of someone else");
-  assert.equal((await say({ secret: key.secret, project: project.id }, other)).status, 409, "a key of someone else");
-  assert.equal((await send(secret, only(ranTask(1)))).status, 401);
+test("a person makes one key for the projects they choose, sees it once, and can disconnect it", async () => {
+  const site = await cloud(), { look, change, fresh, make, project, drive, enter, send, cookie } = site, api = await another(site, "api"), ids = [project.id, api];
+  assert.deepEqual(await look(), { status: 200, email: "user_1@example.com", computers: [], keys: [], projects: [{ id: api, name: "api", twin: false }, { id: project.id, name: "Shop", twin: false }] });
+  const made = await make(ids), { secret, id, key, line, host } = made;
+  assert.deepEqual([line, host, key], [`TOSCANINI_HISTORY_KEY=${secret}`, HOST, { id, name: "Shop and api", at: key.at, code: wordsOf(id), projects: ids }]);
+  const after = await look(); assert.deepEqual([after.keys, after.computers], [[key], []]);
+  assert.ok(!JSON.stringify([after, await drive.where("computers", "account", "user_1")]).includes(secret), "it is shown once and not kept");
+  // The same secret again is the same key, as the server has it, also with other projects.
+  for (const projects of [ids, [api], ["gone"]]) assert.deepEqual(await change("POST", { secret, projects }), { status: 200, key, line, host });
+  assert.equal((await look()).keys.length, 1);
 
-  await say({ id: key.id }, other);
-  assert.equal((await send(key.secret, only(ranTask(1)))).status, 200, "nobody else cancels it");
-  assert.equal((await say({ id: key.id })).status, 303);
-  assert.equal((await send(key.secret, only(ranTask(2)))).status, 401);
-  assert.equal((await say({ secret: key.secret, project: project.id })).status, 409, "a cancelled key does not come back");
-  assert.equal((await send(key.secret, only(ranTask(2)))).status, 401);
+  const other = await enter("user_2"), mine = (given) => ({ secret: fresh(), projects: [project.id], ...given });
+  assert.deepEqual((await look(other)).projects, []);
+  for (const [given, by, status] of [[mine(), other, 409], [mine({ secret }), other, 409], [mine({ projects: ["none"] }), cookie, 409], [mine({ projects: [project.id, "none"] }), cookie, 409], [mine({ secret: "short" }), cookie, 400], ...[[], undefined, "shop", [project.id, project.id], [1], Array.from({ length: 21 }, (_, at) => `p-${at}`)].map((projects) => [mine({ projects }), cookie, 400])]) { const answer = await change("POST", given, by); assert.equal(answer.status, status, JSON.stringify(given)); assert.ok(answer.error); }
+  assert.equal((await change("PUT", { id, projects: [api], was: ids }, other)).status, 409);
+  assert.equal((await change("DELETE", { id }, other)).status, 200);
+  assert.deepEqual([(await look()).keys, (await look(other)).keys], [[key], []], "nobody else changes or ends it");
+
+  assert.equal((await send(secret, only(ranTask(1)))).status, 200);
+  for (let at = 0; at < 2; at += 1) assert.deepEqual(await change("DELETE", { id }), { status: 200 });
+  assert.equal((await send(secret, only(ranTask(2)))).status, 401);
+  for (const answer of [await change("POST", { secret, projects: ids }), await change("PUT", { id, projects: [api], was: ids })]) assert.equal(answer.status, 409, "it does not come back");
+  assert.equal((await change("POST", { secret, projects: ids })).error, "This key was disconnected. Make a new one.");
+  assert.equal((await send(secret, only(ranTask(2)))).status, 401);
 });
 
-test("two projects with the same name can be told apart, and there are never more than 20 computers and keys", async () => {
-  const { store, sync, page, offered, say, project, drive, hub, lineIn } = await cloud();
-  const two = store.useProject({ path: mkdtempSync(join(tmpdir(), "toscanini-shop-")), name: "Shop" }); await sync.now();
-  for (const { id } of [project, two]) assert.ok((await page()).includes(`<option value="${id}">Shop (${id})</option>`), id);
+test("the page of the account changes only from Studio itself, with JSON, and needs a visit", async () => {
+  const { look, change, make, call, cookie, project, fresh } = await cloud(), { id, key } = await make(), bodies = { POST: { secret: fresh(), projects: [project.id] }, PUT: { id, projects: [project.id], was: [project.id] }, DELETE: { id } };
+  for (const [method, body] of Object.entries(bodies)) {
+    for (const headers of [{}, { origin: "https://other.example" }, { origin: "null" }]) assert.equal((await change(method, body, cookie, headers)).status, 403, method);
+    assert.equal((await change(method, body, cookie, { origin: URL_HERE, "content-type": "text/plain" })).status, 415);
+    assert.equal((await change(method, body, "")).status, 401);
+    for (const raw of ["{", "", `"${"x".repeat(4000)}"`]) assert.equal((await call(method, "/api/account", { cookie, raw, headers: { origin: URL_HERE, "content-type": "application/json", "content-length": raw.length } })).status, 400, `${method} ${raw.slice(0, 9)}`);
+  }
+  const send = async (method, value) => { const raw = JSON.stringify(value), { status, text } = await call(method, "/api/account", { cookie, raw, headers: { origin: URL_HERE, "content-type": "application/json", "content-length": raw.length } }); return [status, JSON.parse(text).error]; };
+  for (const method of Object.keys(bodies)) for (const body of [null, 1, "x", [], {}, { ...bodies[method] }, { ...bodies[method], email: ["user_1@example.com"] }]) assert.deepEqual(await send(method, body), [400, "This does not say which account it is for. Reload the page."], `${method} ${JSON.stringify(body)}`);
+  // What is not a text is not right, and never a fault of the server.
+  const text = key.id.slice(4), list = [project.id], wrong = { POST: [[{ secret: [bodies.POST.secret] }, /not complete/], [{ secret: 5 }, /not complete/], [{ projects: [list] }, /from 1 to 20/]], PUT: [[{ id: [id] }, /not a key/], [{ id: text }, /not a key/], [{ projects: [list] }, /from 1 to 20/], [{ was: [list] }, /which projects/], [{ was: project.id }, /which projects/]], DELETE: [[{ id: [id] }, /not a computer or a key/], [{ id: null }, /not a computer or a key/], [{ id: "x" }, /not a computer or a key/]] };
+  for (const [method, all] of Object.entries(wrong)) for (const [more, says] of all) { const { status, error } = await change(method, { ...bodies[method], ...more }); assert.equal(status, 400, method); assert.match(error, says); }
+  assert.equal((await change("PATCH", {})).status, 405);
+  assert.deepEqual((await look()).keys, [key]);
+  // Where this was before.
+  const to = async (by) => { const { status, headers } = await call("GET", "/auth/computers", by ? { cookie: by } : {}); return [status, headers.location]; };
+  assert.deepEqual(await to(cookie), [302, "/#/account"]); assert.match((await to())[1], /^https:\/\/api\.workos\.com\//);
+});
+
+test("what a browser asks for by itself starts no sign-in, so the one on its way is not lost", async () => {
+  const { call } = await web();
+  for (const path of ["/icon.svg?v=2", "/icon.svg", "/favicon.ico", "/licenses.txt", "/assets/index.js"]) { const answer = await call("GET", path); assert.deepEqual([answer.status, answer.cookies, answer.headers.location], [401, [], undefined], path); }
+  for (const path of ["/", "/?a=b.svg", "/index.html", "/anything"]) assert.equal((await call("GET", path)).headers.location, "/auth/login", path);
+});
+
+test("a page that shows one account changes nothing in another one that was opened meanwhile in the same browser", async () => {
+  const site = await cloud(), { look, change, make, enter, fresh, project, cookie } = site, { id, key } = await make(), other = await enter("user_2"), email = "user_1@example.com", says = { status: 409, error: "Another account is open in this browser now. Reload the page." };
+  for (const [method, body] of [["POST", { secret: fresh(), projects: [project.id] }], ["PUT", { id, projects: [project.id], was: [project.id] }], ["DELETE", { id }]]) assert.deepEqual(await change(method, { ...body, email }, other), says);
+  assert.deepEqual([(await look()).keys, (await look(other)).keys], [[key], []]);
+  for (let at = 0; at < 2; at += 1) assert.equal((await change("DELETE", { id, email }, cookie)).status, 200, "the same account, twice");
+});
+
+test("nobody changes the key of another person, also with projects of their own", async () => {
+  const site = await cloud(), { look, change, make, enter, hub, project } = site, { id, key } = await make(), other = await enter("user_2");
+  await hub.exchange("user_2", 0, [{ kind: "project", id: "theirs", base: 0, body: '{"name":"Theirs"}' }, { kind: "project", id: project.id, base: 0, body: '{"name":"Shop"}' }]);
+  for (const projects of [["theirs"], [project.id]]) assert.equal((await change("PUT", { id, projects, was: [project.id] }, other)).status, 409);
+  assert.deepEqual((await look()).keys, [key]);
+  assert.equal(await hub.changeKey(id, "user_2", [{ id: "theirs", name: "Theirs" }], [project.id]), null);
+});
+
+test("Account shows each connected computer with its code, the oldest first", async () => {
+  const { look, hub } = await cloud(), ids = ["b", "a"].map((letter) => fingerprint(letter.repeat(43))), at = ["2026-02-01T10:00:00.000Z", "2026-01-01T10:00:00.000Z"];
+  for (const [n, name] of ["Newer", "<b>x</b>"].entries()) await hub.addComputer(ids[n], { account: "user_1", email: "user_1@example.com", name, at: at[n] });
+  assert.deepEqual((await look()).computers, [1, 0].map((n) => ({ id: ids[n], name: ["Newer", "<b>x</b>"][n], at: at[n], code: wordsOf(ids[n]) })));
+});
+
+test("a computer whose fingerprint begins like the name of a key is still a computer", async () => {
+  const { look, hub, drive } = await cloud(), id = `key-${"x".repeat(39)}`; assert.equal(id.length, 43);
+  assert.equal(await hub.addComputer(id, { account: "user_1", email: "", name: "Mac", at: AT }), "");
+  for (let at = 0; at < 5; at += 1) assert.equal(await hub.addComputer(`key-${at}`, KEY), "", "it is none of the 5 keys");
+  const { computers, keys } = await look(); assert.deepEqual([computers.map((one) => one.id), keys.length], [[id], 5]);
+  const tired = createHub(drive, { keysADay: 1 }); for (let at = 0; at < 3; at += 1) await tired.computer(id, true); assert.equal(tired.keysOpen("user_1"), true, "and costs the keys nothing");
+});
+
+test("a key can have 20 projects, and its name says the first ones and how many more", async () => {
+  const { change, fresh, hub, make, project } = await cloud(), ids = Array.from({ length: 21 }, (_, at) => `p-${at}`);
+  await hub.exchange("user_1", 1e9, ids.map((id) => ({ kind: "project", id, base: 0, body: JSON.stringify({ name: id.toUpperCase() }) })));
+  const made = await change("POST", { secret: fresh(), projects: ids.slice(0, 20) }); assert.deepEqual([made.status, made.key.name, made.key.projects.length], [200, "P-0, P-1, P-2 and 17 more", 20]);
+  const { id } = await make(), names = []; let was = [project.id];
+  for (const many of [1, 2, 4, 5, 20]) { const answer = await change("PUT", { id, projects: ids.slice(0, many), was }); was = answer.projects; names.push(answer.name); }
+  assert.deepEqual(names, ["P-0", "P-0 and P-1", "P-0, P-1, P-2 and P-3", "P-0, P-1, P-2 and 2 more", "P-0, P-1, P-2 and 17 more"]);
+  assert.match((await change("PUT", { id, projects: ids, was })).error, /^Choose from 1 to 20 projects for a key\.$/);
+});
+
+test("looking up keys costs the person who asks, found or not, has an end each day, and leaves the day of the keys and of Studio alone", async () => {
+  const drive2 = memoryDrive(), alone = createHub(drive2); await withKeys(alone, "key-a");
+  await still(async () => {
+    for (let at = 0; at < 300; at += 1) await alone.look("user_1", at % 2 ? "nothing" : "key-a");
+    await assert.rejects(alone.look("user_1", "key-a"), (error) => error.status === 429);
+    assert.equal((await alone.look("user_2", "key-a")).found, null, "another person has their own");
+    assert.equal(alone.keysOpen("user_1"), true); assert.equal((await alone.projects("user_1")).length, 1);
+  });
+  // Nothing of it was taken from the day of the keys.
+  const tired = createHub(drive2, { keysADay: 1, reads: 1 }); for (let at = 0; at < 5; at += 1) assert.ok((await tired.look("user_1", "key-a")).found); assert.equal(tired.keysOpen("user_1"), true);
+});
+
+test("the same key asked again and again ends with a message, and it can still be used", async () => {
+  const { change, make, project, send } = await cloud({ perMinute: 1e6 }), { secret, id } = await make();
+  await still(async (pass) => {
+    let status = 200, many = 0, error; while (status === 200 && many < 400) { ({ status, error } = await change("POST", { secret, projects: [project.id] })); many += 1; }
+    assert.deepEqual([status, error], [429, "This account did too much today. It goes on by itself in a while."]); assert.ok(many > 250, String(many));
+    assert.equal((await change("DELETE", { id })).status, 429); assert.equal((await send(secret, only())).status, 200);
+    pass(10 * 60_000); assert.equal((await change("DELETE", { id })).status, 200, "some minutes later it goes on");
+  });
+});
+
+test("changing a key has an end each day too, and then nothing changes", async () => {
+  const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a"); const both = [["shop"], ["api"]]; let went = 0;
+  await still(async () => { await assert.rejects(async () => { for (; went < 400; went += 1) await hub.changeKey("key-a", "user_1", both[(went + 1) % 2].map((id) => ({ id, name: id })), both[went % 2]); }, (error) => error.status === 429); });
+  assert.ok(went > 250 && went < 300, String(went)); assert.equal((await drive.read(["computers/key-a"]))[0].projects, JSON.stringify(both[went % 2]));
+});
+
+test("what a key added to a project that was taken out stays when the key is full, and goes on when it is marked again", async () => {
+  const site = await cloud(), { make, send, things, change, project, drive } = site, api = await another(site, "api"), { secret, id } = await make([project.id, api]);
+  const many = (from, count, visits = 1) => Array.from({ length: count }, (_, n) => ranTask(from + n, { visits: Array(visits).fill(ranVisit()) })), told = (from, count) => Array.from({ length: count }, (_, n) => gotThrough({ link: `https://x.yy/${from + n}`, at: new Date(Date.parse(AT) + (from + n) * 1000).toISOString() }));
+  const add = async (repository, runs, misses = []) => { for (let at = 0; at < Math.max(runs.length, misses.length); at += 10) { const { status, body } = await send(secret, { repository, runs: runs.slice(at, at + 10), misses: misses.slice(at, at + 10) }); assert.equal(status, 200); assert.deepEqual([...new Set([...body.runs, ...body.misses])], ["kept"]); } };
+  const count = async () => { const all = [...await things(), ...await things("miss")]; return ["run", "miss"].flatMap((kind) => [project.id, api].map((wanted) => all.filter((one) => one.kind === kind && one.body.project === wanted).length)); };
+  await add("api", many(1, 20), told(1, 20));
+  await change("PUT", { id, projects: [project.id], was: [project.id, api] });
+  await add("shop", many(100, 70), told(100, 110)); assert.deepEqual(await count(), [60, 20, 100, 20]);
+  // Marked again: it goes on with the same records, and from now on they make room as any other.
+  await change("PUT", { id, projects: [project.id, api], was: [project.id] });
+  await add("api", many(1, 20, 2)); assert.deepEqual(await count(), [60, 20, 100, 20]);
+  await add("shop", many(300, 5)); assert.deepEqual(await count(), [65, 15, 100, 20]);
+  // The key knows each record it still has, and no other.
+  assert.equal(JSON.parse((await drive.read([`computers/${id}`]))[0].kept).length, 200);
+});
+
+test("a key goes on knowing only the newest of what it added to projects it does not have", async () => {
+  const drive = memoryDrive(), hub = createHub(drive), entry = (n, project) => ({ kind: "run", name: `r-${n}`, project, id: `run-${n}`, seq: n, date: n });
+  await hub.addComputer("key-a", { ...KEY, projects: '["shop","api"]', kept: JSON.stringify([...Array.from({ length: 1200 }, (_, n) => entry(n, "api")), entry(0, "shop")]) });
+  await hub.changeKey("key-a", "user_1", [{ id: "shop", name: "Shop" }], ["shop", "api"]);
+  const kept = JSON.parse((await drive.read(["computers/key-a"]))[0].kept); assert.deepEqual([kept.length, kept[0], kept.at(-1)], [1001, entry(200, "api"), entry(0, "shop")]);
+});
+
+test("a name that only looks like an id finds its project, and the id of one that is not marked never finds another", async () => {
+  const site = await cloud(), { make, send, things } = site, long = "a-very-long-name-for-a-project-that-nobody-would-ever-write", ids = [await another(site, "my--shop"), await another(site, long)], spaced = await another(site, long.replaceAll("-", " ")), { secret } = await make(ids);
+  const to = async (repository) => { const { status, body } = await send(secret, { repository, ...only(ranTask(1)) }); return [status, body.why]; };
+  for (const word of ["my--shop", "my-shop", long, long.slice(0, 48).replace(/-$/, "")]) assert.deepEqual(await to(word), [200, undefined], word);
+  assert.deepEqual((await things()).map(({ body }) => body.project).sort(), [...ids].sort());
+  for (const word of [spaced, `${long.slice(0, 48)}-abc123`, `${long}-too`]) assert.deepEqual(await to(word), [403, "project"], word);
+});
+
+/** What a browser sends from the only form of a page: where, and each field as the page has it, with what the person wrote. */
+function formIn(text, written = {}) {
+  const plain = (value) => value.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(code)), [, to] = /<form method="post" action="([^"]+)">/.exec(text), fields = new URLSearchParams();
+  for (const [input] of text.matchAll(/<input[^>]*>/g)) { const name = / name="([^"]*)"/.exec(input)[1]; fields.set(name, written[name] ?? plain(/ value="([^"]*)"/.exec(input)?.[1] ?? "")); }
+  return { to, raw: fields.toString() };
+}
+test("the small pages work as a browser uses them: their own form, no script, and a name is only text", async () => {
+  const { call, cookie, look, enter } = await cloud(), name = `<b>x</b>"'&`, mark = fingerprint("m".repeat(43)), get = (path, by = cookie) => call("GET", path, { cookie: by });
+  const press = (text, written, headers = FORM, by = cookie) => { const { to, raw } = formIn(text, written); return call("POST", to, { cookie: by, raw, headers: { ...headers, "content-length": Buffer.byteLength(raw) } }); };
+  const small = ({ headers, text }, title) => { assert.ok(text.includes(`<h1>${title}</h1>`) && text.includes(`<title>${title}</title>`), text); assert.match(headers["content-security-policy"], /^default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/); assert.equal(headers["referrer-policy"], "same-origin"); assert.doesNotMatch(text, /<script|<b>x| on\w+=|javascript:/i); assert.match(text, /class="brand"/); };
+  const asks = await get(`/auth/link?${new URLSearchParams({ id: mark, name })}`); assert.equal(asks.status, 200); small(asks, "Connect &#60;b&#62;x&#60;/b&#62;&#34;&#39;&#38;?");
+  assert.ok(asks.text.includes(`<strong>${wordsOf(mark)}</strong>`)); assert.equal(formIn(asks.text).to, "/auth/link");
+  assert.match(asks.text, /connected to the account of <strong>user_1@example\.com<\/strong>/); assert.match(asks.text, /<form .*<button class="solid">Connect<\/button>.*<\/form>/s);
+  for (const headers of [{ "content-type": FORM["content-type"] }, { ...FORM, origin: "https://other.example" }]) assert.equal((await press(asks.text, {}, headers)).status, 403);
+  assert.deepEqual((await look()).computers, []);
+  const done = await press(asks.text); assert.equal(done.status, 200); small(done, "Connected");
+  assert.deepEqual((await look()).computers.map((one) => [one.id, one.name, one.code]), [[mark, name, wordsOf(mark)]]);
+  const other = await enter("user_2"), theirs = await get(`/auth/link?${new URLSearchParams({ id: mark, name })}`, other), used = await press(theirs.text, {}, FORM, other); assert.equal(used.status, 409); small(used, "This computer was not connected"); assert.match(used.text, /already used.*href="\/#\/account"/s);
+  const broken = await get("/auth/link?id=x"); assert.equal(broken.status, 400); small(broken, "This link is not complete");
+
+  const sure = await get("/auth/delete"); assert.equal(sure.status, 200); small(sure, "Delete your account?"); assert.equal(formIn(sure.text).to, "/auth/delete"); assert.doesNotMatch(sure.text, /role="alert"/); assert.match(sure.text, /<form .*<button class="solid danger">Delete my account<\/button>.*<\/form>/s);
+  for (const text of ["", "remove"]) { const no = await press(sure.text, { sure: text }); assert.equal(no.status, 400); small(no, "Delete your account?"); assert.match(no.text, /<p class="problem" role="alert">Write the word delete first\.<\/p>/); }
+  assert.equal((await look()).computers.length, 1, "nothing went");
+  const gone = await press(sure.text, { sure: " Delete " }); assert.equal(gone.status, 200); small(gone, "Your account is deleted"); assert.equal((await look()).status, 401);
+});
+
+test("a small page acts only on the account it names, also when another one is open in the browser by now", async () => {
+  const { call, cookie, enter, look, things } = await cloud(), other = await enter("user_2"), mark = fingerprint("m".repeat(43)), path = `/auth/link?id=${mark}&name=Mac+%26+more`;
+  const press = (to, fields, by) => { const raw = new URLSearchParams(fields).toString(); return call("POST", to, { cookie: by, raw, headers: { ...FORM, "content-length": raw.length } }); }, fields = (text, written) => new URLSearchParams(formIn(text, written).raw), without = (given) => { given.delete("email"); return given; };
+  const [link, sure] = [(await call("GET", path, { cookie })).text, (await call("GET", "/auth/delete", { cookie })).text], untouched = async () => { assert.deepEqual([(await look()).status, (await look()).computers, (await look(other)).status, (await look(other)).computers, (await things("project")).length], [200, [], 200, [], 1]); };
+  // The page was opened by the first one, and the form goes with the visit of the second one.
+  for (const [to, given, nothing, again] of [["/auth/link", fields(link), "The computer was not connected.", `/auth/link?id=${mark}&amp;name=Mac+%26+more`], ["/auth/delete", fields(sure, { sure: "delete" }), "Nothing was deleted.", "/auth/delete"]]) {
+    const { status, text, cookies } = await press(to, given, other); assert.deepEqual([status, cookies], [409, []]);
+    for (const part of ["<h1>Another account is open in this browser now</h1>", "for user_1@example.com", "signed in as user_2@example.com", nothing, `href="${again}">Open the page again`]) assert.ok(text.includes(part), part);
+    await untouched();
+    const next = await call("GET", again.replace("&amp;", "&"), { cookie: other }); assert.equal(next.status, 200); assert.equal(fields(next.text).get("email"), "user_2@example.com");
+  }
+  const wild = await press("/auth/delete", { sure: "delete", email: "<b>x</b>" }, other); assert.equal(wild.status, 409); assert.doesNotMatch(wild.text, /<b>x/);
+  // A page from before this does not say for whom it was: it is shown again, and that one works.
+  const old = await press("/auth/link", without(fields(link)), cookie); assert.deepEqual([old.status, fields(old.text).toString()], [400, fields(link).toString()]);
+  const asked = await press("/auth/delete", without(fields(sure, { sure: "delete" })), cookie); assert.equal(asked.status, 400); assert.match(asked.text, /role="alert">This page was open for too long/); await untouched();
+  assert.equal((await press("/auth/link", fields(old.text), cookie)).status, 200); assert.deepEqual((await look()).computers.map(({ name }) => name), ["Mac & more"]);
+  assert.equal((await press("/auth/delete", fields(asked.text, { sure: "delete" }), cookie)).status, 200); assert.deepEqual([(await look()).status, (await look(other)).status], [401, 200]);
+});
+
+test("an email that is long is whole in the form", async () => {
+  const email = `${"a".repeat(64)}@${"b".repeat(60)}.${"c".repeat(60)}.example.com`, { call, session } = await web({ id: "user_1", email, email_verified: true }, { emails: [] }), cookie = await session();
+  const { raw } = formIn((await call("GET", "/auth/delete", { cookie })).text, { sure: "delete" }); assert.equal((await call("POST", "/auth/delete", { cookie, raw, headers: { ...FORM, "content-length": raw.length } })).status, 200);
+});
+
+test("a key opens nothing of the account, and a computer with its own Studio has no such page", async () => {
+  const { make, call, project } = await cloud(), { secret, id } = await make();
+  for (const method of ["GET", "POST", "PUT", "DELETE"]) assert.equal((await call(method, "/api/account", { headers: { authorization: `Bearer ${secret}`, origin: URL_HERE }, ...(method === "GET" ? {} : { body: { email: "user_1@example.com", id, secret, projects: [project.id], was: [project.id] } }) })).status, 401, method);
+  const local = createStudio({ home: mkdtempSync(join(tmpdir(), "toscanini-local-")) }); servers.push(local); await new Promise((done) => local.listen(0, "127.0.0.1", done));
+  const at = `http://127.0.0.1:${local.address().port}`, first = await fetch(`${at}/?key=${local.key}`, { redirect: "manual" }), cookie = first.headers.get("set-cookie")?.split(";")[0] ?? "";
+  assert.equal((await fetch(`${at}/api/state`, { headers: { cookie } })).status, 200); assert.equal((await fetch(`${at}/api/account`, { headers: { cookie } })).status, 404);
+});
+
+test("after signing in at the earlier address of the account, its page in Studio opens", async () => {
+  const { arriveFrom } = await web();
+  assert.deepEqual([await arriveFrom("/auth/computers"), await arriveFrom("/auth/login")], ["/#/account", "/#/flows"]);
+});
+
+test("when the server cannot read or write, the account says so, and the same key can be asked again", async () => {
+  const { drive, change, fresh, project, look } = await cloud(), { write } = drive, secret = fresh(), { error } = console; console.error = () => {};
+  // It is written, and the answer of Firestore gets lost.
+  drive.write = async (writes) => { await write(writes); drive.write = write; throw new Error("PRIVATE"); };
+  const lost = await change("POST", { secret, projects: [project.id] }); console.error = error;
+  assert.deepEqual([lost.status, lost.error], [503, "This did not finish. Try again in a while."]);
+  assert.equal((await change("POST", { secret, projects: [project.id] })).status, 200); assert.equal((await look()).keys.length, 1);
+});
+
+test("projects whose name does not tell them apart are marked, and there are never more than 20 computers and keys", async () => {
+  const site = await cloud(), { look, change, fresh, project, hub } = site;
+  for (const name of ["shop", "shop!", "商店", "api"]) await another(site, name);
+  assert.deepEqual((await look()).projects.map(({ name, twin }) => [name, twin]).sort(), [["Shop", true], ["api", false], ["shop", true], ["shop!", true], ["商店", true]].sort());
   for (let at = 0; at < 19; at += 1) await hub.addComputer(`m${at}`, { account: "user_1", email: "", name: "", at: "" });
-  const secret = await offered(), form = { secret, project: project.id }, both = await Promise.all([say(form), say(form)]);
-  assert.deepEqual(both.map(({ status, text }) => [status, lineIn(text)]), Array(2).fill([200, `shop:${secret}`]), "pressed twice");
-  assert.equal((await drive.where("computers", "account", "user_1")).length, 20);
-  assert.match((await say({ secret: await offered(), project: project.id })).text, /too many computers/);
-  assert.equal((await say(form)).status, 200, "the last one can still be read again");
-  assert.equal((await drive.where("computers", "account", "user_1")).length, 20);
-});
-
-test("the page of a new key shows the code Account shows for it, so two keys of one project can be told apart", async () => {
-  const { make, page } = await cloud(), keys = [await make(), await make()], account = await page();
-  const shown = keys.map(({ text }) => /the code <strong>([\dA-F]{4}-[\dA-F]{4})<\/strong>/.exec(text)?.[1]);
-  const listed = keys.map(({ id }) => new RegExp(`the code ([\\dA-F]{4}-[\\dA-F]{4})</small></span><input type="hidden" name="id" value="${id}">`).exec(account)?.[1]);
-  assert.ok(listed.every(Boolean)); assert.deepEqual(shown, listed);
-  assert.notEqual(shown[0], shown[1]);
+  const given = { secret: fresh(), projects: [project.id] }, both = await Promise.all([change("POST", given), change("POST", given)]);
+  assert.deepEqual(both.map(({ status, line }) => [status, line]), Array(2).fill([200, `TOSCANINI_HISTORY_KEY=${given.secret}`]), "pressed twice");
+  assert.match((await change("POST", { ...given, secret: fresh() })).error, /too many computers/);
+  assert.equal((await change("POST", given)).status, 200, "the last one can still be read again");
+  const { computers, keys } = await look(); assert.deepEqual([computers.length, keys.length], [19, 1]);
 });
 
 test("a button pressed twice at once in an account that is full now makes one key, and both answers show it", async () => {
-  for (const [others, more] of [[19, {}], [4, { project: "shop", kept: "[]" }]]) {
-    const { offered, say, project, drive, hub, lineIn } = await cloud(), where = drive.where;
-    for (let at = 0; at < others; at += 1) assert.equal(await hub.addComputer(`m${at}`, { account: "user_1", email: "", name: "", at: AT, ...more }), "");
-    const secret = await offered(), form = { secret, project: project.id }; let first;
+  for (const [others, name, more] of [[19, "m", {}], [4, "key-", KEY]]) {
+    const { change, fresh, project, drive, hub } = await cloud(), where = drive.where;
+    for (let at = 0; at < others; at += 1) assert.equal(await hub.addComputer(`${name}${at}`, { account: "user_1", email: "", name: "", at: AT, ...more }), "");
+    const given = { secret: fresh(), projects: [project.id] }; let first;
     // The second one already saw that the key is not there, and the first one takes the last place before it counts them.
-    drive.where = async (...asked) => { if (asked[0] === "computers") { drive.where = where; first = await say(form); } return where.apply(drive, asked); };
-    const second = await say(form);
-    assert.deepEqual([first, second].map(({ status, text }) => [status, lineIn(text)]), Array(2).fill([200, `shop:${secret}`]));
+    drive.where = async (...asked) => { if (asked[0] === "computers") { drive.where = where; first = await change("POST", given); } return where.apply(drive, asked); };
+    const second = await change("POST", given);
+    assert.deepEqual([first, second].map(({ status, line }) => [status, line]), Array(2).fill([200, `TOSCANINI_HISTORY_KEY=${given.secret}`]));
     assert.equal((await hub.computers("user_1")).length, others + 1);
-    assert.match((await say({ secret: await offered(), project: project.id })).text, /too many computers|5 keys/, "another one still does not fit");
+    assert.match((await change("POST", { ...given, secret: fresh() })).error, /too many computers|5 keys/, "another one still does not fit");
   }
 });
 
+test("a key adds to the projects it has, by their name or id, and to no other, without a word of what is in the account", async () => {
+  const site = await cloud(), { make, send, things, project, change, store, sync, counter } = site, api = await another(site, "api"), web = await another(site, "website"), { secret, id } = await make([project.id, api]);
+  const to = async (repository, ...runs) => { const { status, body } = await send(secret, { repository, ...only(...runs) }); return [status, body.runs ?? body.why]; };
+  const where = async () => (await things()).map(({ body }) => body.project).sort(), ids = (...all) => all.sort();
+  // The same task of the same second in two projects is two records.
+  assert.deepEqual([await to("shop", ranTask(1)), await to("api", ranTask(1)), await to(api, ranTask(1))], [[200, ["kept"]], [200, ["kept"]], [200, ["kept"]]]);
+  assert.deepEqual(await where(), ids(project.id, api));
+  const before = JSON.stringify(await counter());
+  for (const name of ["website", web, "nothing", "item", "item-"]) assert.deepEqual(await to(name, ranTask(1)), [403, "project"], name);
+  assert.deepEqual(Object.keys((await send(secret, { repository: "website", ...only(ranTask(1)) })).body).sort(), ["error", "why"]);
+  assert.doesNotMatch(JSON.stringify((await send(secret, { repository: "website", ...only(ranTask(1)) })).body), /shop|api|website/i);
+  assert.equal(JSON.stringify(await counter()), before);
+
+  // Marked now, and another one taken out. What it added there stays.
+  assert.deepEqual((await change("PUT", { id, projects: [project.id, web], was: [project.id, api] })).projects, [project.id, web]);
+  assert.deepEqual([await to("website", ranTask(1)), await to("api", ranTask(2)), await to("shop", ranTask(2))], [[200, ["kept"]], [403, "project"], [200, ["kept"]]]);
+  assert.deepEqual(await where(), ids(project.id, project.id, api, web));
+  await change("PUT", { id, projects: [project.id, web, api], was: [project.id, web] });
+  assert.deepEqual(await to("api", ranTask(1, { visits: [ranVisit(), ranVisit()] }), ranTask(2)), [200, ["kept", "kept"]]);
+  assert.deepEqual(await where(), ids(project.id, project.id, api, api, web), "the record it added before is still its own");
+
+  // Another name in Studio.
+  const own = store.readProject(web); store.saveProject(web, { ...own, name: "Store" }, own.rev); await sync.now();
+  assert.deepEqual([await to("website", ranTask(3)), await to("store", ranTask(3))], [[403, "project"], [200, ["kept"]]]);
+});
+
+test("two projects of a key with one name add nothing until the id says which, and a name that nobody can read counts only by its id", async () => {
+  const site = await cloud(), { make, send, things, project, change } = site, two = await another(site, "shop!"), [one, other] = [await another(site, "商店"), await another(site, "餐厅")];
+  const { secret, id } = await make([project.id, two, one]), to = async (repository) => { const { status, body } = await send(secret, { repository, ...only(ranTask(1)) }); return [status, body.why]; };
+  assert.deepEqual([await to("shop"), (await things()).length], [[409, "two"], 0]);
+  for (const exact of [two, project.id]) assert.deepEqual(await to(exact), [200, undefined]);
+  for (const name of ["item", "item-", "item--", other]) assert.deepEqual(await to(name), [403, "project"], name);
+  assert.deepEqual([await to(one), (await things()).map(({ body }) => body.project).sort()], [[200, undefined], [project.id, two, one].sort()]);
+  await change("PUT", { id, projects: [two], was: [project.id, two, one] }); assert.deepEqual(await to("shop"), [200, undefined]);
+  // The id of a project that is not marked is not read as the name of one that is, however long both are.
+  const long = "a very long name for a project that nobody would ever write", [first, second] = [await another(site, long), await another(site, long)];
+  const next = await make([first]); assert.deepEqual([(await send(next.secret, { repository: second, ...only(ranTask(1)) })).status, (await send(next.secret, { repository: first, ...only(ranTask(1)) })).status], [403, 200]);
+});
+
+test("the projects of a key change only from what the page saw, and a name from before serves while they cannot be read", async () => {
+  const site = await cloud(), { make, change, look, project, drive } = site, [api, web] = [await another(site, "api"), await another(site, "website")], { id } = await make([project.id, api]);
+  assert.equal((await change("PUT", { id, projects: [project.id], was: [api, project.id] })).status, 200);
+  const late = await change("PUT", { id, projects: [project.id, api, web], was: [project.id, api] }); assert.equal(late.status, 409); assert.match(late.error, /somewhere else/);
+  assert.deepEqual((await look()).keys.map(({ name, projects }) => [name, projects]), [["Shop", [project.id]]]);
+  for (let at = 0; at < 2; at += 1) assert.deepEqual((await change("PUT", { id, projects: [web, project.id], was: [project.id] })).projects, [web, project.id], "the same Save twice");
+  for (const [given, status] of [[{ was: undefined }, 400], [{ projects: [] }, 400], [{ projects: ["gone"] }, 409], [{ id: id.slice(4) }, 400], [{ id: 5 }, 400]]) assert.equal((await change("PUT", { id, projects: [project.id], was: [web, project.id], ...given })).status, status, JSON.stringify(given));
+  const [kept] = await drive.where("computers", "account", "user_1"); assert.deepEqual([kept.name, kept.projects], ["website and Shop", JSON.stringify([web, project.id])]);
+});
+
+test("changing a key while a machine adds, or while it is disconnected, loses neither, in any order", async () => {
+  const site = await cloud(), { make, send, things, change, look, drive, project, call, enter } = site, api = await another(site, "api"), { write } = drive, { secret, id } = await make([project.id, api]);
+  /** Does `work` between the next read and its write. */
+  const during = (work) => { drive.write = async (writes) => { drive.write = write; await work(); return write(writes); }; };
+  const add = async (repository, at) => (await send(secret, { repository, ...only(ranTask(at)) })).status, put = (projects, was, by) => change("PUT", { id, projects, was }, by), records = async () => (await things()).length;
+  const entries = async () => JSON.parse((await drive.read([`computers/${id}`]))[0].kept).length;
+  during(async () => assert.equal((await put([project.id], [project.id, api])).status, 200)); assert.equal(await add("shop", 1), 200);
+  assert.deepEqual([await records(), await entries(), (await look()).keys[0].projects], [1, 1, [project.id]]);
+  during(async () => assert.equal(await add("shop", 2), 200)); assert.equal((await put([project.id, api], [project.id])).status, 200);
+  assert.deepEqual([await records(), await entries(), (await look()).keys[0].projects], [2, 2, [project.id, api]]);
+  during(() => put([project.id], [project.id, api])); assert.equal(await add("api", 3), 403, "taken out first");
+  assert.equal((await send(secret, only(ranTask(2, { visits: [ranVisit(), ranVisit()] })))).body.runs[0], "kept"); assert.equal(await records(), 2, "it goes on with its own");
+
+  during(() => change("DELETE", { id })); assert.equal((await put([project.id, api], [project.id])).status, 409);
+  assert.deepEqual([await add("shop", 4), (await look()).keys], [401, []]);
+  const next = await make(); drive.write = async (writes) => { drive.write = write; await call("POST", "/auth/delete", { cookie: await enter("user_1"), headers: { ...FORM, "content-length": SURE_1.length }, raw: SURE_1 }); return write(writes); };
+  await change("PUT", { id: next.id, projects: [api], was: [project.id] });
+  assert.deepEqual([(await send(next.secret, only(ranTask(5)))).status, (await look(await enter("user_1"))).keys], [401, []]);
+});
+
+test("the projects of a key share its 60 tasks, and a place that changes project is right on a computer too", async () => {
+  const site = await cloud(), { make, send, things, store, sync, project } = site, api = await another(site, "api"), { secret } = await make([project.id, api]);
+  for (let at = 0; at < 60; at += 20) assert.deepEqual(new Set((await send(secret, only(...Array.from({ length: 20 }, (_, n) => ranTask(at + n + 1))))).body.runs), new Set(["kept"]));
+  await sync.now(); const many = (id) => store.runs().filter((run) => run.project === id).length; assert.deepEqual([many(project.id), many(api)], [60, 0]);
+  assert.deepEqual((await send(secret, { repository: "api", ...only(ranTask(90)) })).body.runs, ["kept"]);
+  const all = await things(); assert.deepEqual([all.length, all.filter(({ body }) => body.project === api).length], [60, 1]);
+  await sync.now(); assert.deepEqual([many(project.id), many(api)], [59, 1]);
+  store.close();
+});
+
+test("a project that is gone leaves the others of the key, and with none left the key can get another one", async () => {
+  const site = await cloud(), { make, send, change, look, hub, things, project } = site, api = await another(site, "api"), web = await another(site, "website"), { secret, id } = await make([project.id, api]);
+  const gone = async (wanted) => { const { seq } = (await things("project")).find((item) => item.id === wanted); await hub.exchange("user_1", 0, [{ kind: "project", id: wanted, base: seq, body: null }]); }, to = async (repository) => { const { status, body } = await send(secret, { repository, ...only(ranTask(1)) }); return [status, body.why]; };
+  await gone(project.id); assert.deepEqual([await to("shop"), await to("api")], [[403, "project"], [200, undefined]]);
+  assert.deepEqual((await look()).keys[0].projects, [project.id, api]);
+  assert.deepEqual((await change("PUT", { id, projects: [api], was: [project.id, api] })).projects, [api]);
+  await gone(api); assert.deepEqual([await to("api"), await to("shop")], [[410, "gone"], [410, "gone"]]);
+  assert.equal((await change("PUT", { id, projects: [web], was: [api] })).status, 200); assert.deepEqual(await to("website"), [200, undefined]);
+});
+
+test("a key that an earlier server made is one of a single project, and can be changed and disconnected", async () => {
+  const site = await cloud(), { send, things, change, look, hub, drive, project, sync } = site, api = await another(site, "api"), secret = "e".repeat(43), id = `key-${fingerprint(secret)}`;
+  // It added this task, and remembered it without saying the project.
+  const body = JSON.stringify(bare("run", cleanRun(ranTask(1, { project: project.id, status: "open", finished: null })))), { done: [{ seq }] } = await hub.exchange("user_1", 0, [{ kind: "run", id: "run-0123456789ab", base: 0, body }]);
+  await drive.write([[`computers/${id}`, { account: "user_1", email: "user_1@example.com", name: "Shop", at: AT, project: project.id, kept: JSON.stringify([{ kind: "run", name: JSON.parse(body).task, id: "run-0123456789ab", seq, date: Date.parse(ranTask(1).started) }]) }]]);
+  const { keys, computers } = await look(); assert.deepEqual([keys.map((key) => key.projects), computers], [[[project.id]], []]);
+  const put = (projects, was) => change("PUT", { id, projects, was });
+  assert.deepEqual((await put([project.id, api], [project.id])).projects, [project.id, api]);
+  const [kept] = await drive.read([`computers/${id}`]); assert.equal("project" in kept, false);
+  assert.deepEqual([(await send(secret, only(ranTask(1)))).body.runs, (await send(secret, { repository: "api", ...only(ranTask(1)) })).body.runs], [["kept"], ["kept"]]);
+  assert.deepEqual((await things()).map(({ id: at, body: run }) => [at === "run-0123456789ab", run.project, run.status]).sort(), [[true, project.id, "finished"], [false, api, "finished"]].sort());
+  for (let at = 0; at < 4; at += 1) await hub.addComputer(`key-${at}`, KEY);
+  assert.match(await hub.addComputer("key-9", KEY), /5 keys/);
+  await change("DELETE", { id }); assert.equal((await send(secret, only())).status, 401); await sync.now();
+});
+
 test("a key opens one address, and no computer opens that one", async () => {
-  const { make, send, hub, counter, enter, call, say } = await cloud(), key = await make(), before = JSON.stringify(await counter());
+  const { make, send, hub, counter, enter, call, look, change } = await cloud(), key = await make(), before = JSON.stringify(await counter());
   for (const [method, path, body] of [["POST", "/api/sync", { since: 0, changes: [], account: "user_1" }], ["GET", "/api/listen"], ["GET", "/auth/computer"], ["DELETE", "/auth/computer"], ["GET", "/api/history"], ["GET", "/api/state"], ["PUT", "/api/history", only()]]) assert.equal((await send(key.secret, body, method, path)).status, 401, `${method} ${path}`);
   assert.equal(JSON.stringify(await counter()), before);
   assert.equal((await send(key.secret, only())).status, 200, "it is still there");
   const computer = "c".repeat(43); await hub.addComputer(fingerprint(computer), { account: "user_1", email: "user_1@example.com", name: "Mac", at: AT });
   assert.equal((await send(computer, only(ranTask(1)))).status, 401);
   assert.equal((await send(computer, { since: 0, changes: [], account: "user_1" }, "POST", "/api/sync")).status, 200);
-  for (const body of [{}, { runs: [] }, { runs: {}, misses: [] }, only(...Array(21).fill(ranTask(1)))]) assert.equal((await send(key.secret, body)).status, 400);
+  for (const body of [{ repository: undefined, ...only() }, { repository: "My Shop", ...only() }, {}, { runs: [] }, { runs: {}, misses: [] }, only(...Array(21).fill(ranTask(1)))]) assert.equal((await send(key.secret, body)).status, 400);
   // The account goes, and a new one of the same person has nothing of it.
-  await call("POST", "/auth/delete", { cookie: await enter("user_1"), headers: { ...FORM, "content-length": 11 }, raw: "sure=delete" });
+  await call("POST", "/auth/delete", { cookie: await enter("user_1"), headers: { ...FORM, "content-length": SURE_1.length }, raw: SURE_1 });
   assert.equal((await send(key.secret, only(ranTask(1)))).status, 401);
-  assert.doesNotMatch((await call("GET", "/auth/computers", { cookie: await enter("user_1") })).text, /Only adds/);
-  assert.equal((await say({ id: key.id }, await enter("user_1"))).status, 303);
+  const again = await enter("user_1"); assert.deepEqual((await look(again)).keys, []);
+  assert.deepEqual([(await change("DELETE", { id: key.id }, again)).status, (await change("PUT", { id: key.id, projects: ["shop"], was: ["shop"] }, again)).status], [200, 409]);
 });
 
 test("what a key sends is kept in its project, without any text, once, and only goes forward", async () => {
@@ -781,14 +1083,14 @@ test("a key that comes back while the account closes adds nothing", async () => 
   const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a");
   await hub.close("user_1", Date.now());
   // Another server, which did not see it close.
-  for (const one of [hub, createHub(drive)]) await assert.rejects(one.add("key-a", "user_1", [bulk(1, 10)]), /deleted/);
+  for (const one of [hub, createHub(drive)]) await assert.rejects(adding(one, "key-a", [bulk(1, 10)]), /deleted/);
   await hub.clear("user_1");
   assert.equal((await heldBy(drive, "run")).length, 0);
 });
 
 test("two keys made at the same moment never make more than 5", async () => {
   const drive = memoryDrive(), hub = createHub(drive); await withKeys(hub, "key-a", "key-b", "key-c", "key-d");
-  const said = await Promise.all(["key-e", "key-f"].map((name) => hub.addComputer(name, { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" })));
+  const said = await Promise.all(["key-e", "key-f"].map((name) => hub.addComputer(name, KEY)));
   const { length } = await hub.computers("user_1"); assert.ok(length <= 5, `${length} keys`);
   assert.equal(said.filter((problem) => /5 keys/.test(problem)).length, 6 - length, said.join());
 });
@@ -816,12 +1118,12 @@ test("a key keeps 60 tasks, and a new one takes the place of its own oldest", as
 test("a full account says later, and a day that is used up stops the key and not the person", async () => {
   const tight = memoryDrive(), small = createHub(tight, { mostThings: 3 }), body = (name) => JSON.stringify({ name }), item = (n) => ({ kind: "run", name: `r-${n}`, date: n, body: JSON.stringify({ started: AT, visits: [], flow: { steps: [] } }) });
   await small.exchange("user_1", 0, [["project", "shop"], ["member", "ana"]].map(([kind, id]) => ({ kind, id, base: 0, body: body(id) })));
-  await small.addComputer("key-1", { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" });
-  assert.deepEqual(await small.add("key-1", "user_1", [item(1), item(2)]), ["later", "kept"]);
+  await small.addComputer("key-1", KEY);
+  assert.deepEqual(await adding(small, "key-1", [item(1), item(2)]), ["later", "kept"]);
   await small.exchange("user_1", 0, [{ kind: "member", id: "ana", base: 2, body: null }]);
-  assert.deepEqual(await small.add("key-1", "user_1", [item(1), item(2)]), ["kept", "kept"]);
+  assert.deepEqual(await adding(small, "key-1", [item(1), item(2)]), ["kept", "kept"]);
 
-  const tired = createHub(tight, { mostThings: 3, keysADay: 12 }), day = () => tired.add("key-1", "user_1", [item(2)]);
+  const tired = createHub(tight, { mostThings: 3, keysADay: 12 }), day = () => adding(tired, "key-1", [item(2)]);
   await still(async () => {
     for (let at = 0; at < 3; at += 1) await day();
     await assert.rejects(day(), (error) => error.status === 429);
@@ -829,20 +1131,20 @@ test("a full account says later, and a day that is used up stops the key and not
   });
   assert.equal((await tired.exchange("user_1", 0, [])).things.length, 4);
 
-  const { make, send, page, say, hub, sync, store, counter } = await cloud(), key = await make(), second = await make(), answers = [];
+  const { make, send, look, change, hub, sync, store, counter } = await cloud(), key = await make(), second = await make(), answers = [];
   await still(async () => { for (let at = 0; at < 62; at += 1) answers.push((await send(key.secret, only())).status); for (let at = 0; at < 2; at += 1) answers.push((await send(second.secret, only())).status); });
   assert.deepEqual([answers[59], answers[61], answers[62], answers[63]], [200, 429, 200, 200], "each key has its own 60, from its second request on");
   store.createMember({ name: "Ana" }); const { seq } = await counter(); await sync.now();
   assert.ok((await counter()).seq > seq);
-  assert.match(await page(), /Only adds/);
-  for (const { id } of [key, second]) await say({ id });
+  assert.equal((await look()).keys.length, 2);
+  for (const { id } of [key, second]) await change("DELETE", { id });
   assert.equal((await hub.computers("user_1")).length, 0);
 });
 
 test("a project that goes, a key that is cancelled or another machine, in the middle, leaves nothing half done", async () => {
-  const { make, send, things, hub, drive, project, say, counter } = await cloud(), one = await make(), write = drive.write;
+  const { make, send, things, hub, drive, project, change, counter } = await cloud(), one = await make(), write = drive.write;
   const during = (work) => { drive.write = async (writes) => { drive.write = write; await work(); return drive.write(writes); }; };
-  during(() => say({ id: one.id }));
+  during(() => change("DELETE", { id: one.id }));
   assert.equal((await send(one.secret, only(ranTask(1)))).status, 401);
   assert.equal((await things()).length, 0);
 
@@ -865,11 +1167,11 @@ const exactly = (size, make) => make(size - sizeOf("run", make(0).body));
 test("five full keys with records at the limit leave the person room, and a larger record does not get in", async () => {
   const drive = memoryDrive(), hub = createHub(drive, { keysADay: 1e6, reads: 1e6, writes: 1e6 }), names = ["a", "b", "c", "d", "e"].map((name) => `key-${name}`);
   await withKeys(hub, ...names);
-  assert.match(await hub.addComputer("key-f", { account: "user_1", email: "", name: "Shop", at: AT, project: "shop", kept: "[]" }), /5 keys/);
+  assert.match(await hub.addComputer("key-f", KEY), /5 keys/);
   assert.equal(await hub.addComputer("mac", { account: "user_1", email: "", name: "Mac", at: AT }), "", "a computer still connects");
   const task = (n, size) => exactly(size, (fill) => bulk(n, fill)), problem = (n, size) => exactly(size, (fill) => ({ kind: "miss", name: `p-${n}`, date: n, body: JSON.stringify({ at: AT, n, fill: "x".repeat(fill) }) }));
-  assert.deepEqual(await hub.add("key-a", "user_1", [task(1, 25_001), problem(1, 2001)]), ["left", "left"]);
-  for (const name of names) for (let at = 0; at < 100; at += 20) assert.deepEqual(new Set(await hub.add(name, "user_1", Array.from({ length: 40 }, (_, n) => (n % 2 ? task(at + n, 25_000) : problem(at * 2 + n, 2000))))), new Set(["kept"]));
+  assert.deepEqual(await adding(hub, "key-a", [task(1, 25_001), problem(1, 2001)]), ["left", "left"]);
+  for (const name of names) for (let at = 0; at < 100; at += 20) assert.deepEqual(new Set(await adding(hub, name, Array.from({ length: 40 }, (_, n) => (n % 2 ? task(at + n, 25_000) : problem(at * 2 + n, 2000))))), new Set(["kept"]));
   assert.deepEqual([(await heldBy(drive, "run")).length, (await heldBy(drive, "miss")).length], [300, 500]);
   const { full } = await hub.exchange("user_1", 0, [890_000, 610_000].map((size, n) => ({ kind: "member", id: `m-${n}`, base: 0, body: JSON.stringify({ fill: "x".repeat(size) }) })));
   assert.deepEqual(full, [], "1.5 MB for the person");
@@ -877,7 +1179,7 @@ test("five full keys with records at the limit leave the person room, and a larg
 
 test("in a full key each new task takes the place of the oldest and grows until it finished, whatever the size of the older ones", async () => {
   const drive = memoryDrive(), hub = createHub(drive, { keysADay: 1e6 }), here = async () => (await heldBy(drive, "run")).map(({ body }) => JSON.parse(body)).sort((a, b) => a.n - b.n);
-  const add = (...items) => hub.add("key-a", "user_1", items), step = (n, part) => bulk(n, part * 6000, { status: part === 4 ? "finished" : "open", visits: Array(part).fill({ agents: [] }) });
+  const add = (...items) => adding(hub, "key-a", items), step = (n, part) => bulk(n, part * 6000, { status: part === 4 ? "finished" : "open", visits: Array(part).fill({ agents: [] }) });
   await withKeys(hub, "key-a");
   for (let at = 0; at < 60; at += 20) await add(...Array.from({ length: 20 }, (_, n) => bulk(at + n + 10, 100)));
   assert.deepEqual(await add(bulk(1, 100)), ["left"], "older than all of them");
@@ -904,24 +1206,23 @@ test("60 normal tasks of a large flow fit in a key, and so do 100 problems", asy
   assert.deepEqual([(await things()).length, (await things("miss")).length], [60, 100]);
 });
 
-test("the list of projects counts in the day of the account, and its page opens without it", async () => {
-  const drive = memoryDrive(), { page, say, make, hub, project, offered, lineIn } = await cloud({ drive }), key = await make(), { where, read } = drive, looked = [];
+test("the list of projects counts in the day of the account, and Account opens without it", async () => {
+  const drive = memoryDrive(), { look, change, fresh, make, hub, project, json, cookie } = await cloud({ drive }), key = await make(), { where } = drive, looked = [];
   drive.where = async (...asked) => { looked.push(asked[0]); return where(...asked); };
-  const secret = await offered(); looked.length = 0;
-  assert.equal(lineIn((await say({ secret, project: project.id })).text), `shop:${secret}`);
-  assert.ok(!looked.some((folder) => folder.endsWith("/things")), "one project is looked up alone");
+  assert.equal((await change("POST", { secret: fresh(), projects: [project.id] })).status, 200);
+  assert.ok(!looked.some((folder) => folder.endsWith("/things")), "its projects are looked up alone");
   await drive.write(Array.from({ length: 6000 }, (_, at) => [`accounts/user_1/things/project:p-${at}`, { kind: "project", id: `p-${at}`, seq: 9, body: '{"name":"Many"}' }]));
   await still(async () => {
-    for (let at = 0; at < 3; at += 1) assert.match(await page(), /Make a key/);
+    for (let at = 0; at < 3; at += 1) assert.equal((await look()).projects.length, 6001);
     looked.length = 0;
-    const text = await page();
+    const { status, projects, keys } = await look();
+    assert.deepEqual([status, projects, keys.map(({ name }) => name)], [200, null, ["Shop", "Shop"]]);
     assert.ok(!looked.some((folder) => folder.endsWith("/things")));
-    assert.match(text, /too much today/); assert.doesNotMatch(text, /Make a key/); assert.match(text, /Only adds to the history of Shop/);
-    assert.equal((await say({ id: key.id })).status, 303);
+    assert.notEqual((await json("GET", "/api/state", { cookie })).status, 200);
+    for (const [method, body] of [["POST", { secret: fresh(), projects: [project.id] }], ["PUT", { id: key.id, projects: [project.id], was: [project.id] }]]) { const answer = await change(method, body); assert.equal(answer.status, 429); assert.match(answer.error, /too much today/); }
+    assert.equal((await change("DELETE", { id: key.id })).status, 200);
     assert.equal((await hub.computers("user_1")).length, 1);
-    assert.match((await say({ secret: "z".repeat(43), project: project.id })).text, /not made.*too much today/s);
   });
-  Object.assign(drive, { where, read });
 });
 
 test("Account opens as many times a day as before there were keys", async () => {
@@ -933,14 +1234,14 @@ test("what a key reads and writes is not taken from the day of the person, nor t
   const drive = memoryDrive(), first = createHub(drive); await withKeys(first, "key-a");
   await still(async () => {
     const hub = createHub(drive, { reads: 12, writes: 6, keysADay: 400 });
-    for (let at = 0; at < 30; at += 1) { assert.ok(await hub.computer("key-a", true)); assert.deepEqual(await hub.add("key-a", "user_1", [bulk(at, 10)]), ["kept"]); }
+    for (let at = 0; at < 30; at += 1) { assert.ok(await hub.computer("key-a", true)); assert.deepEqual(await adding(hub, "key-a", [bulk(at, 10)]), ["kept"]); }
     const put = (id) => hub.exchange("user_1", 1e9, [{ kind: "member", id, base: 0, body: "{}" }]);
     assert.equal((await put("ana")).done.length, 1);
     await assert.rejects(async () => { for (let at = 0; at < 9; at += 1) await put(`m-${at}`); }, /too much today/);
-    assert.deepEqual(await hub.add("key-a", "user_1", [bulk(99, 10)]), ["kept"]);
+    assert.deepEqual(await adding(hub, "key-a", [bulk(99, 10)]), ["kept"]);
     // And the writes alone: each time costs four reads and three writes.
     const other = createHub(drive, { keysADay: 20 }); let went = 0;
-    await assert.rejects(async () => { for (; went < 9; went += 1) await other.add("key-a", "user_1", [bulk(200 + went, 10)]); }, (error) => error.status === 429);
+    await assert.rejects(async () => { for (; went < 9; went += 1) await adding(other, "key-a", [bulk(200 + went, 10)]); }, (error) => error.status === 429);
     assert.equal(went, 3);
   });
 });
@@ -953,23 +1254,13 @@ test("the words of an answer are in the order of what was sent, for tasks and fo
 });
 
 test("a key works only while the email of the person may enter, and is not one of their computers", async () => {
-  const { make, drive, page, hub } = await cloud(), key = await make(), ask = async (emails) => {
-    const { call } = await web(undefined, { emails, drive }), raw = JSON.stringify(only(ranTask(1)));
+  const { make, drive, look, hub } = await cloud(), key = await make(), ask = async (emails) => {
+    const { call } = await web(undefined, { emails, drive }), raw = JSON.stringify({ repository: "shop", ...only(ranTask(1)) });
     return (await call("POST", "/api/history", { headers: { authorization: `Bearer ${key.secret}`, "content-type": "application/json", "content-length": raw.length }, raw })).status;
   };
   assert.deepEqual([await ask(["someone@example.com"]), await ask(["user_1@example.com"])], [401, 200]);
   await hub.addComputer(fingerprint("c".repeat(43)), { account: "user_1", email: "", name: "Mac", at: AT });
-  const [, computers, keys] = /Your computers(.*)Keys for the cloud(.*)/s.exec(await page());
-  assert.deepEqual([/Mac/.test(computers), /Shop/.test(computers), /Mac/.test(keys), /Only adds to the history of Shop/.test(keys)], [true, false, false, true]);
-});
-
-test("the name of a project is only text in the page", async () => {
-  const { store, sync, project, page, say, offered } = await cloud(), name = `<b>"Shop's" & more`, text = "&#60;b&#62;&#34;Shop&#39;s&#34; &#38; more";
-  const own = store.readProject(project.id); store.saveProject(own.id, { ...own, name }, own.rev); await sync.now();
-  const answer = (await say({ secret: await offered(), project: project.id })).text, all = await page();
-  assert.ok(answer.includes(`history of ${text}`) && answer.includes("TOSCANINI_HISTORY_KEY=b-shop"), answer);
-  for (const part of [`">${text}</option>`, `Only adds to the history of ${text}`, `aria-label="Disconnect the key of ${text}"`]) assert.ok(all.includes(part), part);
-  for (const html of [answer, all]) assert.doesNotMatch(html, /<b>|"Shop/);
+  const { computers, keys } = await look(); assert.deepEqual([computers, keys].map((all) => all.map(({ name }) => name)), [["Mac"], ["Shop"]]);
 });
 
 test("whoever comes with keys nobody knows has to wait, and keys that used up the day cost nothing more", async () => {

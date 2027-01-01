@@ -6,7 +6,7 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 
 ## The same on a computer
 
-`toscanini login` opens a page on the web. Compare the code, say yes, and that computer is connected. The link works once, for one account. `/auth/computers` shows the connected computers and disconnects them. Everything already in its Studio goes up, and from then on both sides are the same:
+`toscanini login` opens a page on the web. Compare the code, say yes, and that computer is connected. The link works once, for one account. Account, in Studio on the web, shows the connected computers and disconnects them. Everything already in its Studio goes up, and from then on both sides are the same:
 
 - A change on the web reaches the computer at once while Studio is open there, and at the start of the next task when it is not. Nobody keeps asking: Firestore tells the open page that there is news, and only then it is fetched, once.
 - A change on the computer goes up when it is saved. Without internet everything keeps working, and goes up later.
@@ -26,22 +26,27 @@ What a person has there is kept in Firestore: flows, team, lessons and projects.
 
 ## A key for the cloud
 
-A machine in the cloud should not have your login. In Account (`/auth/computers`), choose a project, press "Make a key" and paste the line it shows in the environment variables of the cloud environment:
+A machine in the cloud should not have your login. On the web, open Account. Under "Tasks in the cloud", mark the projects that may use the key, press "Get the key" and paste the line it shows in the environment variables of the cloud environment:
 
 ```
-TOSCANINI_HISTORY_KEY=shop:<secret>
+TOSCANINI_HISTORY_KEY=<secret>
 ```
 
-From then on, the tasks of that repository that run there show in History, on your computers and on the web. Only what can be counted goes, as listed above, whatever you chose for the texts of a computer.
+From then on, the tasks of those projects that run there show in History, on your computers and on the web. Only what can be counted goes, as listed above, whatever you chose for the texts of a computer.
 
-- The key only adds to the history of that project. It reads nothing, deletes nothing, and changes only what it added itself. When a computer writes one of those records, the key leaves it alone. Taking the texts out on the web changes nothing for the key: it goes on with the tasks it added.
+- It is one key for all the projects you marked, from 1 to 20. "Change projects" in Account marks others or takes one out. The key stays the same, and nothing changes in the cloud. What it added to a project stays there when you take the project out, and what did not go before you marked one goes with the next command.
+- With the numbers also goes the name of the repository, or what you say in `TOSCANINI_PROJECT`, so the server knows the project. When it is not a project of the key, the server refuses what came and keeps nothing of it. Each try still counts in the day of your keys.
+- The key only adds to the history of its projects. It reads nothing, deletes nothing, and changes only what it added itself. When a computer writes one of those records, the key leaves it alone. Taking the texts out on the web changes nothing for the key: it goes on with the tasks it added.
 - The line is shown once, with the code this key has in Account, and the server keeps only its fingerprint. "Disconnect" in Account cancels a key at once, and what it added stays. A key counts as one of the 20 computers, and an account has at most 5 keys.
 - The cloud environment has to allow the address of Studio, `studio.toscanini.dev`. For another address, also set `TOSCANINI_URL` there. A proxy in `HTTPS_PROXY` is used, and `NO_PROXY` is respected.
-- The name before the `:` must be the one of the repository: the last part of its Git `origin`, or else its main folder. For a project in a folder of a repository, it is the name of that folder. You can change that name in the line. For several projects, put their keys in the same variable with a space between them.
-- The machine needs a version of Toscanini that knows keys. On a computer that is signed in, the login is used and the key is not.
+- Toscanini finds the project by the name of the repository: the last part of its Git `origin`, or else its main folder. For a project in a folder of a repository, it is the name of that folder. Capital letters, spaces and signs do not count: `my-shop` is "My Shop".
+- When the project has another name in Studio, say that name in `TOSCANINI_PROJECT`, in the same environment. It counts for everything that runs there, so use it only where one project runs. With several, give each project in Studio the name of its repository.
+- When two projects have the same name, or a name has no letter or number from a to z, Account shows an id beside it. Put that id in `TOSCANINI_PROJECT`.
+- When you correct `TOSCANINI_PROJECT`, everything that is still in the checkout goes to the right project with the next command. What already went to another one stays there too, until you remove that project.
+- The machine needs a version of Toscanini that knows keys. If you run Studio on your own server, upgrade it before the machines: an earlier one does not look at the name of the repository. On a computer that is signed in, the login is used and the key is not.
 - Tasks go with `toscanini task next`, `ask`, `answer`, `without` and `cancel`, and problems with `toscanini history missed`. A link stays on that machine, in the record of the task, and arrives when the folder is added on a computer. Each command tries once, for 4 seconds at most, also when the name of the server is not answered, and never stops the work. An open task that only took longer goes once a minute at most. What did not go goes with the next command. When the machine disappears before that, its last state is lost.
-- Tasks that are still in the checkout when you add the key go too. Each key keeps its newest 60 tasks and 100 problems, and a new one takes the place of the oldest, which can be a task that is still running. A task takes at most 25,000 bytes, counted as below, and a problem 2,000. A longer task, which is one that went through more than about 40 steps of the Toscanini Flow or 85 of Small Team, is not sent anymore and stays in History in the state it had, and one line tells you to add it later on a computer with `toscanini history add <folder>`. A problem that names too many agents does not go either, and a line says that too. What a disconnected key added stays there and goes on counting.
-- Another line that starts with "Note:" tells when the key is not whole, was cancelled, is for another repository or for a project that is gone, or when the address was not reached or does not start with `https://`. It comes once, until something changes.
+- Tasks that are still in the checkout when you add the key go too. Each key keeps its newest 60 tasks and 100 problems, and a new one takes the place of the oldest, which can be a task that is still running. All the projects of a key share them, so a busy project pushes out the oldest of another. A key of its own for that project avoids this. What the key added to a project you took out stays: it makes no room for new ones, and counts only in the size of your account. When you mark that project again, the key can have more than 60, and from then on each new task takes the place of its oldest. A task takes at most 25,000 bytes, counted as below, and a problem 2,000. A longer task, which is one that went through more than about 40 steps of the Toscanini Flow or 85 of Small Team, is not sent anymore and stays in History in the state it had, and one line tells you to add it later on a computer with `toscanini history add <folder>`. A problem that names too many agents does not go either, and a line says that too. What a disconnected key added stays there and goes on counting.
+- Another line that starts with "Note:" tells when the key is not whole, was disconnected, may not add to this project, has two projects with this name or none that is still in your account, or when the address was not reached or does not start with `https://`. It comes once, until something changes.
 - The same task on a computer and in the cloud, or from two keys, shows once. When a computer has more than 120, a copy of a task that ended makes room before any other task. A copy that is still open stays, and so does one whose texts were taken out on the web: they count in the 120 like any task. The tasks of a key count in the newest 120 that a computer keeps, and push out older ones. Every computer should have this version, because an earlier one does not know about copies. The same problem told in both counts twice.
 
 ## Accounts

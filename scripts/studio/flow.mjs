@@ -10,10 +10,12 @@ const LIMIT = { text: 200, instructions: 200_000, agents: 200, rules: 200, skill
 
 export const isId = (value) => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
-export function slugify(value, fallback = "item") {
+/** A name is cut here when nobody asks for more. An id can be longer. */
+export const LONGEST_NAME = 48;
+export function slugify(value, fallback = "item", most = LONGEST_NAME) {
   // Only the start of a name is needed.
   const slug = String(value).slice(0, 1000).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, most).replace(/-+$/, "");
   return slug || fallback;
 }
 

@@ -249,6 +249,15 @@ select.chip.add, input.chip.add { height: 28px; max-width: 190px; border-style: 
 .numbers { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 4px; } .numbers p { min-width: 150px; margin: 0; padding: 12px 18px; border-radius: 14px; background: var(--soft); font-size: 13px; } .numbers strong { display: block; font-size: 26px; line-height: 1.2; font-weight: 600; } .numbers .good strong { color: #0b7a5c; } .numbers .bad { background: #fff1ea; } .numbers .bad strong { color: #a33a08; } .part { margin: 24px 0 10px; font-size: 15px; }
 .steps { display: grid; padding: 0; list-style: none; } .steps li { display: grid; justify-items: center; } .steps p { padding: 6px; } .steps .visit { width: 100%; padding: 4px 14px 10px; } .steps .end { width: 88px; }
 
+/* The account, only on the web: the computers, the keys for the cloud (CloudKeys.tsx) and the way out. */
+.account > section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px 32px; padding: 26px 0; border-top: 1px solid #eaeaec; } .account > section > div { min-width: 0; } .account > section > div:first-child { display: grid; gap: 6px; align-content: start; font-size: 13px; }
+.account h2 { font-size: 15px; } .account ul { display: grid; gap: 8px; list-style: none; } .account .after { margin-top: 12px; } .account ul + .outline, .account ul + .cloud { margin-top: 12px; } .account a.outline { text-decoration: none; } .account .red { color: #b3261e; } .account .problem { margin-top: 10px; } .account .lead { overflow-wrap: anywhere; } .account .lead .solid { margin-top: 12px; } .account .none { font-size: 13px; line-height: 1.7; }
+.entry { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 58px; padding: 10px 12px 10px 16px; border-radius: 12px; background: var(--soft); font-size: 13px; } .entry > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .entry strong { font-size: 14px; font-weight: 600; } .entry .quiet { display: block; } .entry .code { white-space: nowrap; } .entry .problem { flex: 1 0 100%; }
+.cloud { padding: 16px; border-radius: 14px; background: var(--soft); } .cloud h3 { overflow-wrap: anywhere; outline: none; } .cloud h3 .quiet { font-weight: 400; white-space: nowrap; } .cloud .ask { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.picks { display: grid; gap: 2px; margin: 4px 0 14px; } .picks label { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 500; } .picks label > span { min-width: 0; overflow-wrap: anywhere; } .picks input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--ink); }
+.howto { display: grid; gap: 18px; margin: 14px 0 0; padding: 0; list-style: none; counter-reset: step; } .howto li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px 12px; counter-increment: step; } .howto li::before { content: counter(step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 13px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 600; } .howto p { line-height: 26px; } .howto .quiet { line-height: 1.45; } .howto [role="status"]:not(:empty) { margin-top: 6px; } .cloud .last { margin-top: 18px; overflow-wrap: anywhere; }
+.to-copy { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; } .to-copy code { flex: 1; min-width: 0; padding: 0; background: none; overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
   .flow.with-panel { flex-direction: column; } .panel { position: static; width: auto; flex: none; height: auto; }
   .two, .page.team, .page.history { grid-template-columns: minmax(0, 1fr); } .reader { position: static; max-height: none; }
@@ -287,6 +296,8 @@ select.chip.add, input.chip.add { height: 28px; max-width: 190px; border-style: 
   .teammate .hero { padding: 20px 16px; } .teammate .below { padding: 16px; }
 
   .dialog, .dialog.wide, .dialog.browse, .dialog.full { width: calc(100 * var(--vw)); max-width: none; margin: auto 0 0; max-height: calc(94 * var(--dvh)); padding: 16px; border-radius: 18px 18px 0 0; } .dialog > .foot { bottom: -16px; margin-bottom: -16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); } .dialog > .chosen { bottom: calc(56px + env(safe-area-inset-bottom)); } .chosen strong + .quiet { display: none; }
+  .account > section { grid-template-columns: minmax(0, 1fr); } .entry.with-more { gap: 10px 12px; } .entry.with-more > span { flex: 1 0 100%; } .picks label { min-height: 44px; } .cloud .row:not(.foot) > .solid { width: 100%; } .to-copy { display: grid; }
   .foot > label { display: none; } .ways { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; }
 }
+@media (max-width: 380px) { .top .pill { padding: 0 9px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

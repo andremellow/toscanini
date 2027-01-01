@@ -1,7 +1,8 @@
 // A machine in the cloud has no login. With a key (`TOSCANINI_HISTORY_KEY`, made on the web, in Account) the tasks of this checkout go
-// to the history of the account: only the `bare` record of runs.mjs, never a title or a text. The key opens nothing else there.
+// to the history of the account: only the `bare` record of runs.mjs, never a title or a text. The key opens nothing else there. It can be
+// for several projects, so the name of the repository goes too, or what `TOSCANINI_PROJECT` says in its place.
 //
-//   .toscanini/runtime/history.json   what each key already got, the problems told here, and the last thing that was said about it
+//   .toscanini/runtime/history.json   what each key already got for each project, the problems told here, and the last thing that was said about it
 //
 // The key itself is never written or shown, and nothing here may stop the work or change its result.
 
@@ -13,7 +14,7 @@ import { basename, join } from "node:path";
 import { Duplex } from "node:stream";
 import { connect as secured } from "node:tls";
 import { fingerprint } from "../studio/computers.mjs";
-import { slugify } from "../studio/flow.mjs";
+import { isId, slugify } from "../studio/flow.mjs";
 import { recordedIn, recordsIn } from "../studio/history.mjs";
 import { readLink, serverAt } from "../studio/link.mjs";
 import { sizeOf } from "../studio/limits.mjs";
@@ -21,32 +22,35 @@ import { AT_ONCE, bare, cleanMiss, freshKey, LARGEST, refOf } from "../studio/ru
 import { digest, git, inside, json, locked, mainCheckout, readJson, write } from "./common.mjs";
 import { checkRuntime, RUNTIME } from "./project.mjs";
 
-const NAME = "TOSCANINI_HISTORY_KEY", WAIT = 4000, OFTEN = 60_000, LONGEST = 1_000_000, PROBLEMS = 100;
+const NAME = "TOSCANINI_HISTORY_KEY", PROJECT = "TOSCANINI_PROJECT", WAIT = 4000, OFTEN = 60_000, LONGEST = 1_000_000, PROBLEMS = 100;
 const TOO_LARGE = {
   runs: "this task is too long for a history key. Add it later on a computer: toscanini history add <folder>",
   misses: "this problem names too many agents for a history key, so it does not go to your account.",
 };
 
-/** The name of the repository a folder is in. A project in a folder of a repository has the name of that folder. */
-export function repositoryName(root) {
-  if (git(root, ["rev-parse", "--show-prefix"])?.trim()) return slugify(basename(root));
+/** The name of the repository a folder is in, as it is written. A project in a folder of a repository has the name of that folder. */
+function writtenName(root) {
+  if (git(root, ["rev-parse", "--show-prefix"])?.trim()) return basename(root);
   const origin = git(root, ["config", "--get", "remote.origin.url"])?.trim().replace(/[\\/]+$/, "").replace(/\.git$/i, "").split(/[\\/:]/).at(-1);
-  return slugify(origin || basename(mainCheckout(root)));
+  return origin || basename(mainCheckout(root));
 }
+export const repositoryName = (root) => slugify(writtenName(root));
 
-/** The key for this checkout, `{ name, secret }`, or `{ wrong }` with what to tell the person. Nothing without the variable, or when this
+/** What is before the key when the whole line was pasted. */
+const LINE = new RegExp(`^["']?\\s*(?:export\\s+)?${NAME}\\s*=\\s*`);
+const unquoted = (text = "") => text.trim().replace(/^["']|["']$/g, "").trim();
+
+/** The key for this checkout, `{ name, secret }`, or `{ wrong }` with what to tell the person. With `unread`, the name as it is written, no
+    project can be found by it, and only an id helps. Nothing without the variable, or when this
     computer is signed in, because then everything goes with the login. */
 export function keyFor(root, env = process.env) {
   const given = (env[NAME] ?? "").trim();
   if (!given || readLink()) return null;
-  const keys = new Map(), name = repositoryName(root);
-  for (const text of given.split(/\s+/)) {
-    const part = text.replace(`${NAME}=`, "").replace(/^["']|["']$/g, ""), at = part.lastIndexOf(":"), secret = part.slice(at + 1);
-    // The last one counts when a name comes twice.
-    if (at > 0 && /^[\w-]{43}$/.test(secret)) keys.set(slugify(part.slice(0, at)), secret);
-  }
-  if (!keys.size) return { wrong: `${NAME} is not a whole key, so what runs here does not go to your account. Paste the line again as Account shows it on the web, the name and the ":" too.` };
-  return keys.has(name) ? { name, secret: keys.get(name) } : { wrong: `no key in ${NAME} is for this repository, "${name}", so what runs here does not go to your account. The name before the ":" must be this one.` };
+  const secret = unquoted(given.replace(LINE, "")), said = unquoted(env[PROJECT]);
+  if (!/^[\w-]{43}$/.test(secret)) return { wrong: `${NAME} is not a whole key, so what runs here does not go to your account. Make a new one on the web, in Account, and paste its line.` };
+  // An id can be longer than a name.
+  const written = said || writtenName(root), name = isId(said) ? said : slugify(written);
+  return { name, secret, ...(slugify(written, "") ? {} : { unread: written.replace(/\s+/g, " ").slice(0, 80) }) };
 }
 
 // ---- the way to the server
@@ -153,7 +157,7 @@ export function toldHere(root, name) {
 
 // ---- sending
 
-/** What this key did not get yet: `{ kind, id, stamp, mark, body }`, problems first and then the newest task. Read one by one, as there is time. */
+/** What this key did not get yet for the project with this name: `{ kind, id, stamp, mark, body }`, problems first and then the newest task. Read one by one, as there is time. */
 function* news(root, name, memory, got) {
   for (const [about, problem] of Object.entries(memory.problems)) {
     let body;
@@ -183,7 +187,8 @@ async function send(root, { name, secret }, env) {
   let url;
   // Its value is not repeated: nobody knows what is in there.
   try { url = serverAt(); } catch { return { line: "TOSCANINI_URL is not an address that starts with https://, so what runs here does not go to your account." }; }
-  const { host } = new URL(url), id = digest(fingerprint(secret)).slice(0, 12), memory = readMemory(root);
+  const { host } = new URL(url), id = digest(`${fingerprint(secret)} ${name}`).slice(0, 12), memory = readMemory(root);
+  // Each project has its own memory, so after the name was corrected all of it goes to the right one. What went to the other one stays there.
   let result, signal, batch = [];
   /** Returns the kinds of what is too large and was not said before, with this key or another. */
   const keep = (items) => (!items.length ? [] : remember(root, ({ keys, problems }) => {
@@ -199,15 +204,18 @@ async function send(root, { name, secret }, env) {
     batch = [];
     // One time for all of it, from the first one that leaves.
     signal ??= AbortSignal.timeout(WAIT);
-    let status, words;
+    let status, words, why;
     try {
-      const answer = await post(`${url}/api/history`, { Authorization: `Bearer ${secret}` }, { runs: runs.map(({ body }) => body), misses: misses.map(({ body }) => body) }, { signal, env });
+      const answer = await post(`${url}/api/history`, { Authorization: `Bearer ${secret}` }, { repository: name, runs: runs.map(({ body }) => body), misses: misses.map(({ body }) => body) }, { signal, env });
       status = answer.status;
-      if (status === 200) { const said = JSON.parse(answer.body); words = [...said.runs, ...said.misses]; }
+      if (status === 200) { const said = JSON.parse(answer.body); words = [...said.runs, ...said.misses]; } else ({ why } = JSON.parse(answer.body));
     } catch { /* told below, as nothing of the answer can be used */ }
     if (words?.length === items.length) { keep([...runs, ...misses].filter((_, at) => words[at] === "kept" || words[at] === "left")); result = ""; return true; }
     if (status === 401) result = `the key in ${NAME} was cancelled or is not right, so what runs here does not go to your account. Make another one on the web, in Account.`;
-    else if (status === 410) result = `the project of the key in ${NAME} is not in your account anymore, so what runs here does not go there.`;
+    else if (status === 410) result = `no project of the key in ${NAME} is in your account anymore, so what runs here does not go there.`;
+    // Only with the word of Studio: a proxy on the way answers 403 too.
+    else if (status === 403 && why === "project") result = `the key in ${NAME} may not add to "${name}", so what runs here does not go to your account. Mark the project for this key on the web, in Account. If it has another name in Studio, say that name in ${PROJECT}, or its id when Account shows one.`;
+    else if (status === 409 && why === "two") result = `two projects of the key in ${NAME} are called "${name}", so what runs here does not go to your account. Put the id of one in ${PROJECT}. Account shows it beside the name.`;
     // Busy, or something went wrong there: the next command tries again. So it does when only the rest of a long list did not go.
     else if (status !== 429 && !(status >= 500) && result === undefined) result = `${host} could not be reached, so what runs here did not go to your account. It goes with the next command that reaches it. A cloud environment has to allow that address.`;
     return false;
@@ -231,7 +239,7 @@ export async function tell(root, env = process.env) {
   try {
     const key = keyFor(root, env);
     if (!key) return lines;
-    const { line, large = [] } = key.wrong ? { line: key.wrong } : await send(root, key, env);
+    const { line, large = [] } = key.wrong ? { line: key.wrong } : key.unread ? { line: `the name "${key.unread}" has no letter or number from a to z, so what runs here does not go to your account. Mark its project for this key on the web, in Account, and put the id that Account shows beside the name in ${PROJECT}.` } : await send(root, key, env);
     lines.push(...large);
     if (line === undefined || line === readMemory(root).said) return lines;
     if (remember(root, (memory) => { const fresh = memory.said !== line; memory.said = line; return fresh; }) && line) lines.push(line);
