@@ -8,13 +8,13 @@ import styles from "./styles.css?raw";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 const kept = new Map<string, string>(), storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
-vi.stubGlobal("localStorage", storage);
+vi.stubGlobal("localStorage", storage); vi.stubGlobal("history", { state: null });
 // Without a browser there is no screen to measure.
-const screen = vi.hoisted(() => ({ phone: false }));
-vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => screen.phone }));
+const screen = vi.hoisted(() => ({ phone: false, narrow: false }));
+vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => screen.phone, useNarrow: () => screen.narrow }));
 const { apart, byMainAgent, ByAgent, Card, Elsewhere, Empty, Facts, findTask, FlowName, heightOf, History, long, Nameless, Opened, outcome, placeVisits, placeName, proofOf, ranIn, Row, Said, sameWords, short, standing, stops, Texts, TextsNotice, Through, titleOf, whatRan, Who, whoRan } = await import("./History");
 
-const { Canvas } = await import("./Canvas"), { Icon } = await import("./ui"), { Mark, Tip } = await import("./Mark");
+const { Canvas } = await import("./Canvas"), { Icon, Side } = await import("./ui"), { Mark, Tip } = await import("./Mark");
 
 const flow = starter as unknown as Flow;
 const visit = (step: string, state: Visit["state"], agents: [string, "approve" | "reject" | ""][], more: Partial<Visit> = {}): Visit => ({ step, state, worked: 0, waited: 0, out: [], answers: [], agents: agents.map(([id, verdict]) => ({ id, verdict, accepted: false, seen: true, text: "", took: 0 })), ...more });
@@ -188,7 +188,7 @@ describe("the way a task took", () => {
         const parts = partsOf(() => Opened({ detail, state: { projects: [], flows: [] }, misses: [], live: false })), scrolled: unknown[] = [];
         parts.find(({ props }) => props.className === "chosen-words")!.props.ref.current = { getBoundingClientRect: () => ({ height }), scrollIntoView: (how: unknown) => scrolled.push(how) };
         act(parts.find(({ props }) => props.onPick)!.props); vi.runAllTimers(); return scrolled;
-      } finally { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); }
+      } finally { vi.useRealTimers(); vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); vi.stubGlobal("history", { state: null }); }
     };
     expect(click(300)).toEqual([{ behavior: "smooth", block: "nearest" }]); expect(click(300, true)).toEqual([{ behavior: "auto", block: "nearest" }]);
     // Longer than the window: its title is what is seen first.
@@ -295,6 +295,7 @@ describe("an agent that nobody saw run", () => {
   it("opens its reason with the mouse, the keyboard and a tap, where there is room, and closes it", () => {
     const parts = partsOf(() => Tip({ label: "a", tip: "b", children: "c" })), [around, button, box] = parts.map(({ props }) => props), now: { open?: boolean; style: Record<string, string> } = { style: {} };
     vi.stubGlobal("document", { body: { getBoundingClientRect: () => ({ width: 1000 }), offsetWidth: 1000 }, documentElement: { clientWidth: 1000, clientHeight: 800 } }); vi.stubGlobal("scrollX", 0); vi.stubGlobal("scrollY", 1000);
+    const follow = new Set<() => void>(); vi.stubGlobal("addEventListener", (_: string, run: () => void) => follow.add(run)); vi.stubGlobal("removeEventListener", (_: string, run: () => void) => follow.delete(run));
     box.ref.current = { togglePopover: (open: boolean) => { now.open = open; }, offsetWidth: 250, offsetHeight: 80, style: now.style };
     const at = (left: number, top: number) => ({ currentTarget: { getBoundingClientRect: () => ({ left, right: left + 16, top, bottom: top + 16 }) } });
     for (const show of ["onMouseEnter", "onFocus", "onClick"]) for (const hide of [button.onBlur, around.onMouseLeave, box.onClick]) { button[show](at(100, 400)); expect([show, now.open]).toEqual([show, true]); hide(); expect(now.open).toBe(false); }
@@ -302,7 +303,11 @@ describe("an agent that nobody saw run", () => {
     // On the right, on the left, and never out of the window. Then under it and over it, where no side has the room.
     expect([placed(100, 400), placed(900, 400), placed(100, 0), placed(100, 790)]).toEqual([["124px", "1368px"], ["642px", "1368px"], ["124px", "1012px"], ["124px", "1708px"]]);
     expect([placed(180, 400, 390), placed(180, 750, 390), placed(20, 400, 270)]).toEqual([["63px", "1424px"], ["63px", "1662px"], ["12px", "1424px"]]);
-    vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage);
+    // A panel that scrolls takes the icon away, and the box goes with it. A page that scrolls takes both, and one that closed hears no more.
+    follow.clear(); let top = 400; now.open = true; Object.assign(box.ref.current, { matches: () => now.open }); button.onFocus({ currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 116, top, bottom: top + 16 }) } });
+    const scroll = () => { for (const run of [...follow]) run(); return now.style.translate; }; top = 340; expect(scroll()).toBe("0px -60px"); top = 300; vi.stubGlobal("scrollY", 1040); expect(scroll()).toBe("0px -60px");
+    now.open = false; scroll(); expect(follow.size).toBe(0);
+    vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); vi.stubGlobal("history", { state: null });
   });
   it("lights the step of the line that has the keyboard, and not of an icon in its card", () => {
     const lit: unknown[] = [], parts = partsOf(() => Card({ flow, visits: again, at: 1, finished: true, shown: 0, picked: 0, onOver: (at) => lit.push(at), onPick: nothing })), line = parts.find(({ type }) => type === "button")!.props;
@@ -502,7 +507,7 @@ describe("whether the texts go", () => {
       expect(await click("shop", true)).toEqual([["PUT", "/api/texts", { on: true, project: "shop" }]]); expect(await click("shop", false, here, { textsOf: ["shop"] })).toEqual([["PUT", "/api/texts", { on: false, project: "shop" }]]);
       expect(await click("", true)).toEqual([["PUT", "/api/texts", { on: true }]]); expect(await click("", false, here, { texts: true })).toEqual([["PUT", "/api/texts", { on: false }]]);
       expect(await click("shop", false, web)).toEqual([["PUT", "/api/texts", { on: false }]]);
-    } finally { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); }
+    } finally { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage); vi.stubGlobal("history", { state: null }); }
   });
   it("belongs to the project chosen in History, and starts anew with another one", () => {
     const state = { ...here, sync: { ...sync, textsOf: ["shop"] }, projects, flows: [] } as unknown as State, at = (project: string) => partsOf(() => History({ state, project, task: "", go: nothing, reload: async () => {}, decide: async () => {} })).find(({ type }) => type === Texts)!;
@@ -514,6 +519,37 @@ describe("whether the texts go", () => {
   it("says with which account an empty history was opened", () => {
     const empty = (state: typeof here | typeof web) => renderToStaticMarkup(createElement(Empty, { state }));
     expect(empty(web)).toContain("signed in as <strong>me@example.com</strong>"); expect(empty(here)).toContain("connected as <strong>me@example.com</strong>"); expect(empty({ ...here, sync: { ...sync, on: false } })).toContain("not connected");
+  });
+});
+
+describe("the list and what is chosen in it", () => {
+  const state = { web: false, sync: { on: false }, projects: [], flows: [] } as unknown as State, page = (narrow: boolean, task: string) => { screen.narrow = narrow; try { return renderToStaticMarkup(createElement(History, { state, project: "", task, go: nothing, reload: async () => {}, decide: async () => {} })); } finally { screen.narrow = false; } };
+  it("opens in a panel over the list where there is no room for both, and beside it where there is", () => {
+    expect(page(true, "")).toMatch(/<\/aside><dialog class="side" aria-label="Task"><header>.*<\/header><div><section><\/section><\/div><\/dialog>/);
+    expect(page(true, "eval")).toMatch(/<\/aside><dialog class="side" aria-label="Eval"><header>.*aria-label="Close".*<\/header><div><section><h2>Eval/);
+    // Before the list arrived there is something to read, and the button to close it.
+    expect(page(true, "shop.1")).toMatch(/<dialog class="side" aria-label="Task">.*aria-label="Close".*Opening…/);
+    // The same place in the page, which is not a dialog there.
+    for (const task of ["", "eval", "shop.1"]) expect(page(false, task)).toMatch(/<\/aside><dialog class="in-place" role="none"><header>.*<\/header><div tabindex="-1"><section>/);
+    expect(styles).toMatch(/\.in-place \{ display: block; position: static;[^}]*\} \.in-place > header \{ display: none/);
+  });
+  const sideOf = (more: object) => partsOf(() => Side({ open: "a", beside: false, title: "a", from: "History", onClose: nothing, onUse: nothing, children: null, ...more })).map(({ props }) => props);
+  it("closes by its button and by the strip beside it, and not by a press that began inside", () => {
+    let closed = 0; const [dialog, , , button] = sideOf({}); dialog.ref.current = { close: () => { closed += 1; } };
+    const box = { getBoundingClientRect: () => ({ left: 28 }) }, at = (target: object, clientX: number) => ({ target, currentTarget: box, clientX }), press = (from: object, to: object) => { dialog.onPointerDown(from); dialog.onClick(to); };
+    press(at({}, 300), at(box, 10)); press(at(box, 300), at(box, 10)); press(at(box, 10), at(box, 300)); press(at({}, 0), at({}, 0)); expect(closed).toBe(0);
+    press(at(box, 10), at(box, 10)); expect(closed).toBe(1); button.onClick(); expect(closed).toBe(2);
+  });
+  it("tells that it closed only when the person closed it", () => {
+    let told = 0; const close = (more: object, now: object = {}) => { told = 0; sideOf({ onClose: () => { told += 1; }, ...more })[0].onClose({ currentTarget: { open: false, isConnected: true, ...now } }); return told; };
+    // Back emptied it, the window turned, the next task opened in it, and another page took its place.
+    expect([close({}), close({ open: "" }), close({ beside: true }), close({}, { open: true }), close({}, { isConnected: false })]).toEqual([1, 0, 0, 0, 0]);
+  });
+  it("gives the list its own scroll beside a task, and holds it behind the panel", () => {
+    expect(styles).toMatch(/@media not all and \(max-width: 900px\) \{[^@]*\.history aside \{ position: sticky;[^}]*overflow-y: auto; overscroll-behavior: contain;[^@]*\.history aside > select \{ position: sticky/);
+    expect(styles).toMatch(/\.side \{[^}]*overscroll-behavior: contain/); expect(styles).toContain("html:has(.side[open]) { overflow: hidden; }");
+    // The room for the scrollbar is there before the panel opens, or the list would get narrower behind it.
+    expect(styles).toContain("html:has(.side) { scrollbar-gutter: stable; }"); expect(styles).toMatch(/\.history aside \{[^}]*padding: 32px 12px calc\(60px \+ var\(--above, 0px\)\) 6px/); expect(styles).toMatch(/\(prefers-reduced-motion: no-preference\) \{ \.side \{ animation/);
   });
 });
 

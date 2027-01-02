@@ -12,12 +12,20 @@ export function Tip({ label, tip, className, tab = true, children }: { label: st
   const show = ({ currentTarget }: SyntheticEvent<HTMLElement>) => {
     const tip = box.current; if (!tip?.togglePopover) return;
     tip.togglePopover(true);
-    const page = pageScale(document.body), at = currentTarget.getBoundingClientRect(), [left, right, top, bottom, wide, high] = [at.left, at.right, at.top, at.bottom, document.documentElement.clientWidth, document.documentElement.clientHeight].map((size) => size / page);
+    const page = pageScale(document.body), at = currentTarget.getBoundingClientRect(), [fromX, fromY] = [scrollX, scrollY], [left, right, top, bottom, wide, high] = [at.left, at.right, at.top, at.bottom, document.documentElement.clientWidth, document.documentElement.clientHeight].map((size) => size / page);
     const { offsetWidth: width, offsetHeight: height } = tip, within = (from: number, size: number, room: number) => Math.max(12, Math.min(room - size - 12, from));
     // Beside the icon, so it does not cover the ones above and under it. Where neither side has the room, under it.
     const beside = right + width + 20 <= wide ? right + 8 : left - width - 20 >= 0 ? left - width - 8 : undefined, under = bottom + height + 20 <= high ? bottom + 8 : top - height - 8;
     tip.style.left = `${(beside ?? within((left + right - width) / 2, width, wide)) + scrollX / page}px`;
     tip.style.top = `${(beside === undefined ? under : within((top + bottom - height) / 2, height, high)) + scrollY / page}px`;
+    tip.style.translate = "";
+    // It goes along with the page by itself, but not with a panel that scrolls in it.
+    const follow = () => {
+      if (!tip.matches(":popover-open")) { removeEventListener("scroll", follow, true); return; }
+      const now = currentTarget.getBoundingClientRect();
+      tip.style.translate = `${(now.left - at.left + scrollX - fromX) / page}px ${(now.top - at.top + scrollY - fromY) / page}px`;
+    };
+    addEventListener("scroll", follow, true);
   };
   return (
     <span className="tip" onMouseMove={stop} onClick={stop} onMouseLeave={hide}>

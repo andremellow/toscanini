@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export { Face } from "./Face";
@@ -8,10 +8,10 @@ export function Icon({ name, size = 10 }: { name: keyof typeof ICONS; size?: num
   return <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={name === "plus" || name === "minus" ? 1.8 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 }
 
-// The same width as the phone part of styles.css.
-const phone = matchMedia("(max-width: 700px)");
-const onTurn = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
-export const usePhone = () => useSyncExternalStore(onTurn, () => phone.matches);
+// The same widths as in styles.css: a phone, and where two columns become one.
+const phone = matchMedia("(max-width: 700px)"), narrow = matchMedia("(max-width: 900px)");
+const whether = (media: MediaQueryList) => { const onTurn = (tell: () => void) => { media.addEventListener("change", tell); return () => media.removeEventListener("change", tell); }; return () => useSyncExternalStore(onTurn, () => media.matches); };
+export const usePhone = whether(phone), useNarrow = whether(narrow);
 /** On a phone what was picked in a list opens below it, out of sight. */
 export const showPicked = () => { if (phone.matches) setTimeout(() => document.querySelector(".reader, .teammate")?.scrollIntoView({ behavior: "smooth" }), 50); };
 
@@ -42,6 +42,28 @@ export function Dialog({ title, wide = false, browse = false, full = false, onCl
       <header><h2>{title}</h2><button type="button" className="round" aria-label="Close" onClick={onClose}><Icon name="close" size={12} /></button></header>
       {children}
     </dialog>, document.body);
+}
+
+/** What is chosen in a list: `beside` it, or in a panel over the page. It is the same place for both, so what is inside stays as it is when the window
+    turns. The panel leaves a strip of the page in sight, and is the browser's own dialog, so what is behind it cannot be reached. `open` is what it
+    shows, and nothing where it is closed. The button, Escape, the back gesture of a phone and a tap on the strip close it, and then `onClose` is told. */
+export function Side({ open, beside, title, from, onClose, onUse, children }: { open: string; beside: boolean; title: string; /** What is behind it, said at its top. */ from: string; onClose: () => void; /** Something was clicked inside. */ onUse: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null), onStrip = useRef(false), close = () => box.current?.close(), over = beside ? "" : open;
+  useLayoutEffect(() => {
+    const dialog = box.current; if (!over || !dialog) return;
+    // The browser moves the focus when it opens and closes. Whoever was writing inside goes on.
+    const keep = (act: () => void) => { const was = document.activeElement; act(); if (dialog.contains(was)) (was as HTMLElement).focus(); };
+    keep(() => { dialog.showModal(); dialog.scrollTop = 0; });
+    return () => keep(() => dialog.close());
+  }, [over]);
+  const outside = ({ target, currentTarget, clientX }: MouseEvent) => target === currentTarget && clientX < currentTarget.getBoundingClientRect().left;
+  return (
+    <dialog ref={box} className={beside ? "in-place" : "side"} role={beside ? "none" : undefined} aria-label={beside ? undefined : title} onPointerDown={(event) => { onStrip.current = outside(event); }} onClickCapture={onUse}
+      onClick={(event) => { if (onStrip.current && outside(event)) close(); }} onClose={({ currentTarget: { open, isConnected } }) => { if (over && !open && isConnected) onClose(); }}>
+      <header><span className="quiet">{from}</span><button type="button" className="round" aria-label="Close" onClick={close}><Icon name="close" size={12} /></button></header>
+      <div tabIndex={beside ? -1 : undefined}>{children}</div>
+    </dialog>
+  );
 }
 
 export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
