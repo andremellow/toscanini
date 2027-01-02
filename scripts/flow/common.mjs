@@ -57,7 +57,7 @@ export function parsed(text) {
 }
 
 /** Where a path leads, through links, also when its last part is not there yet. */
-export const real = (path) => { try { return realpathSync(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at))}${path.slice(at)}` : path; } };
+export const real = (path, read = realpathSync) => { try { return read(path); } catch { const at = path.lastIndexOf("/"); return at > 0 ? `${real(path.slice(0, at), read)}${path.slice(at)}` : path; } };
 
 export function write(path, content) {
   mkdirSync(dirname(path), { recursive: true });
@@ -134,6 +134,22 @@ export function mainFolder(root) {
   const main = mainCheckout(root);
   return main === root ? root : resolve(main, git(root, ["rev-parse", "--show-prefix"])?.trim() ?? "");
 }
+
+const known = new Map();
+/** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
+export function copiesOf(path) {
+  const before = known.get(path);
+  if (before && Date.now() - before.at < 30_000) return before.folders;
+  const prefix = git(path, ["rev-parse", "--show-prefix"])?.trim() ?? "";
+  const copies = (git(path, ["worktree", "list", "--porcelain"]) ?? "").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => join(line.slice(9), prefix));
+  const folders = [...new Set([...copies, path].flatMap((folder) => { try { return [realpathSync.native(folder)]; } catch { return []; } }))];
+  known.set(path, { at: Date.now(), folders });
+  return folders;
+}
+/** The other working copies of a project that have a flow. */
+export const otherCopies = (root) => { const own = realpathSync.native(root); return copiesOf(root).filter((copy) => copy !== own && existsSync(join(copy, ".toscanini", "flow.json"))); };
+/** The option that makes a command work in another working copy, from any folder. */
+export const toward = (copy) => `--target "${copy.replace(/["$`\\]/g, "\\$&")}"`;
 
 /** The closest folder above that has a flow, up to the top of the repository. A worktree and a submodule have a .git file there. */
 export function projectRoot(folder) {

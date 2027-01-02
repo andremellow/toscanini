@@ -15,7 +15,7 @@ import { goodLinks, linkAddress, linkName, MOST_LINKS, sameAddress } from "../st
 import { allow, asNow, checksFor, LIMIT_WORDS, notAllowed, remember, remembered, resultsIn, sameCheck, startRun, stopRun } from "./checks.mjs";
 import { question, testLines } from "./tests.mjs";
 import { about, agentsIn, callOf, canBlock, clause, fits, fitsType, folder, joining, saidNo as answeredNo, shares, subjectOf, technologiesOf, touched, whyIn, whyOut } from "./join.mjs";
-import { calledAs, digest, DOCUMENT, git, idFrom, inside, isHere, json, locked, readJson, real, TEST, write } from "./common.mjs";
+import { calledAs, digest, DOCUMENT, git, idFrom, inside, isHere, json, locked, otherCopies, readJson, real, TEST, toward, write } from "./common.mjs";
 import { checkRuntime, flowDigest, OWN, readFlow, RUNTIME, typesOf } from "./project.mjs";
 import { fixLevels, leftBefore, leftIn, levelOf } from "./levels.mjs";
 import { codexName, inTurn as oneByOne } from "./render.mjs";
@@ -46,13 +46,40 @@ export function readTask(root, id) {
   for (const name of ["briefs", OWN, "report.md"]) fileOf(root, id, name);
   const task = readJson(fileOf(root, id, "task.json"));
   if (!task) return null;
-  if (!usable(task, id)) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Delete that folder and start the task again.`);
+  if (!usable(task, id)) throw new Error(`${relative(id, "task.json")} cannot be used: it is not the task of its folder. Move that file out of .toscanini/runtime, keep it, and start the task again.`);
   return task;
 }
 export const save = (root, task) => write(fileOf(root, task.id, "task.json"), json(task));
 const sessionFile = (root, id) => runtime(root, `sessions/${safe(id)}.json`);
 export const readSession = (root, id) => (id && readJson(sessionFile(root, id))) || {};
 export const saveSession = (root, id, value) => write(sessionFile(root, id), json(value));
+/** What the hooks noted of a conversation. They note it where it was opened, and its task can be in another working copy. */
+export function sighting(root, id) {
+  const here = readSession(root, id);
+  if (!id || here.seen) return here;
+  return otherCopies(root).map((copy) => { try { return readSession(copy, id); } catch { return {}; } }).find(({ seen }) => seen) ?? here;
+}
+const isOpen = (task) => ["open", "waiting"].includes(task?.status);
+/** What a working copy knows of a conversation: its record, and its task when that is open. `broken` is the file of a record that is there and
+    cannot be read, so nobody knows what it says. Where Toscanini keeps no record at all, as through a link to another place, there is none to read. */
+export function standing(copy, session) {
+  let file, task = null;
+  try { file = sessionFile(copy, session); } catch { return { copy, known: {}, task }; }
+  const known = readJson(file);
+  if (known) file = isId(known.task) && join(copy, relative(known.task, "task.json"));
+  const there = Boolean(file) && existsSync(file);
+  if (known && there) try { task = readTask(copy, known.task); } catch { /* it is there, and broken */ }
+  return { copy, known: known ?? {}, task: isOpen(task) ? task : null, broken: there && !task && file };
+}
+/** Where a record of a conversation cannot be read, in the other working copies. While there is one, an agent that nothing else places counts for no task. */
+const damaged = (root, session) => otherCopies(root).map((copy) => standing(copy, session)).filter(({ broken }) => broken);
+/** What to do when an agent ended and its verdict is not here. */
+function again(root, { session }) {
+  const bad = damaged(root, session);
+  return `${bad.length ? `move ${bad.map(({ broken }) => `"${broken}"`).join(" and ")}, which cannot be read, out of .toscanini/runtime and keep it. Then ` : ""}start it as a new subagent that reads its brief first. One that already worked for another task may not count.${bad.map(({ copy }) => ` ${leftOpen(copy, session, ` ${toward(copy)}`)}`.trimEnd()).join("")}`;
+}
+/** The open tasks of a conversation in the other working copies. */
+export const openAway = (root, session) => otherCopies(root).map((copy) => standing(copy, session)).filter(({ task }) => task);
 export function inTurn(root, work) {
   checkRuntime(root);
   return locked(join(root, RUNTIME), work);
@@ -66,27 +93,35 @@ export function openTasks(root) {
 }
 
 /** The task of a session. One started without saying its session is taken by the first session that asks, but one that was
-    already there when the person asked this session to work without the flow is not. */
-export function sessionTask(root, session) {
+    already there when the person asked this session to work without the flow is not. Without `free` only its own counts. */
+export function sessionTask(root, session, free = true) {
   const known = readSession(root, session);
   if (known.task) return readTask(root, known.task);
-  const free = openTasks(root).filter((task) => !task.session && !(known.skip && task.started <= known.skip.at));
-  if (!session || free.length !== 1) return null;
-  const [task] = free;
+  const waiting = session && free ? openTasks(root).filter((task) => !task.session && !(known.skip && task.started <= known.skip.at)) : [];
+  if (waiting.length !== 1) return null;
+  const [task] = waiting;
   task.session = session;
   save(root, task);
   saveSession(root, session, { ...known, task: task.id, skip: null });
   return task;
 }
 
+/** The open tasks of a session that are not its task now. `more` is for the command that takes one. A folder whose tasks
+    cannot be listed names none, because this can be about another one than the folder of the command. */
+function leftOpen(root, session, more = "") {
+  let tasks = [];
+  try { const known = readSession(root, session); tasks = openTasks(root).filter((task) => task.session === session && task.id !== known.task); } catch { /* none is named */ }
+  const mine = tasks.slice(-5).map((task) => `"${task.title}" (toscanini task take ${task.id} --session ${session}${more})`);
+  return mine.length ? `This conversation left open: ${mine.join("; ")}. Go on with it only if the person asks. ` : "";
+}
 /** For a refusal: the open tasks this session left with skip and the ones under other sessions, and when one of them may be taken.
     While the skip goes on, nothing here says to start or take a task without the person. */
 export function openElsewhere(root, session) {
-  const known = readSession(root, session), open = openTasks(root), others = open.filter((task) => task.session !== session);
-  const mine = open.filter((task) => task.session === session && task.id !== known.task).slice(-5).map((task) => `"${task.title}" (toscanini task take ${task.id} --session ${session})`);
-  const left = mine.length ? `This conversation left open: ${mine.join("; ")}. Go on with it only if the person asks. ` : "";
+  const known = readSession(root, session), others = openTasks(root).filter((task) => task.session !== session);
+  const away = openAway(root, session).map(({ copy, task }) => `"${task.title}" (toscanini task next --session ${session} ${toward(copy)})`);
+  const left = `${away.length ? `Open in another working copy of this project, by this conversation: ${away.join("; ")}. ${known.skip ? "Go on with it only if the person asks" : "Start another task here only for other work"}. ` : ""}${leftOpen(root, session)}`;
   if (!others.length) return left;
-  const whose = ({ session: other }) => (!other ? "no session" : readSession(root, other).seen ? `another conversation, session ${other}` : `session ${other}, which is not a conversation Toscanini has seen`);
+  const whose = ({ session: other }) => (!other ? "no session" : sighting(root, other).seen ? `another conversation, session ${other}` : `session ${other}, which is not a conversation Toscanini has seen`);
   const named = `Open here, but not in this conversation: ${others.slice(-5).map((task) => `"${task.title}" (${task.id}, ${whose(task)})`).join("; ")}${others.length > 5 ? `; and ${others.length - 5} more in 'toscanini task list'` : ""}. `;
   if (known.skip) return `${left}${named}Leave them, unless the person asks to go on with one of them here: toscanini task take <id> --session ${session}. `;
   return `${left}${named}Only if one of them is this conversation's own work, started under a wrong session or before the conversation was cleared, go on with it: toscanini task take <id> --session ${session}. Otherwise somebody else may be working on it: leave it, and start a new task. `;
@@ -793,7 +828,7 @@ export function move(root, task, notices = []) {
 }
 
 /** The coding agent reports by itself when its subagents run, so nobody has to be believed. */
-export const watched = (root, task) => Boolean(readSession(root, task.session).seen);
+export const watched = (root, task) => Boolean(sighting(root, task.session).seen);
 
 /** The main agent needs a word from the person in the middle of a step, so it may end its turn. */
 export function ask(root, task, question) {
@@ -823,7 +858,7 @@ export function declare(root, task, id, verdict, text, { run, own = [] }) {
   const flag = task.session ? ` --session ${task.session}` : "", ask = `toscanini task without ${id} "<why>"${flag}`, main = run === undefined && Boolean(leftOut(task, id)?.edits);
   if (!main && leftOut(task, id)?.edits && watched(root, task)) throw new Error(`You do the work of ${findAgent(task, id).name} yourself, ${decided(task, id, "you say")}, so record it without --run. If ${calledIn(task, id)} ran after all, Toscanini reads its verdict by itself when it finishes.`);
   if (!main && waiting && watched(root, task)) throw new Error(`${waits(task)} Toscanini reads the verdict of ${calledIn(task, id)} by itself when that subagent finishes.`);
-  if (!main && watched(root, task)) throw new Error(`Toscanini reads the verdict of ${calledIn(task, id)} by itself when that subagent finishes, and it has not seen one yet. Start it. If it cannot run, or it ran and was not seen, ask the person: ${ask}. In Codex the hooks may need to be trusted again, with /hooks.`);
+  if (!main && watched(root, task)) throw new Error(`Toscanini reads the verdict of ${calledIn(task, id)} by itself when that subagent finishes, and it has not seen one that counts here. If it did not run yet, start it. If it ended, ${again(root, task)} If it cannot run, or that does not help, ask the person: ${ask}. In Codex the hooks may need to be trusted again, with /hooks.`);
   if (!main && run === undefined) throw new Error(`Say which run of ${calledIn(task, id)} this is, with --run <id>. Start it as a subagent: your coding agent shows an id for it, such as the agentId in Claude Code or the thread in Codex. ${waiting ? waits(task) : `If it cannot run, ask the person: ${ask}`}`);
   if (!main) checkRun(task, id, run, own);
   // As the hooks do, it is asked once more. An agent can have started before it was the one to ask, and then nobody may say that it did not answer.
@@ -1111,15 +1146,15 @@ function unproven(task) {
   const all = [...task.history.flatMap((entry) => entry.results), ...Object.entries(task.results).map(([agent, result]) => ({ agent, ...result }))];
   const named = (of) => [...new Set(all.filter(of).map(({ agent }) => agent))].map((id) => nameIn(task, id)), main = named((result) => result.main);
   const ran = named((result) => !result.main), hidden = named((result) => !result.main && !result.witnessed), one = hidden.length === 1, heard = all.every((result) => !result.main || heardYes(task, result.agent));
-  return { hidden, main, one,
-    short: hidden.length ? `${hidden.length} of ${ran.length} agent${ran.length > 1 ? "s" : ""} ${one ? "has no proof that it" : "have no proof that they"} ran: ${hidden.join(", ")}` : "",
+  const who = ran.length > 1 && hidden.length === ran.length ? "the agents of this task" : [hidden.slice(0, -1).join(", "), hidden.at(-1)].filter(Boolean).join(" and ");
+  return { main,
+    short: hidden.length ? `Toscanini's hooks did not reach ${who}, so how ${one ? "it" : "they"} ended is what the main agent says` : "",
     own: main.length ? `the main agent did the work of ${main.join(", ")}, ${heard ? "as the person decided" : "and says that the person decided it"}` : "" };
 }
-/** What the person must know first about the verdicts of a task, with the reason and what to do. */
+/** What the person must know about the verdicts of a task, before them. */
 export function proof(task) {
-  const { one, short, own } = unproven(task);
-  if (!short) return own && `**${capital(own)}.**`;
-  return `**${short}.** Toscanini's hooks did not see ${one ? "it" : "them"}, so only the main agent says so. That is how it is in a conversation that started outside the project's folder, and in Codex before the person trusts the hooks. To have proof next time, open the conversation in the project's folder; in Codex, trust the project and then \`/hooks\`.${own && ` ${capital(own)}.`}`;
+  const { short, own } = unproven(task);
+  return short ? `${short}.${own && ` ${capital(own)}.`}` : own && `**${capital(own)}.**`;
 }
 const heardWords = (item) => `${(item.wordsHere ?? item.words).replace(/\s+/g, " ")}${item.heard ? "" : " (written by the main agent, not seen)"}`;
 /** `who` is the person, as who reads it calls them: the report tells of them, and History talks to them. Without `wordsHere` the answer is one that
@@ -1142,9 +1177,9 @@ function next(root, task) {
   const flag = task.session ? ` --session ${task.session}` : "";
   const step = currentStep(task), where = step && `Step ${task.at + 1} of ${task.flow.steps.length}: ${step.name}`;
   if (task.status === "finished") {
-    const gone = goneWords(task), { main, short, own } = unproven(task), first = short || own, given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
+    const gone = goneWords(task), { main, short, own } = unproven(task), given = (task.left ?? []).filter(({ agent, edits }) => edits && !main.includes(nameIn(task, agent))).map(({ agent }) => agent);
     const part = given.length ? ` ${given.every((id) => heardYes(task, id)) ? "The person let the main agent" : "The main agent says that the person let it"} do the work of ${given.map((id) => nameIn(task, id)).join(", ")} too, so part of it can be its own.` : "";
-    const how = first ? `, but ${first}. Tell the person this first.${short && own && ` ${capital(own)}.`}${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
+    const how = short || own ? `${short ? `. ${short}` : `, but ${own}`}. Tell the person this first.${short && own && ` ${capital(own)}.`}${gone && ` It also went on ${gone}`}${part}` : gone ? `, ${gone}${part}` : part ? `.${part}` : ": every step of the flow passed.";
     return `The task is finished${how}\n\n${report(task)}\nShow this result to the person in a few lines, and say ${leftIn(task).length ? "what was left and " : ""}what the notes say. The full report is in ${relative(task.id, "report.md")}.${relearn(root, task)}${goodLinks(task.links).some(({ what }) => what === "pr") ? "" : `\n\nWhen this work is in a pull request, also one that was already open, run: toscanini task link --task ${task.id} <address of the pull request>`}`;
   }
   if (task.status === "cancelled") return `This task was cancelled: ${stoppedFor(task)}`;
@@ -1230,7 +1265,7 @@ ${why.length ? `\nWhy they join: ${why.map((item) => `${findAgent(task, item.age
 ${others.length ? `Do not add your own opinion of ${mine.length ? "their work, and do not do theirs" : "the work, and do not do it"} yourself. ` : ""}When ${agents.length > 1 ? (mine.length ? "all of it is" : "all of them have") : mine.length ? "it is" : "it has"} finished:
 ${agents.map((agent) => (mine.includes(agent) ? `  toscanini task done ${agent.id} approve|reject "<what you did, and the evidence>"${flag}\n` : live ? "" : `  toscanini task done ${agent.id} approve|reject "<its final message>" --run <id of its run>${flag}\n`)).join("")}  toscanini task next${flag}${others.length ? `
 
-${live ? "" : "The id of a run is what your coding agent shows for that subagent, such as the agentId in Claude Code or the thread in Codex. It is the same one when you continue it.\n"}If an agent cannot run${live ? ", or it ran and Toscanini did not see it" : ""}, the person decides if the task goes on without it: toscanini task without <agent> "<why>"${flag}` : ""}`;
+${live ? "" : "The id of a run is what your coding agent shows for that subagent, such as the agentId in Claude Code or the thread in Codex. It is the same one when you continue it.\n"}${live || damaged(root, task.session).length ? `If an agent ended and its verdict did not count, ${again(root, task)} ` : ""}If ${live ? "that does not help, or an agent cannot run" : "an agent cannot run"}, the person decides if the task goes on without it: toscanini task without <agent> "<why>"${flag}` : ""}`;
 }
 
 /** The first lines of a new task: the person hears which type and which flow it is, while it is easy to choose another. */

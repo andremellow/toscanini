@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { agentsIn, clause } from "../flow/join.mjs";
-import { git, inside } from "../flow/common.mjs";
+import { copiesOf, inside } from "../flow/common.mjs";
 import { failedChecks, learnState, toKeep } from "../flow/learn.mjs";
 import { inTurn } from "../flow/render.mjs";
 import { BY_MAIN, byMain, LEFT_OUT, leftLines, leftOut, MIXED, mixedWhy, readTask, stoppedFor, usable } from "../flow/task.mjs";
@@ -17,17 +17,7 @@ const STATUS = ["open", "waiting", "finished", "cancelled"];
 const time = (at) => Date.parse(at) || 0;
 const said = (text) => ended(String(text ?? "")).replace(/^[ \t*_`>#-]*VERDICT:.*$/gim, "").trim();
 
-const known = new Map(), read = new Map();
-/** The working copies of the repository a folder is in, the main one first, always with the folder itself. */
-export function copiesOf(path) {
-  const before = known.get(path);
-  if (before && Date.now() - before.at < 30_000) return before.folders;
-  const prefix = git(path, ["rev-parse", "--show-prefix"])?.trim() ?? "";
-  const copies = (git(path, ["worktree", "list", "--porcelain"]) ?? "").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => join(line.slice(9), prefix));
-  const folders = [...new Set([...copies, path].flatMap((folder) => { try { return [realpathSync.native(folder)]; } catch { return []; } }))];
-  known.set(path, { at: Date.now(), folders });
-  return folders;
-}
+const read = new Map();
 /** Where the tasks of each project are: a task leaves its record in the copy where it ran. Each copy counts for one project only:
     itself, when it is one in Studio, or else the main copy, or else the first project of that repository. */
 function rootsOf(projects) {

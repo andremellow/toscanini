@@ -6,14 +6,14 @@ import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { digest as hash, idFrom, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, version, write } from "./common.mjs";
+import { copiesOf, digest as hash, idFrom, inside, json, mainFolder, packageRoot, projectRoot, readJson, repositoryOf, toscaniniHome, toward, version, write } from "./common.mjs";
 import { hookCommand } from "./hook.mjs";
 import { keepProblem, keyFor, tell, toldHere } from "./key.mjs";
 import { apply, check, COPY, FLOW, flowDigest, ignored, plan, projectConfig, readFlow, readLock, removal, RUNTIME, TOOLS } from "./project.mjs";
 import { chooseTexts, connectWith, readLink, syncOf, WHAT_GOES } from "../studio/link.mjs";
 import { applyChanges, isChanged, mapAgents, suggestions, tidyPlaces, typesOn, waitingIn, whole, withSuggestion } from "../studio/changes.mjs";
 import { agentsIn, technologiesOf } from "./join.mjs";
-import { allTasks, collect, copiesOf, oneTask, recordsIn } from "../studio/history.mjs";
+import { allTasks, collect, oneTask, recordsIn } from "../studio/history.mjs";
 import { isId } from "../studio/flow.mjs";
 import { inspectFolder } from "../studio/projects.mjs";
 import { plain, plainLink, refOf } from "../studio/runs.mjs";
@@ -279,15 +279,15 @@ const ownIds = () => [process.env.CLAUDE_CODE_SESSION_ID, process.env.CODEX_THRE
 /** A session that is not this conversation, and that the hooks do not know. Where the conversation has no known id, as in a script, nobody can tell. */
 function strange(root, given) {
   const own = ownIds();
-  return given && own.length && !own.includes(given) && !tasks.readSession(root, given).seen ? own[0] : null;
+  return given && own.length && !own.includes(given) && !tasks.sighting(root, given).seen ? own[0] : null;
 }
 
 /** The same, when the hooks know the conversation: the other session would hide from them what they see. */
-const hiding = (root, given) => (strange(root, given) && ownIds().find((own) => tasks.readSession(root, own).seen)) || null;
+const hiding = (root, given) => (strange(root, given) && ownIds().find((own) => tasks.sighting(root, own).seen)) || null;
 
 /** Claude Code loads the agents of a project when a conversation starts or is resumed. This one may be older than the flow. */
 function unstarted(root, session) {
-  const known = tasks.readSession(root, session);
+  const known = tasks.sighting(root, session);
   return Boolean(session) && !process.env.CODEX_THREAD_ID && session === process.env.CLAUDE_CODE_SESSION_ID && (!known.seen || Boolean(known.unstarted));
 }
 
@@ -339,6 +339,12 @@ export async function taskCommand(args) {
   if (values.unseen) throw new Error("--unseen is gone: an agent counts when Toscanini's hooks see it run, and where they do not see this conversation, 'toscanini task done' needs --run <id>, the id of that agent's own run.");
   const root = projectRoot(values.target);
   if (!root) throw new Error("This folder has no Toscanini flow. Run 'toscanini init' in the project.");
+  // What is printed names files and commands as they are in the folder of the task.
+  const away = root === projectRoot(".") ? "" : `\n\nThis is about ${root}. In another folder, the files named here start there, and each 'toscanini task' command also needs ${toward(root)}.`;
+  try { await onTask(root, action, rest, values); } catch (error) { error.message += away; throw error; }
+  if (away) console.log(away.slice(1));
+}
+async function onTask(root, action, rest, values) {
   const session = values.session || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID || null;
   const tool = process.env.CODEX_THREAD_ID ? "codex" : process.env.CLAUDECODE ? "claude" : null;
   if (action === "start") {
@@ -360,7 +366,7 @@ export async function taskCommand(args) {
     if (own) throw new Error(`This conversation is ${own}, not ${session}. Run: toscanini task skip "<their reason>" --session ${own}`);
     tasks.inTurn(root, () => tasks.skip(root, session, rest.join(" ")));
     const who = ownIds().length && !ownIds().includes(session) ? `Session ${session}, not this conversation,` : "This conversation";
-    return console.log(`${who} now works without the flow, until a new task starts in it or it takes one with 'toscanini task take <id>'.`);
+    return console.log(`${who} now works without the flow, until a new task starts in it or it takes one with 'toscanini task take <id>'.${tasks.openAway(root, session).map(({ copy, task }) => `\n\n"${task.title}", in ${copy}, is still open, and the flow goes on there. If the person meant it too: toscanini task skip "<their reason>" --session ${session} ${toward(copy)}`).join("")}`);
   }
   if (action === "take") {
     const own = strange(root, values.session);

@@ -1433,7 +1433,7 @@ test("types 49: the hooks see an agent of the flow of the type run, and the one 
   hook("SubagentStop", { agent_type: "toscanini-bug-fix--dev", agent_id: "d1", last_assistant_message: "" });
   assert.deepEqual([record().results.dev.witnessed, record().results.dev.run], [true, "d1"]);
   assert.match(task("next"), /- toscanini-bug-fix--rev /); says("toscanini-bug-fix--rev");
-  assert.match(task("next"), PASSED); assert.doesNotMatch(report(), /proof|not seen/);
+  assert.match(task("next"), PASSED); assert.doesNotMatch(report(), /did not reach|not seen/);
 });
 
 test("types 49: a command about an agent takes its short id and its whole name, and never the one of another flow of the project", () => {
@@ -1504,7 +1504,7 @@ test("types 49: where no hook sees the agents, each verdict in the flow of a typ
   task("done", "toscanini-bug-fix--dev", "approve", "Good.", "--run", "r1"); task("next");
   assert.match(no("done", "toscanini-bug-fix--rev", "approve", "Good.", "--run", "r1"), /already the one of dev/);
   task("done", "toscanini_bug_fix__rev", "approve", "Good.", "--run", "r2");
-  assert.match(task("next"), /^The task is finished, but 2 of 2 agents have no proof that they ran: dev, rev\./);
+  assert.match(task("next"), /^The task is finished\. Toscanini's hooks did not reach the agents of this task, /);
   assert.match(report(), /dev approved \(declared, not seen, run r1\)/);
 });
 

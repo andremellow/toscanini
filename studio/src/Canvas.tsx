@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { labelsOf, modeOf, type View } from "./labels";
 import { backTo, beside, findAgent, joining, type Agent, type Place, type Step } from "./model";
+import { Mark, type Proof } from "./Mark";
 import { Face, Icon, pageScale } from "./ui";
 
 const NODE_H = 50, ROW_GAP = 22, TOP = 52, EDGE = 7, RAIL = 24; // EDGE: how far a step's box reaches past its agents
 const STEP = "step:"; // what is being dragged: a step, or else an agent
 /** What really happened in a task, drawn over its flow. The path `lit` goes from one step to another, by the agents that ran in each. */
 export type Ran = {
-  agents: Record<string, { text: string; tone: "good" | "bad" | "" }>;
+  agents: Record<string, { text: string; tone: "good" | "bad" | ""; /** How that is known, of who gave a verdict. */ proof?: Proof }>;
   /** Steps the task has not reached. */
   ahead: string[];
   returns: { from: string; to: string }[];
@@ -177,7 +178,7 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
   const drawing = (
     <div ref={box} className="canvas" {...pull} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(""); }}>
       <div ref={stage} className="paper" style={{ width: width * scale, height: height * scale }}>
-        <div className="stage" style={{ width, height, transform: `scale(${scale})` }}>
+        <div className="stage" inert={!!ran} style={{ width, height, transform: `scale(${scale})` }}>
           <svg className="wires" fill="none" strokeWidth="1.5" aria-hidden="true">
             <path d={wires.join("")} stroke="#C4C4CA" />
             {backs.map(({ id, line, tip, strong }) => <g key={id} stroke="#CC420C" strokeWidth={strong ? 2.5 : 1.5} opacity={anyStrong && !strong ? 0.4 : 1}><path d={line} strokeDasharray="4 4" /><path d={tip} /></g>)}
@@ -215,6 +216,8 @@ export function Canvas({ ran, zoomable = false, flow, project, task, running, se
           {steps.map((step, at) => step.agents.map((agent, row) => agentNode(step, at, agent, row)))}
           {!steps.length && <p className="nothing" style={{ top: middle + 34 }}>Empty flow. Press + to make the first step.</p>}
         </div>
+        {/* What ran is a picture, and only these icons answer in it. */}
+        {ran && <div className="stage proofs" style={{ width, height, transform: `scale(${scale})` }}>{steps.map((step, at) => step.agents.map(({ id }, row) => { const proof = ran.agents[id]?.proof; return proof && <span key={id} style={{ right: width - left(at) - nodeW - 6, top: ys(step)[row] - NODE_H / 2 - 8 }}><Mark proof={proof} /></span>; }))}</div>}
       </div>
     </div>
   );
