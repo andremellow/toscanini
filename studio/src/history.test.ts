@@ -4,15 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import starter from "../data/default-flow.json";
 import type { Miss, PastTask, PastTaskDetail, State, Visit } from "./api";
 import { findAgent, type Flow, type Project } from "./model";
+import styles from "./styles.css?raw";
 
 vi.stubGlobal("matchMedia", () => ({ matches: false }));
 const kept = new Map<string, string>(), storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
 vi.stubGlobal("localStorage", storage);
 // Without a browser there is no screen to measure.
-vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false }));
-const { apart, ByAgent, Card, Elsewhere, Empty, Facts, findTask, FlowName, heightOf, History, long, Nameless, noProof, Opened, outcome, placeVisits, placeName, ranIn, Row, Said, sameWords, short, standing, stops, Texts, TextsNotice, Through, titleOf, whatRan, Who, whoRan } = await import("./History");
+const screen = vi.hoisted(() => ({ phone: false }));
+vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => screen.phone }));
+const { apart, byMainAgent, ByAgent, Card, Elsewhere, Empty, Facts, findTask, FlowName, heightOf, History, long, Nameless, Opened, outcome, placeVisits, placeName, proofOf, ranIn, Row, Said, sameWords, short, standing, stops, Texts, TextsNotice, Through, titleOf, whatRan, Who, whoRan } = await import("./History");
 
-const { Canvas } = await import("./Canvas");
+const { Canvas } = await import("./Canvas"), { Icon } = await import("./ui"), { Mark, Tip } = await import("./Mark");
 
 const flow = starter as unknown as Flow;
 const visit = (step: string, state: Visit["state"], agents: [string, "approve" | "reject" | ""][], more: Partial<Visit> = {}): Visit => ({ step, state, worked: 0, waited: 0, out: [], answers: [], agents: agents.map(([id, verdict]) => ({ id, verdict, accepted: false, seen: true, text: "", took: 0 })), ...more });
@@ -48,14 +50,14 @@ describe("the way a task took", () => {
   });
   it("shows the last word of each agent and what is still ahead", () => {
     const { agents, ahead, returns } = ranIn(flow, again, null, false);
-    expect(agents["p1-hunter"]).toEqual({ text: "✗ ✓ approved", tone: "good" });
-    expect(agents["code-review"]).toEqual({ text: "approved ×2", tone: "good" });
+    expect(agents["p1-hunter"]).toMatchObject({ text: "✗ ✓ approved", tone: "good" });
+    expect(agents["code-review"]).toMatchObject({ text: "approved ×2", tone: "good" });
     expect(agents.qa).toBeUndefined();
     expect([ahead, returns]).toEqual([["qa", "journeys"], [{ from: "review", to: "build" }]]);
   });
   it("marks who missed a problem, also over an approval", () => {
     const { agents } = ranIn(flow, again, null, true, ["p1-hunter", "qa"]);
-    expect([agents["p1-hunter"], agents.qa, agents["code-review"].tone]).toEqual([{ text: "missed it", tone: "bad" }, { text: "did not run", tone: "bad" }, "good"]);
+    expect([agents["p1-hunter"], agents.qa, agents["code-review"].tone]).toMatchObject([{ text: "missed it", tone: "bad" }, { text: "did not run", tone: "bad" }, "good"]);
   });
   it("tells for every agent how often it ran, its time and tokens, or why it did not run", () => {
     const visits = again.map((visit) => ({ ...visit, agents: visit.agents.map((agent) => ({ ...agent, took: 60_000, ...(agent.id === "p1-hunter" ? { tokens: 1500 } : {}) })) }));
@@ -93,7 +95,7 @@ describe("the way a task took", () => {
     expect(draw([visit("review", "back", [["p1-hunter", "approve"]], { to: "review", answers: [{ words: "x", go: "again" }] })], 0, false)).toContain("Review again");
     const named = structuredClone(flow);
     named.steps[0].agents[0].id = "constructor";
-    expect(Object.entries(ranIn(named, [visit("spec", "passed", [["constructor", "approve"]])], 0, false).agents)).toEqual([["constructor", { text: "approved", tone: "good" }]]);
+    expect(Object.entries(ranIn(named, [visit("spec", "passed", [["constructor", "approve"]])], 0, false).agents)).toMatchObject([["constructor", { text: "approved", tone: "good" }]]);
   });
   it("says what waits, what was stopped and what the person accepted", () => {
     const accepted = visit("review", "passed", [["p1-hunter", "reject"]], { answers: [{ words: "fine", go: "on", heard: true }] });
@@ -123,15 +125,15 @@ describe("the way a task took", () => {
     const alone: Visit = { ...mixed, state: "passed", to: undefined, agents: [mixed.agents[0]] };
     expect(outcome(flow, alone, undefined, true)).toBe("Code review rejected it without stopping it, and the task finished");
     // Neither the drawing nor the card shows it in red, as they do one that sent it back.
-    expect(ranIn(flow, [alone], null, true).agents["code-review"]).toEqual({ text: "rejected, went on", tone: "" });
-    expect(ranIn(flow, [mixed], null, false).agents["p1-hunter"]).toEqual({ text: "rejected", tone: "bad" });
+    expect(ranIn(flow, [alone], null, true).agents["code-review"]).toMatchObject({ text: "rejected, went on", tone: "" });
+    expect(ranIn(flow, [mixed], null, false).agents["p1-hunter"]).toMatchObject({ text: "rejected", tone: "bad" });
     // After several answers only the last one went on, and the text is short enough for the drawing.
     const both = structuredClone(alone); delete both.agents[0].below;
-    expect(ranIn(flow, [both, alone], null, true).agents["code-review"]).toEqual({ text: "✗ ✗ went on", tone: "" });
+    expect(ranIn(flow, [both, alone], null, true).agents["code-review"]).toMatchObject({ text: "✗ ✗ went on", tone: "" });
     both.agents[0].verdict = "approve";
     expect(ranIn(flow, [both, alone], null, true).agents["code-review"].text).toBe("✓ ✗ went on");
     const card = renderToStaticMarkup(createElement(Card, { flow, visits: [mixed], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }));
-    expect(card.match(/went on<\/span><span class="verdict low" title="rejected, went on" role="img" aria-label="rejected, went on"/g)).toHaveLength(1);
+    expect(card.match(/went on<\/span><span class="tip"><button type="button" aria-label="Rejected, went on\. Toscanini saw Code review run\. What it found does not send the task back\."><span class="verdict low"/g)).toHaveLength(1);
     expect(card.match(/class="verdict bad"/g)).toHaveLength(1);
   });
   it("does not blame who only warns for a return", () => {
@@ -193,7 +195,7 @@ describe("the way a task took", () => {
     expect(click(1400)).toEqual([{ behavior: "smooth", block: "start" }]);
     expect(click(300, false, ({ onOver }) => { onOver(2); onOver(null); })).toEqual([]);
     // The page moves under a still mouse, and the step that stops there must not light in place of the clicked one.
-    const card = partsOf(() => Card({ flow, visits: again, at: 0, finished: true, shown: 2, picked: 2, onOver: nothing, onPick: nothing })).find(({ type }) => type === "button")!.props;
+    const card = partsOf(() => Card({ flow, visits: again, at: 0, finished: true, shown: 2, picked: 2, onOver: nothing, onPick: nothing })).find(({ props }) => /^visit/.test(props.className))!.props;
     expect([card.onMouseEnter, typeof card.onMouseMove]).toEqual([undefined, "function"]);
   });
   it("keeps the drawing of the flow closed under the words, and remembers what was chosen", () => {
@@ -236,15 +238,12 @@ describe("the way a task took", () => {
 describe("an agent that nobody saw run", () => {
   const hidden = (visit: Visit, ids: string[], why?: string): Visit => ({ ...visit, agents: visit.agents.map((agent) => (ids.includes(agent.id) ? { ...agent, seen: false, ...(why ? { why } : {}) } : agent)) });
   const inList = (item: object, top = false) => renderToStaticMarkup(createElement(Row, { item: { id: "t", project: "p", title: "Totals", type: "", status: "finished", started: "2026-12-28T16:15:33.000Z", finished: null, marks: ["passed", "passed"], ...item } as PastTask, home: "Shop", web: false, top, at: Date.now(), chosen: false, misses: [], toDecide: 0, onOpen: nothing })), row = (more: object) => inList(more);
-  it("is in the list, and never beside a word that says all is well", () => {
-    expect(row({})).toContain("straight through"); expect(row({ unseen: 0 })).not.toContain("proof");
-    expect(row({ unseen: 3 })).toContain("no proof that 3 agents ran"); expect(row({ unseen: 3 })).not.toContain("straight through");
-    expect(row({ unseen: 1, marks: ["passed", "back"] })).toMatch(/back once.*no proof that 1 agent ran/);
-    expect(row({ unseen: 1, status: "waiting" })).toMatch(/Waiting for you.*no proof that 1 agent ran/);
+  it("takes from the list the word that says all is well, and adds none", () => {
+    expect(row({})).toContain("straight through"); expect(row({ unseen: 0 })).toContain("straight through"); expect(row({ unseen: 3 })).not.toMatch(/straight through|proof|not seen/);
   });
   it("is in the list of what runs now too, with what the person let the main agent do", () => {
     const runs = (more: object) => inList({ status: "open", now: { step: "Build", number: 3, of: 6, who: ["the main agent in place of Developer"], news: new Date().toISOString(), place: "here" }, ...more }, true);
-    expect(runs({ unseen: 2 })).toMatch(/Working.*<b>Build<\/b>, with the main agent in place of Developer<.*last news now.*no proof that 2 agents ran/);
+    expect(runs({ unseen: 2 })).toMatch(/Working.*<b>Build<\/b>, with the main agent in place of Developer<.*last news now/); expect(runs({ unseen: 2 })).not.toContain("proof");
     expect(runs({ without: true })).toContain("an agent was left out"); expect(runs({ mixed: true })).toContain("the main agent may have done a part");
     expect(runs({ byMain: 1 })).toContain("the main agent did the work of an agent<"); expect(runs({ byMain: 2 })).toContain("the main agent did the work of 2 agents<"); expect(row({ byMain: 1 })).not.toContain("straight through");
     // The question about an agent names only that one.
@@ -252,38 +251,112 @@ describe("an agent that nobody saw run", () => {
     expect(asks("Designer")).toContain("<b>Plan</b>. Go on without Designer?<"); expect(asks("")).toContain("<b>Plan</b>. Go on without an agent?<"); expect(runs({})).not.toContain("Go on without");
     expect(runs({})).not.toMatch(/proof|left out|the main agent (did|may)/);
   });
-  it("comes first in the task, with the names, the reason and what to do", () => {
-    expect(noProof(flow, again, false)).toBe("");
-    const said = noProof(flow, [again[0], hidden(again[1], ["developer"]), hidden(again[2], ["p1-hunter"]), ...again.slice(3)], false);
-    expect(said).toMatch(/^2 of 4 agents have no proof that they ran: Developer, P1 Hunter\..*project's folder.*\/hooks/);
+  it("has an icon with a reason that is true of it, and of the whole task", () => {
+    const of = (visits: Visit[], id: string, bare = false) => { const all = visits.flatMap(({ agents }) => agents.filter((agent) => agent.id === id && agent.verdict)); const { kind, verdict, why } = proofOf(flow, visits, all, bare); return [kind, verdict, why]; };
+    const end = "Only the main agent says how it ended.";
+    expect(of(again, "p1-hunter")).toEqual(["seen", "approve", "Toscanini saw P1 Hunter run twice."]);
+    const none = [hidden(again[1], ["developer"]), hidden(again[2], ["code-review", "p1-hunter"])];
+    expect(of(none, "developer")).toEqual(["told", "approve", "Only the main agent says so. Toscanini's hooks did not reach Developer."]); expect(of(none, "p1-hunter").slice(0, 2)).toEqual(["told", "reject"]);
+    // One that runs now has no verdict, so Toscanini did not see it either.
+    expect(of([...none, visit("qa", "open", [["qa", ""]])], "developer")[0]).toBe("told");
+    expect(of([again[0], hidden(again[1], ["developer"])], "developer")).toEqual(["missed", "approve", `Toscanini saw other agents of this task run, but not Developer. ${end}`]);
+    // The same agent was seen another time: one icon of its own card, and one for all its times.
+    const mixed = [again[1], hidden(again[3], ["developer"])];
+    expect(proofOf(flow, mixed, mixed[1].agents).why).toBe(`Toscanini saw Developer run once in this task, but not this time. ${end}`); expect(proofOf(flow, mixed, mixed[0].agents)).toMatchObject({ kind: "seen", why: "Toscanini saw Developer run." });
+    expect(of(mixed, "developer")).toEqual(["missed", "approve", "Toscanini saw Developer run once in this task, but not every time. Only the main agent says how it ended the other times."]);
+    // What the main agent did is not one that was missed. Without the texts nobody can tell the two apart.
+    expect(of([again[0], hidden(again[1], ["developer"], "written by the main agent, as the person decided")], "developer")).toEqual(["told", "approve", "The main agent did the work of Developer, so only the main agent says how it ended."]);
+    expect(of([hidden(again[1], ["developer"])], "developer", true)[2]).toMatch(/Developer\. It can also be work that you let the main agent do\.$/);
+  });
+  it("is a button on the card beside the one of its step, and its click is not of the step", () => {
+    const visits = [again[0], hidden(again[2], ["p1-hunter"])], html = renderToStaticMarkup(createElement(Card, { flow, visits, at: 1, finished: false, shown: 1, picked: 1, onOver: nothing, onPick: nothing }));
+    const reason = "Toscanini saw other agents of this task run, but not P1 Hunter. Only the main agent says how it ended.";
+    expect(html).toContain(`aria-label="Rejected. ${reason}"`); expect(html).toMatch(/popover="auto" aria-hidden="true"><strong>Rejected\.<\/strong> Toscanini saw/); expect(html.match(/class="verdict good"/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<button(?:(?!<\/button>).)*<button/);
+    const stopped: string[] = [], tip = partsOf(() => Tip({ label: "a", tip: "b", children: "c" }))[0].props; tip.onClick({ stopPropagation: () => stopped.push("click") }); tip.onMouseMove({ stopPropagation: () => stopped.push("move") }); expect(stopped).toEqual(["click", "move"]);
+    // The drawing has the same icon, and never the color of what was seen.
+    expect(ranIn(flow, [again[0], hidden(again[1], ["developer"])], null, true).agents.developer).toMatchObject({ text: "approved", tone: "", proof: { kind: "missed" } });
+    expect(draw([again[0], hidden(again[1], ["developer"])], null).match(/class="told"/g)).toHaveLength(1); expect(draw(again, null)).not.toContain('class="told'); expect(draw(again, null)).toContain('aria-label="Approved. Toscanini saw P1 Hunter run twice."');
+    // The Tab key stops at the icons of the chosen step only.
+    const stops = (picked: number) => renderToStaticMarkup(createElement(Card, { flow, visits, at: 1, finished: false, shown: 1, picked, onOver: nothing, onPick: nothing })).match(/tabindex="-1"/g)?.length; expect([stops(1), stops(0)]).toEqual([undefined, 2]);
+  });
+  it("has a shape, a sign and a color for each way a verdict is known", () => {
+    const drawn = (kind: "seen" | "told" | "missed", verdict: "approve" | "reject", below?: boolean) => {
+      const html = renderToStaticMarkup(createElement(Mark, { proof: { kind, verdict, below, why: "Because." } })), has = (name: "check" | "close") => html.includes(renderToStaticMarkup(createElement(Icon, { name })).match(/<path[^>]*>/)![0]), label = html.match(/aria-label="([^"]*)"/)![1];
+      // Who sees the box reads the same as who hears the button.
+      expect(html.match(/popover="auto"[^>]*>(.*?)<\/span>/)![1].replace(/<\/?strong>/g, ""), `the box of ${kind} ${verdict}`).toBe(label);
+      return [html.match(/class="(verdict \w+|told[^"]*)"/)![1], html.includes('class="ring"') ? "ring" : html.includes('fill="#f2b705"') ? "triangle" : "", [has("check") && "check", has("close") && "cross"].filter(Boolean).join(), label];
+    };
+    expect([drawn("seen", "approve"), drawn("seen", "reject"), drawn("seen", "reject", true)]).toEqual([["verdict good", "", "check", "Approved. Because."], ["verdict bad", "", "cross", "Rejected. Because."], ["verdict low", "", "cross", "Rejected, went on. Because."]]);
+    for (const [kind, shape] of [["told", "ring"], ["missed", "triangle"]] as const) expect([drawn(kind, "approve"), drawn(kind, "reject"), drawn(kind, "reject", true)]).toEqual([["told", shape, "check", "Approved. Because."], ["told no", shape, "cross", "Rejected. Because."], ["told", shape, "cross", "Rejected, went on. Because."]]);
+    const rule = (name: string) => styles.split("}").find((one) => one.trim().split("\n").at(-1)!.trim().startsWith(`${name} {`));
+    expect(rule(".ring")).toMatch(/dashed #a87400.*background: #ffdf6b/); expect(rule(".no .ring")).toContain("border-color: #b0330a"); expect([rule(".tip > .told"), rule(".tip > .told.no")].map((one) => one?.match(/ color: (#\w+)/)?.[1])).toEqual(["#6b4700", "#b0330a"]);
+  });
+  it("opens its reason with the mouse, the keyboard and a tap, where there is room, and closes it", () => {
+    const parts = partsOf(() => Tip({ label: "a", tip: "b", children: "c" })), [around, button, box] = parts.map(({ props }) => props), now: { open?: boolean; style: Record<string, string> } = { style: {} };
+    vi.stubGlobal("document", { body: { getBoundingClientRect: () => ({ width: 1000 }), offsetWidth: 1000 }, documentElement: { clientWidth: 1000, clientHeight: 800 } }); vi.stubGlobal("scrollX", 0); vi.stubGlobal("scrollY", 1000);
+    box.ref.current = { togglePopover: (open: boolean) => { now.open = open; }, offsetWidth: 250, offsetHeight: 80, style: now.style };
+    const at = (left: number, top: number) => ({ currentTarget: { getBoundingClientRect: () => ({ left, right: left + 16, top, bottom: top + 16 }) } });
+    for (const show of ["onMouseEnter", "onFocus", "onClick"]) for (const hide of [button.onBlur, around.onMouseLeave, box.onClick]) { button[show](at(100, 400)); expect([show, now.open]).toEqual([show, true]); hide(); expect(now.open).toBe(false); }
+    const placed = (left: number, top: number, wide = 1000) => { (document.documentElement as { clientWidth: number }).clientWidth = wide; button.onFocus(at(left, top)); return [now.style.left, now.style.top]; };
+    // On the right, on the left, and never out of the window. Then under it and over it, where no side has the room.
+    expect([placed(100, 400), placed(900, 400), placed(100, 0), placed(100, 790)]).toEqual([["124px", "1368px"], ["642px", "1368px"], ["124px", "1012px"], ["124px", "1708px"]]);
+    expect([placed(180, 400, 390), placed(180, 750, 390), placed(20, 400, 270)]).toEqual([["63px", "1424px"], ["63px", "1662px"], ["12px", "1424px"]]);
+    vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", storage);
+  });
+  it("lights the step of the line that has the keyboard, and not of an icon in its card", () => {
+    const lit: unknown[] = [], parts = partsOf(() => Card({ flow, visits: again, at: 1, finished: true, shown: 0, picked: 0, onOver: (at) => lit.push(at), onPick: nothing })), line = parts.find(({ type }) => type === "button")!.props;
+    line.onFocus(); line.onBlur(); expect(lit).toEqual([1, null]); expect(parts[0].props.onFocus).toBeUndefined();
+  });
+  it("is not hidden by what was seen: in the drawing, in the words, and beside a problem it missed", () => {
+    const agents = ranIn(flow, [hidden(again[1], ["developer"]), again[3]], null, true, ["developer"]).agents; expect(agents.developer).toMatchObject({ text: "missed it", proof: { kind: "missed" } });
+    expect(ranIn(flow, [hidden(again[1], ["developer"]), again[3]], null, true).agents.developer).toMatchObject({ text: "approved ×2", tone: "", proof: { kind: "missed" } });
+    const said = (seen: boolean) => renderToStaticMarkup(createElement(Said, { flow, visit: { ...again[1], agents: [{ ...again[1].agents[0], seen, text: "Done" }] }, title: "" })).match(/class="([^"]*)">approved</)![1];
+    expect([said(true), said(false)]).toEqual(["sub good", "quiet"]);
+  });
+  it("says everywhere that it can be work of the main agent, where the texts did not go", () => {
+    kept.set("toscanini.history.flow", "open");
+    const page = (phone: boolean, bare = true) => { screen.phone = phone; try { return renderToStaticMarkup(createElement(Opened, { detail: { ...task, bare, flow, visits: [hidden(again[1], ["developer"])], notes: [], reason: "", links: [] } as unknown as PastTaskDetail, state: { projects: [], flows: [] }, misses: [], live: false })); } finally { screen.phone = false; } };
+    const icons = (html: string) => [html.match(/aria-label="Approved\. /g)?.length, html.match(/aria-label="[^"]*It can also be work that you let the main agent do\."/g)?.length];
+    // On the card, in the drawing, which a phone does not have, and in who ran.
+    expect([icons(page(false)), icons(page(true)), icons(page(false, false))]).toEqual([[3, 3], [2, 2], [3, undefined]]);
+    expect(page(false)).toMatch(/class="drawing over" role="group"/); kept.clear();
+  });
+  it("answers on the corner of its agent in the drawing, where nothing else does", () => {
+    const html = draw([hidden(again[1], ["developer"])], null), px = (text: string, name: string) => Number(text.match(new RegExp(`(?:^|;)${name}:(-?[\\d.]+)px`))?.[1]);
+    const [stage, doubts] = [...html.matchAll(/<div class="stage[^>]*>/g)].map(([tag]) => tag), mark = html.match(/class="stage proofs".*?<span style="([^"]*)"/)![1], spot = [...html.matchAll(/class="spot" style="([^"]*)">.*?<strong>([^<]*)/g)].find(([, , name]) => name === "Developer")![1];
+    expect([stage, doubts].map((tag) => tag.includes("inert"))).toEqual([true, false]);
+    expect([px(stage.match(/style="([^"]*)/)![1], "width") - px(mark, "right"), px(mark, "top")]).toEqual([px(spot, "left") + px(spot, "width") + 6, px(spot, "top") - 8]);
+    expect(styles).toMatch(/\.proofs \{ position: absolute; inset: 0; pointer-events: none; \}/); expect(styles).toMatch(/\.proofs > span \{[^}]*pointer-events: auto/);
+  });
+  it("says at the top what the main agent did in its place, and nothing of who was not seen", () => {
     const mine = "written by the main agent, as the person decided";
-    expect(noProof(flow, [again[0], hidden(again[1], ["developer"], mine)], false)).toBe("The main agent did the work of Developer, as you decided.");
-    expect(noProof(flow, [hidden(again[0], ["spec"]), hidden(again[1], ["developer"], mine)], false)).toMatch(/^1 of 1 agent has no proof that it ran: Spec Kit\. Toscanini's hooks did not see it, .* The main agent did the work of Developer, as you decided\.$/);
-    expect(said).toContain("hooks did not see them,");
-    // Where the texts did not go, nobody can tell the two apart.
-    expect(noProof(flow, [again[0], hidden(again[1], ["developer"])], true)).toMatch(/^1 of 2 agents has no proof that it ran: Developer\..*or when you let the main agent do the work/);
+    expect(byMainAgent(flow, again)).toBe(""); expect(byMainAgent(flow, [hidden(again[1], ["developer"])])).toBe("");
+    expect(byMainAgent(flow, [hidden(again[0], ["spec"]), hidden(again[1], ["developer"], mine)])).toBe("The main agent did the work of Developer, as you decided.");
   });
   it("is told in who ran", () => {
     const of = (visits: Visit[], id = "developer") => whatRan(whoRan(flow, visits, "finished").find((agent) => agent.id === id)!);
-    expect(of(again)).toBe("ran twice"); expect(of([hidden(again[1], ["developer"])])).toBe("ran once, not seen");
-    expect(of([hidden(again[1], ["developer"]), again[3]])).toBe("ran twice, 1 not seen"); expect(of([hidden(again[2], ["p1-hunter"])], "p1-hunter")).toBe("ran once, not seen, rejected once");
+    expect(of(again)).toBe("ran twice"); expect(of([hidden(again[1], ["developer"])])).toBe("ran once");
+    expect(of([hidden(again[1], ["developer"]), again[3]])).toBe("ran twice"); expect(of([hidden(again[2], ["p1-hunter"])], "p1-hunter")).toBe("ran once, rejected once");
     const mine = "written by the main agent, as the person decided";
     expect(of([hidden(again[1], ["developer"], mine)])).toBe("did not run"); expect(of([hidden(again[1], ["developer"], mine), again[3]])).toBe("ran once, and the main agent did its work once");
-    expect(of([hidden(again[1], ["developer"], mine), hidden(again[3], ["developer"])])).toBe("ran once, not seen, and the main agent did its work once");
+    expect(of([hidden(again[1], ["developer"], mine), hidden(again[3], ["developer"])])).toBe("ran once, and the main agent did its work once");
     // Its work was rejected by the main agent, and not by the agent.
     expect(of([hidden(visit("build", "waiting", [["developer", "reject"]], { question: "rejected" }), ["developer"], mine)])).toBe("did not run");
   });
   const mine = "written by the main agent, as the person decided", task = { id: "t", project: "p", title: "Totals", type: "Bug fix", status: "finished" as const, started: "2026-12-28T16:15:33.000Z", finished: "2026-12-28T17:15:33.000Z", marks: [] };
   it("is on the page: in the list, at the top of the task, in who ran and in Eval", () => {
-    expect(inList({ marks: ["passed"], unseen: 2 })).toMatch(/Totals.*Shop.*no proof that 2 agents ran/);
+    expect(inList({ marks: ["passed"], unseen: 2 })).toMatch(/Totals.*Shop/);
     const top = (visits: Visit[]) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, flow, visits, notes: [], reason: "", links: [] }, visits, where: "Shop", misses: [], flows: [] }));
-    expect(top([hidden(again[1], ["developer"])])).toMatch(/Totals.*Shop.*class="came-back unproven">1 of 1 agent has no proof that it ran: Developer\./); expect(top(again)).not.toContain("unproven");
-    const away = (bare: boolean) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, bare, flow, visits: [], notes: [], reason: "", links: [] }, visits: [hidden(again[1], ["developer"])], where: "Shop", misses: [], flows: [] }));
-    expect(away(true)).toContain("or when you let the main agent do the work"); expect(away(false)).not.toContain("or when you let the main agent do the work");
+    expect(top([hidden(again[1], ["developer"])])).not.toMatch(/by-main|proof/); expect(top([hidden(again[1], ["developer"], mine)])).toMatch(/Totals.*Shop.*class="came-back by-main">The main agent did the work of Developer, as you decided\.</);
     const who = (visits: Visit[]) => renderToStaticMarkup(createElement(Who, { all: whoRan(flow, visits, "finished"), missed: [] })), count = flow.steps.flatMap(({ agents }) => agents).length;
-    expect(who([again[0], hidden(again[1], ["developer"])])).toMatch(new RegExp(`2 of ${count} agents.*ran once, not seen`)); expect(who([again[0], hidden(again[1], ["developer"], mine)])).toMatch(new RegExp(`1 of ${count} agents.*did not run`));
+    expect(who([again[0], hidden(again[1], ["developer"])])).toMatch(new RegExp(`2 of ${count} agents.*aria-label="Approved\\. Toscanini saw other agents.*ran once<`)); expect(who([again[0], hidden(again[1], ["developer"], mine)])).toMatch(new RegExp(`1 of ${count} agents.*did not run`));
+    // The ones that Toscanini saw have their icon there too: green, red, and grey for a rejection that went on.
+    const went = structuredClone(again[2]); went.agents[1].below = true;
+    const icons = (visits: Visit[]) => [...who(visits).matchAll(/aria-label="([^"]*)"[^>]*><span class="verdict (\w+)"/g)].map(([, label, tone]) => [tone, label]);
+    expect([icons(again.slice(1, 3)), icons([went])]).toEqual([[["good", "Approved. Toscanini saw Developer run."], ["good", "Approved. Toscanini saw Code review run."], ["bad", "Rejected. Toscanini saw P1 Hunter run."]], [["good", "Approved. Toscanini saw Code review run."], ["low", "Rejected, went on. Toscanini saw P1 Hunter run. What it found does not send the task back."]]]);
     const over = (unseen?: number) => renderToStaticMarkup(createElement(ByAgent, { agents: [{ name: "Developer", face: "plain", color: "", ran: 5, unseen, rejected: 0, missed: 0, took: 0, tokens: 0, counted: 0 }] }));
-    expect(over(3)).toContain("<td>5<small>3 not seen</small></td>"); for (const none of [0, undefined]) expect(over(none)).toContain("<td>5</td>");
+    expect(over(3)).toMatch(/<td>5<small>.*aria-label="3 not seen\. Toscanini did not see 3 runs of Developer\. Only the main agent says how they ended\.".*>3 not seen<\/button>/); expect(over(1)).toContain("did not see 1 run of Developer. Only the main agent says how it ended."); for (const none of [0, undefined]) expect(over(none)).toContain("<td>5</td>");
   });
   it("says that a verdict no hook saw is only what the main agent says", () => {
     const passed = hidden(again[4], ["code-review"]);
@@ -327,10 +400,10 @@ describe("an agent that nobody saw run", () => {
     const doing = (why: string, state: Visit["state"] = "open") => { const one = visit("build", state, [["developer", ""]]); one.agents[0].why = why; return one; }, now = doing("the main agent does its work, as the person decided");
     const who = (visit: Visit, status: PastTask["status"] = "open") => whoRan(flow, [visit], status).find(({ id }) => id === "developer")!.why;
     const card = (visit: Visit) => renderToStaticMarkup(createElement(Card, { flow, visits: [visit], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }));
-    expect(ranIn(flow, [now], 0, false).agents.developer).toEqual({ text: "main agent", tone: "" }); expect(card(now)).toMatch(/Developer<\/span><span class="quiet">main agent</);
+    expect(ranIn(flow, [now], 0, false).agents.developer).toMatchObject({ text: "main agent", tone: "" }); expect(card(now)).toMatch(/Developer<\/span><span class="quiet">main agent</);
     expect(who(now)).toBe("the main agent does its work, as you decided"); expect(who(doing("the main agent does its work, as the main agent says that the person decided"))).toBe("the main agent does its work, as the main agent says that you decided");
     expect(who(doing("always"))).toBe("not yet"); expect(who(now, "cancelled")).toBe("did not run"); expect(who(visit("build", "cancelled", [["developer", ""]]), "cancelled")).toBe("did not run");
-    expect(card(hidden(again[1], ["developer"], mine))).toMatch(/Developer<\/span><span class="quiet">main agent<\/span><span class="verdict good"/); expect(card(again[1])).not.toContain("main agent");
+    expect(card(hidden(again[1], ["developer"], mine))).toMatch(/Developer<\/span><span class="quiet">main agent<\/span>.*aria-label="Approved\. The main agent did the work of Developer, so/); expect(card(hidden(again[1], ["developer"], mine))).not.toContain("verdict good"); expect(card(again[1])).not.toContain("main agent");
     const works = structuredClone(doing("always")); works.agents[0].verdict = "working"; expect(who(works)).toBe("working");
   });
   it("is named in the question about it, with the reason, in the title, the drawing and who ran", () => {
@@ -355,24 +428,24 @@ describe("an agent that nobody saw run", () => {
     expect([drawn(rejects("back", {})), drawn(rejects("back", {}), again[3]), drawn(again[3])]).toEqual(["main agent ✗", "approved", "approved"]);
     expect(renderToStaticMarkup(createElement(Card, { flow, visits: [rejects("back", { to: "plan" })], at: 0, finished: false, shown: 0, picked: 0, onOver: nothing, onPick: nothing }))).toContain('title="The main agent did the work of Developer"');
     // What Toscanini did not hear from the person is told as what it is.
-    expect(noProof(flow, [again[0], rejects("passed", {}, "written by the main agent, which says that the person decided it")], false)).toBe("The main agent did the work of Developer. It says that you decided this, and Toscanini did not see your answer.");
+    expect(byMainAgent(flow, [again[0], rejects("passed", {}, "written by the main agent, which says that the person decided it")])).toBe("The main agent did the work of Developer. It says that you decided this, and Toscanini did not see your answer.");
   });
   it("draws only what the agent itself said as its own, and keeps its rejection in sight", () => {
     const own = (verdict: "approve" | "reject") => visit("build", "passed", [["developer", verdict]]), main = (verdict: "approve" | "reject") => hidden(own(verdict), ["developer"], mine), drawn = (...visits: Visit[]) => ranIn(flow, visits, null, true).agents.developer;
-    expect(drawn(main("approve"), again[2], own("approve"))).toEqual({ text: "approved", tone: "good" });
-    expect(drawn(own("reject"), main("approve"))).toEqual({ text: "✗ main agent ✓", tone: "good" });
-    expect(drawn(own("reject"), main("approve"), own("approve")).text).toBe("✗ ✓ approved"); expect(drawn(own("approve"), own("approve"), main("reject"))).toEqual({ text: "✓ ✓ main agent ✗", tone: "bad" });
+    expect(drawn(main("approve"), again[2], own("approve"))).toMatchObject({ text: "approved", tone: "good" });
+    expect(drawn(own("reject"), main("approve"))).toMatchObject({ text: "✗ main agent ✓", tone: "", proof: { kind: "told" } });
+    expect(drawn(own("reject"), main("approve"), own("approve")).text).toBe("✗ ✓ approved"); expect(drawn(own("approve"), own("approve"), main("reject"))).toMatchObject({ text: "✓ ✓ main agent ✗", tone: "bad" });
     expect(drawn(main("approve"), main("approve")).text).toBe("main agent ✓"); expect(drawn(main("reject"), visit("build", "open", [["developer", ""]])).text).toBe("not started");
   });
   it("says that part can be of the main agent, where the agent itself ran too", () => {
     const too = "the person let the main agent do its work too", mixed = (why: string) => ({ ...again[1], agents: again[1].agents.map((agent) => ({ ...agent, why })) }), PART = "so part of it can be its own.";
     expect(row({ mixed: true })).toContain("the main agent may have done a part"); expect(row({ mixed: true })).not.toContain("straight through");
     const top = (visits: Visit[]) => renderToStaticMarkup(createElement(Facts, { detail: { ...task, flow, visits, notes: [], reason: "", links: [] }, visits, where: "Shop", misses: [], flows: [] }));
-    expect(top([again[0], mixed(`${too}, for php: a.php`)])).toContain(`class="came-back unproven">You let the main agent do the work of Developer too, ${PART}<`);
-    expect(noProof(flow, [again[0], mixed("the main agent says that the person let it do this work too")], false)).toBe(`The main agent says that you let it do the work of Developer too, ${PART}`);
-    expect(noProof(flow, [hidden(again[0], ["spec"]), mixed(too)], false)).toMatch(/^1 of 2 agents has no proof that it ran: Spec Kit\..* You let the main agent do the work of Developer too, so part of it can be its own\.$/);
+    expect(top([again[0], mixed(`${too}, for php: a.php`)])).toContain(`class="came-back by-main">You let the main agent do the work of Developer too, ${PART}<`);
+    expect(byMainAgent(flow, [again[0], mixed("the main agent says that the person let it do this work too")])).toBe(`The main agent says that you let it do the work of Developer too, ${PART}`);
+    expect(byMainAgent(flow, [hidden(again[0], ["spec"]), mixed(too)])).toBe(`You let the main agent do the work of Developer too, ${PART}`);
     // It did the work in one round, so that is already said.
-    expect(noProof(flow, [hidden(again[1], ["developer"], mine), mixed(too)], false)).toBe("The main agent did the work of Developer, as you decided.");
+    expect(byMainAgent(flow, [hidden(again[1], ["developer"], mine), mixed(too)])).toBe("The main agent did the work of Developer, as you decided.");
   });
   it("is told in the list also when the person left it out", () => {
     expect(row({ without: true })).toContain("an agent was left out"); expect(row({ without: true })).not.toContain("straight through"); expect(row({ without: false })).toContain("straight through");
@@ -502,8 +575,8 @@ describe("a task whose texts stayed where it ran", () => {
     const page = (more: object, flows: string[]) => renderToStaticMarkup(createElement(Opened, { detail: { ...detail, ...more }, state: { projects: [{ id: "bank", name: "Bank" }, { id: "shop", name: "Shop" }], flows: flows.map((name) => ({ name })) } as unknown as State, misses: [], live: false }));
     const bare = page({}, ["Other"]), whole = page({ bare: undefined, title: "Login" }, [flow.name]);
     for (const words of [`Flow: ${flow.name}, not in your Studio`, "Choose <strong>Shop</strong>.", "Why it was rejected is on the computer that sent this task."]) { expect(bare).toContain(words); expect(whole).not.toContain(words); }
-    // Where the words are comes before what has no proof.
-    const hidden = { ...detail.visits[0], agents: detail.visits[0].agents.map((agent) => ({ ...agent, seen: false })) }; expect(page({ visits: [hidden] }, [])).toMatch(/class="facts".*Only numbers came here.*unproven/);
+    // Where the words are comes before what the main agent did.
+    const hidden = { ...detail.visits[0], agents: detail.visits[0].agents.map((agent) => ({ ...agent, seen: false, why: "written by the main agent, as the person decided" })) }; expect(page({ visits: [hidden] }, [])).toMatch(/class="facts".*Only numbers came here.*by-main/);
     expect(whole).toContain(`<span>Flow: ${flow.name}</span>`); expect(whole).toContain("Login");
     expect(bare).toContain("The name and the reasons are on the computer"); expect(page({ visits: [visit("review", "passed", [["p1-hunter", "approve"]])] }, [])).toContain("The name and the texts are on the computer");
   });
