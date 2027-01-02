@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type MouseEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Ref } from "react";
 import { api, type Decision, type Suggestion, type AgentOver, type Miss, type Now, type PastTask, type PastTaskDetail, type State, type TaskStatus, type Visit } from "./api";
 import { Canvas, type Ran } from "./Canvas";
 import { createLook, Learn, ToDecide } from "./Learn";
 import { Mark, Tip, type Proof } from "./Mark";
 import { findAgent, listed, type Flow } from "./model";
 import { ago } from "./Projects";
-import { Face, Icon, messageOf, Problem, pageScale, usePhone } from "./ui";
+import { Face, Icon, messageOf, Problem, pageScale, Side, useNarrow, usePhone } from "./ui";
 import { Line, Wrote } from "./Wrote";
 
 const nothing = () => {}, capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -140,6 +140,12 @@ export function findTask<T extends Pick<PastTask, "project" | "id">>(tasks: T[],
   const began = (key: string) => key.match(/^(.+\.\d{8}-\d{6})-/)?.[1], start = began(address), alike = start ? tasks.filter((task) => began(keyOf(task)) === start) : [];
   return tasks.find((task) => keyOf(task) === address) ?? (alike.length === 1 ? alike[0] : undefined);
 }
+/** What the browser keeps with a page it visited: whether History opened it by `itself`, as the list and the task beside it, or whether the `list` is
+    the page just behind it. */
+type From = "itself" | "list" | "";
+const mark = (from: From, hash?: string) => history.replaceState({ from }, "", hash);
+/** Puts the list, or the task it opens by itself, in the place of this page. */
+const put = (hash: string) => { mark("itself", hash); dispatchEvent(new Event("hashchange")); };
 const HOUR = 3_600_000;
 /** Not over, with news in the last 24 hours, and in a place where it can go on. */
 const runsNow = ({ status, now }: Pick<PastTask, "status" | "now">, at: number) => isLive({ status }) && !!now?.place && at - Date.parse(now.news) <= 24 * HOUR;
@@ -206,8 +212,10 @@ export function History({ state, project, task, go, reload, decide }: { state: S
     const timer = setInterval(again, 5000);
     return () => clearInterval(timer);
   }, [web, changed]);
-  const all = !project || project === "all", mine = (tasks ?? []).filter((item) => all || item.project === project), open = findTask(mine, task), at = Date.now(), { running, earlier } = apart(mine, at), first = running[0] ?? mine[0], newest = first && keyOf(first);
-  const through = misses.filter((miss) => all || miss.project === project), of = (item: PastTask) => misses.filter((miss) => miss.run === item.id && miss.project === item.project), overview = task === "eval";
+  // Where the list has the whole width, what the person chose opens in a panel over it, and what opened by itself beside it does not.
+  const narrow = useNarrow(), here = `#/history/${project || "all"}`, address = `${here}/${task}`, itself = history.state?.from === "itself", closing = useRef(""), chosen = narrow && (itself || closing.current) ? "" : task;
+  const all = !project || project === "all", mine = (tasks ?? []).filter((item) => all || item.project === project), open = findTask(mine, chosen), at = Date.now(), { running, earlier } = apart(mine, at), first = running[0] ?? mine[0], newest = first && keyOf(first);
+  const through = misses.filter((miss) => all || miss.project === project), of = (item: PastTask) => misses.filter((miss) => miss.run === item.id && miss.project === item.project), overview = chosen === "eval";
   const mineToo = suggestions.filter((item) => all || item.project === project), learn = { state, onDecide: choose }, toDecide = (item: PastTask) => suggestions.filter((one) => one.state === "waiting" && one.task === item.id && one.project === item.project).length;
   const page = useRef<HTMLElement>(null);
   // What runs gets old while nothing arrives, as on the web, so it is drawn again.
@@ -216,31 +224,83 @@ export function History({ state, project, task, go, reload, decide }: { state: S
   // A task that ends moves down the list, to another button. The keyboard goes with it. React tells no blur of a button that is gone.
   const held = useRef(""), order = running.map(keyOf).join(" ");
   useEffect(() => { if (held.current && document.activeElement === document.body) page.current?.querySelector<HTMLElement>(`[data-task="${held.current}"]`)?.focus({ preventScroll: true }); }, [order]);
-  // The task on screen goes in the address, so one that starts later does not take its place.
-  useEffect(() => { if (!task && newest) location.replace(`#/history/${project || "all"}/${newest}`); }, [task, newest, project]);
-  // On a small screen what was chosen is under the whole list, so the page goes there.
-  const show = () => setTimeout(() => { const [list, opened] = page.current?.children ?? []; if (opened && opened.getBoundingClientRect().top >= list.getBoundingClientRect().bottom) opened.scrollIntoView({ block: "start" }); }, 50);
+  // The list as the person left it, and whether it was what the page before this one showed.
+  const list = useRef(here), wasList = useRef(false);
+  useEffect(() => {
+    if (history.state?.from === undefined) mark(task && wasList.current ? "list" : "");
+    wasList.current = narrow && !chosen; if (!narrow || !chosen) list.current = here;
+    // The task on screen goes in the address, so one that starts later does not take its place. Under a panel nothing opens by itself.
+    if (narrow ? task && !chosen && closing.current !== address : !task && newest) put(narrow ? here : `${here}/${newest}`);
+    if (closing.current !== address) closing.current = "";
+  }, [address, newest, narrow, chosen]);
+  // The list still marks what the person opened after the panel closed.
+  const [marked, setMarked] = useState(itself ? "" : chosen);
+  if (chosen && !itself && chosen !== marked) setMarked(chosen);
+  const last = narrow ? findTask(mine, marked) : open;
+  // Who uses a task that opened by itself has chosen it.
+  const use = () => { if (task && itself) mark(""); };
+  const close = () => {
+    const back = list.current; if (history.state?.from !== "list") { put(back); return; }
+    closing.current = address; history.back();
+    // The browser keeps only some pages, and may have forgotten the list.
+    setTimeout(() => { if (closing.current === address) put(back); }, 500);
+  };
+  // The browser would put back how far the page was scrolled, which beside a task is not the list.
+  useEffect(() => { history.scrollRestoration = "manual"; return () => { history.scrollRestoration = "auto"; }; }, []);
+  // How far the list is scrolled. Under a panel it is the page that scrolls it, and beside a task the list itself, so a window that turns passes it on.
+  const place = useRef<number | null>(null), covered = useRef(false), listOf = () => page.current?.querySelector("aside");
+  useEffect(() => {
+    // While the window turns, the browser scrolls too, before this hears that it turned.
+    const note = ({ target }: Event) => { const list = listOf(); if (list && !covered.current && target === (narrow ? document : list) && narrow !== (getComputedStyle(list).overflowY === "auto")) place.current = narrow ? scrollY : list.scrollTop; };
+    addEventListener("scroll", note, true); return () => removeEventListener("scroll", note, true);
+  }, [narrow]);
+  useLayoutEffect(() => {
+    const far = place.current, list = listOf(); place.current ??= 0;
+    if (far !== null && list) { if (narrow) scrollTo(0, far); else list.scrollTop = far; }
+  }, [narrow]);
+  // Beside the list, a task is seen from its top, and the list stays. While the next task opens the page is short, and the browser would put it back
+  // where it was after that, unless it really scrolls: so it goes to 0 first.
+  const toTop = () => { const all = page.current; if (!all || all.getBoundingClientRect().top > 57 * pageScale(all) + 1) return; scrollTo(0, 0); all.scrollIntoView({ block: "start" }); };
+  useLayoutEffect(() => {
+    const closed = covered.current && !chosen; covered.current = narrow && !!chosen;
+    if (!narrow) { if (task) toTop(); page.current?.querySelector(".in-place section :focus")?.scrollIntoView({ block: "nearest" }); return; }
+    if (!closed) return;
+    // The list is where it was, and moves only when what was open is out of sight.
+    scrollTo(0, place.current ?? 0);
+    const item = page.current?.querySelector<HTMLElement>("aside .past:is([aria-pressed=true], [aria-current])"), { top = 0, bottom = 0 } = item?.getBoundingClientRect() ?? {};
+    item?.focus({ preventScroll: bottom > 0 && top < innerHeight });
+  }, [narrow, chosen]);
+  // After a choice with the mouse the keys scroll the task, as they did when the page was one. With the keyboard the person goes on in the list.
+  const byMouse = ({ detail, target }: MouseEvent) => { if (!narrow && detail && (target as Element).closest(".past")) page.current?.querySelector<HTMLElement>(".in-place > div")?.focus({ preventScroll: true }); };
+  // Notices over the page push the list down, and its end must still come up into sight.
+  useEffect(() => {
+    const all = page.current; if (!all) return;
+    const watch = new ResizeObserver(() => all.style.setProperty("--above", `${Math.max(0, (all.getBoundingClientRect().top + scrollY) / pageScale(all) - 57)}px`));
+    watch.observe(all.parentElement!); return () => watch.disconnect();
+  }, []);
   const nameOf = (id: string) => state.projects.find((other) => other.id === id)?.name ?? "", texts = async () => {
     await after(async () => {}); await reload();
     // On the web the line about the texts gives its place to the box about names, and the keyboard goes there.
     setTimeout(() => { if (web && document.activeElement === document.body) page.current?.querySelector<HTMLElement>(".away summary")?.focus(); }, 50);
   };
-  const row = (item: PastTask, top: boolean) => <Row key={keyOf(item)} item={item} home={nameOf(item.project)} web={!!web} top={top} at={at} chosen={item === open} misses={of(item)} toDecide={toDecide(item)} onOpen={() => { go(`#/history/${all ? "all" : project}/${keyOf(item)}`); show(); }} />;
+  const row = (item: PastTask, top: boolean) => <Row key={keyOf(item)} item={item} home={nameOf(item.project)} web={!!web} top={top} at={at} chosen={item === last} misses={of(item)} toDecide={toDecide(item)} onOpen={() => { if (item === open) { use(); toTop(); } else go(`${here}/${keyOf(item)}`); }} />;
+  const shown = overview ? <Eval project={all ? "" : project} misses={through} poll={!web} changed={changed} learn={<ToDecide key={project} {...learn} all={mineToo} tasks={mine} />} /> : open ? <Past key={keyOf(open)} task={open} misses={of(open)} poll={!web} changed={changed} state={state} learn={(detail) => <Learn {...learn} detail={detail} all={suggestions} />} />
+    : <section>{chosen && (tasks ? <p className="quiet">This task is not kept anymore. Choose another one.</p> : narrow && (problem ? <Problem>{problem}</Problem> : <p className="quiet">Opening…</p>))}</section>;
   return (
     <main className="page history" ref={page}>
-      <aside onFocus={({ target }) => { held.current = target.dataset.task ?? ""; }} onBlur={() => { held.current = ""; }}>
+      <aside onClick={byMouse} onFocus={({ target }) => { held.current = target.dataset.task ?? ""; }} onBlur={() => { held.current = ""; }}>
         <h1>History</h1>
         <select aria-label="Which project" value={all ? "all" : project} onChange={(event) => go(`#/history/${event.target.value}`)}><option value="all">All projects</option>{state.projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         <Problem>{problem}</Problem>
         <Nameless tasks={mine} where={all ? "" : nameOf(project)} />
         {runs && <><h2 id="running">Running now</h2><ul aria-labelledby="running">{running.map((item) => row(item, true))}</ul></>}
         <Texts key={all ? "all" : project} state={state} project={all ? "" : project} shared={shared} nameless={mine.filter(({ bare }) => bare).length} done={texts} />
-        {(!!mine.length || mineToo.some((item) => item.state === "waiting")) && <a className="past over-all" href={`#/history/${all ? "all" : project}/eval`} onClick={show} aria-current={overview ? "page" : undefined}><strong>Eval</strong><span className={through.length ? "came-back" : "quiet"}>{through.length ? `${through.length} got through` : "nothing got through"}</span></a>}
+        {(!!mine.length || mineToo.some((item) => item.state === "waiting")) && <a className="past over-all" href={`${here}/eval`} onClick={() => { if (overview) toTop(); }} aria-current={overview || (narrow && marked === "eval") ? "page" : undefined}><strong>Eval</strong><span className={through.length ? "came-back" : "quiet"}>{through.length ? `${through.length} got through` : "nothing got through"}</span></a>}
         {runs && !!earlier.length && <h2 id="earlier">Earlier</h2>}
         {!!earlier.length && <ul aria-labelledby={runs ? "earlier" : undefined}>{earlier.map((item) => row(item, false))}</ul>}
         {tasks && !mine.length && <Empty state={state} />}
       </aside>
-      {overview ? <Eval project={all ? "" : project} misses={through} poll={!web} changed={changed} learn={<ToDecide key={project} {...learn} all={mineToo} tasks={mine} />} /> : open ? <Past key={keyOf(open)} task={open} misses={of(open)} poll={!web} changed={changed} state={state} learn={(detail) => <Learn {...learn} detail={detail} all={suggestions} />} /> : <section>{task && tasks && <p className="quiet">This task is not kept anymore. Choose another one.</p>}</section>}
+      <Side open={chosen} beside={!narrow} title={overview ? "Eval" : open ? titleOf(open) : "Task"} from="History" onClose={close} onUse={use}>{shown}</Side>
     </main>
   );
 }

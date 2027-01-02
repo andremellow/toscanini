@@ -7,9 +7,10 @@ import { applyChanges, asMember, clashes, diff, dressProject, findAgent, follow,
 
 const kept = new Map<string, string>();
 /** What every test finds of a browser. A test that adds to it gives it back as it was. */
-const browser = () => { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } }); };
+const browser = () => { vi.unstubAllGlobals(); vi.stubGlobal("matchMedia", () => ({ matches: false })); vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } }); vi.stubGlobal("history", { state: null }); };
 browser();
-vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false }));
+const screen = vi.hoisted(() => ({ narrow: false }));
+vi.mock("./ui", async (real) => ({ ...(await real<typeof import("./ui")>()), usePhone: () => false, useNarrow: () => screen.narrow }));
 /** There is no browser here. `given` is what the server would have answered, for the states that start as null or as an empty list, in their
     order. `play` keeps the state of one component between its drawings, so a test can press its buttons. `due` has the effects of the last
     drawing that must run, and `asked` counts how often the component asked to be drawn again. */
@@ -17,16 +18,17 @@ const given = { nulls: [] as unknown[], lists: [] as unknown[] }, play = { on: f
 vi.mock("react", async (original) => {
   const real = await original<typeof import("react")>();
   const kept = (first: unknown) => { const at = play.at++; if (!(at in play.kept)) play.kept[at] = first; return at; };
+  const effect = (real: (run: () => void | (() => void), needs: unknown[]) => void) => (run: () => void | (() => void), needs: unknown[]) => {
+    if (!play.on) return real(run, needs);
+    const at = kept(null), last = play.kept[at] as { needs: unknown[]; stop: void | (() => void) } | null;
+    if (last && needs.every((need, one) => Object.is(need, last.needs[one]))) return;
+    play.due.push(() => { last?.stop?.(); play.kept[at] = { needs, stop: run() }; });
+  };
   return {
     ...real,
     useSyncExternalStore: (hear: () => () => void, read: () => unknown) => real.useSyncExternalStore(hear, read, read),
     useRef: (first: unknown) => { if (!play.on) return real.useRef(first); const at = kept({ current: first }); return play.kept[at]; },
-    useEffect: (run: () => void | (() => void), needs: unknown[]) => {
-      if (!play.on) return real.useEffect(run, needs);
-      const at = kept(null), last = play.kept[at] as { needs: unknown[]; stop: void | (() => void) } | null;
-      if (last && needs.every((need, one) => Object.is(need, last.needs[one]))) return;
-      play.due.push(() => { last?.stop?.(); play.kept[at] = { needs, stop: run() }; });
-    },
+    useEffect: effect(real.useEffect), useLayoutEffect: effect(real.useLayoutEffect),
     useState: (first: unknown) => {
       if (play.on) { const at = kept(typeof first === "function" ? first() : first); return [play.kept[at], (next: unknown) => { play.asked += 1; play.kept[at] = typeof next === "function" ? next(play.kept[at]) : next; }]; }
       const seed = first === null ? given.nulls : Array.isArray(first) && !first.length ? given.lists : [];
@@ -34,9 +36,10 @@ vi.mock("react", async (original) => {
     },
   };
 });
+const { Side } = await import("./ui");
 const { createLook, decided, decideInOrder, Learn, learner, One, ToDecide, whatToLearn } = await import("./Learn");
 const { History, Nameless, Opened, Row, Texts } = await import("./History");
-beforeEach(() => { kept.clear(); browser(); Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [], due: [], asked: 0 }); });
+beforeEach(() => { screen.narrow = false; kept.clear(); browser(); Object.assign(given, { nulls: [], lists: [] }); Object.assign(play, { on: false, at: 0, kept: [], due: [], asked: 0 }); });
 
 const flow = starter as unknown as Flow, NONE = { agents: {}, added: [] };
 const visit = (verdict: "approve" | "reject"): Visit => ({ step: "review", state: "passed", worked: 0, waited: 0, out: [], answers: [], agents: [{ id: "code-review", verdict, accepted: false, seen: true, text: "", took: 0 }] });
@@ -292,9 +295,17 @@ describe("what runs now, in History", () => {
 
   /** The page as it lives in a browser: it asks the server, its effects run after each drawing, and it is drawn again. */
   function live(tasks: PastTask[], task: string, web = false) {
-    const server = { tasks }, went: string[] = [], page = { hidden: false, body: {}, activeElement: {} as unknown }, opened: string[] = [];
+    const server = { tasks }, page = { hidden: false, body: {}, activeElement: {} as unknown }, opened: string[] = [];
     vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ tasks: server.tasks, misses: [], shared: 0, suggestions: [] }) }));
-    vi.stubGlobal("document", page); vi.stubGlobal("location", { replace: (hash: string) => went.push(hash) });
+    vi.stubGlobal("document", page);
+    /** The browser: the pages it visited, at most 50, what each one keeps, and how far each was scrolled when it was left. */
+    const web_ = { pages: [{ hash: `#/history/all${task && `/${task}`}`, state: null as unknown, y: 0 }], at: 0, y: 0 }, heard = new Set<(event: object) => void>(), list = { scrollTop: 0 }, went: string[] = [], now = () => web_.pages[web_.at];
+    const sync = () => { const [, , project, task = ""] = now().hash.split("/"); Object.assign(view, { project, task }); }, scrollTo = (_: number, y: number) => { web_.y = y; vi.stubGlobal("scrollY", y); };
+    const go_ = (by: number) => { if (!web_.pages[web_.at + by]) return; now().y = web_.y; web_.at += by; sync(); };
+    vi.stubGlobal("history", { scrollRestoration: "auto", get state() { return now().state; }, replaceState: (state: unknown, _: string, hash?: string) => { now().state = state; if (hash) { now().hash = hash; went.push(hash); } }, go: go_, back: () => go_(-1) });
+    vi.stubGlobal("location", { get hash() { return now().hash; } }); vi.stubGlobal("dispatchEvent", sync); vi.stubGlobal("innerHeight", 800); vi.stubGlobal("scrollTo", scrollTo); scrollTo(0, 0);
+    vi.stubGlobal("getComputedStyle", () => ({ overflowY: screen.narrow ? "visible" : "auto" }));
+    vi.stubGlobal("addEventListener", (_: string, run: (event: object) => void) => heard.add(run)); vi.stubGlobal("removeEventListener", (_: string, run: (event: object) => void) => heard.delete(run));
     const view = props(task, web, (hash) => opened.push(hash));
     const redraw = () => {
       const parts: { type: unknown; props: Record<string, any> }[] = [], walk = (node: ReactNode) => { if (Array.isArray(node)) node.forEach(walk); else if (isValidElement<Record<string, any>>(node)) { parts.push(node); walk(node.props.children); } };
@@ -302,7 +313,18 @@ describe("what runs now, in History", () => {
       return { parts, main: parts[0].props, aside: parts.find(({ type }) => type === "aside")!.props, rows: parts.filter(({ type }) => type === Row).map(({ props }) => props) };
     };
     const settle = () => { for (const run of play.due.splice(0)) run(); };
-    return { server, went, opened, page, redraw, settle, start: async () => { redraw(); settle(); await vi.advanceTimersByTimeAsync(0); return redraw(); } };
+    /** The window turned, or not. Drawn until nothing changes, as in a browser. */
+    const turn = (narrow = screen.narrow) => {
+      screen.narrow = narrow; let drawn = redraw();
+      for (let times = 0; times < 4; times += 1) { play.due.length = 0; drawn = redraw(); settle(); drawn = redraw(); }
+      return { ...drawn, side: drawn.parts.find(({ type }) => type === Side)!.props, chosen: drawn.rows.filter(({ chosen }) => chosen).map(({ item }) => item.id), address: now().hash.slice(10) };
+    };
+    /** A click on a task, or its address. */
+    const to = (task: string, project = "all") => { now().y = web_.y; web_.pages.splice(web_.at + 1, 99, { hash: `#/history/${project}/${task}`, state: null, y: 0 }); web_.pages.splice(0, web_.pages.length - 50); web_.at = web_.pages.length - 1; sync(); return turn(); };
+    /** After the page is drawn, the browser puts back how far it was scrolled, unless it was told not to. */
+    const arrive = () => { const drawn = turn(); if (history.scrollRestoration !== "manual") scrollTo(0, now().y); return drawn; };
+    const step = (by: number) => { go_(by); return arrive(); }, close = () => { turn().side.onClose(); return arrive(); };
+    return { web: web_, list, to, turn, step, close, scrollTo, scroll: (target: unknown) => { for (const run of [...heard]) run({ target }); }, view, server, went, opened, page, redraw, settle, start: async () => { redraw(); settle(); await vi.advanceTimersByTimeAsync(0); return redraw(); } };
   }
   it("opens what runs, also when another task started later, and without one the newest", async () => {
     const some = live([over, login, search], ""); await some.start(); some.settle(); expect(some.went).toEqual(["#/history/all/shop.search"]);
@@ -380,14 +402,80 @@ describe("what runs now, in History", () => {
     redraw().fold.onToggle(box(false)); expect(redraw().drawing).toBeUndefined();
     Object.assign(play, { at: 0, kept: [], due: [] }); expect(redraw().fold.open).toBe(false);
   });
-  it("goes to what was opened when it is under the list, and stays when it is beside it", async () => {
-    const one = live([over, login], "eval"), { main, rows, parts } = await one.start(), scrolled: unknown[] = [];
-    const overAll = parts.find(({ props }) => props.className === "past over-all")!.props;
-    const press = async (act: () => void, top: number) => {
-      scrolled.length = 0; main.ref.current = { children: [{ getBoundingClientRect: () => ({ bottom: 900 }) }, { getBoundingClientRect: () => ({ top }), scrollIntoView: (how: unknown) => scrolled.push(how) }] };
-      act(); await vi.advanceTimersByTimeAsync(50); return [...scrolled];
-    };
-    for (const act of [rows[0].onOpen, rows[1].onOpen, overAll.onClick]) { expect(await press(act, 900)).toEqual([{ block: "start" }]); expect(await press(act, 80)).toEqual([]); }
-    expect(one.opened).toEqual(["#/history/all/shop.login", "#/history/all/shop.login", "#/history/all/shop.over", "#/history/all/shop.over"]);
+  it("shows a task from its top beside the list, whatever brought it, and does not touch the list", async () => {
+    const moved: unknown[] = [], one = live([over, login], "shop.login"), { main } = await one.start(); one.settle(); vi.stubGlobal("scrollTo", (x: number, y: number) => moved.push([x, y]));
+    const put = (top: number, scale = 1) => { moved.length = 0; main.ref.current = { offsetWidth: 1000, getBoundingClientRect: () => ({ top, width: 1000 * scale }), scrollIntoView: (how: unknown) => moved.push(how), querySelector: () => null }; };
+    const top = [[0, 0], { block: "start" }], to = (task: string) => { one.view.task = task; const { rows, parts } = one.redraw(); one.settle(); return { rows, overAll: parts.find(({ props }) => props.className === "past over-all")!.props }; };
+    put(-400); to("shop.over"); expect(moved).toEqual(top); put(-400); to("eval"); expect(moved).toEqual(top);
+    // As high as it goes when the page got short, also where Studio is drawn larger. Lower than that, the top is in sight.
+    put(57); to("shop.over"); expect(moved).toEqual(top); put(68.4, 1.2); to("shop.login"); expect(moved).toEqual(top); put(120); const { rows, overAll } = to("shop.over"); expect(moved).toEqual([]);
+    // The one that is open already goes to its top, and another one is opened.
+    moved.length = 0; put(-400); rows[1].onOpen(); expect([moved, one.opened]).toEqual([top, []]); rows[0].onOpen(); expect(one.opened).toEqual(["#/history/all/shop.login"]);
+    put(-400); overAll.onClick(); expect(moved).toEqual([]); to("eval").overAll.onClick(); expect(moved).toEqual([...top, ...top]);
+  });
+  /** What the page has of the browser, and where the keyboard was sent. */
+  const screenOf = (one: ReturnType<typeof live>, main: Record<string, any>, top = 300) => {
+    const focused: unknown[] = [], row = { getBoundingClientRect: () => ({ top, bottom: top + 90 }), focus: (how: unknown) => focused.push(how) };
+    main.ref.current = { offsetWidth: 1000, getBoundingClientRect: () => ({ top: 200, width: 1000 }), scrollIntoView: () => {}, querySelector: (which: string) => (which === "aside" ? one.list : which.startsWith("aside ") ? row : null) };
+    return focused;
+  };
+  const fresh = () => { Object.assign(play, { at: 0, kept: [], due: [] }); };
+  it("opens nothing by itself under a panel, and after closing it the list marks what was open and has the keyboard", async () => {
+    screen.narrow = true; const one = live([over, login], ""), { main } = await one.start(); one.settle(); expect(one.went).toEqual([]);
+    let focused = screenOf(one, main), now = one.to("shop.over"); expect([now.chosen, now.side.title, now.side.open, focused]).toEqual([["over"], "Logout", "shop.over", []]);
+    // It goes back to the list, and does not make another one.
+    now = one.close(); expect([now.address, now.chosen, now.side.open, one.web.at, focused]).toEqual(["all", ["over"], "", 0, [{ preventScroll: true }]]);
+    focused = screenOf(one, main, 2000); one.to("shop.over"); one.step(-1); expect(focused).toEqual([{ preventScroll: false }]);
+    // From Eval to a task, whose address has only its project: closing shows the list as it was, and Back from the task shows Eval.
+    one.to("eval"); now = one.to("shop.login", "shop"); expect(now.side.open).toBe("shop.login"); expect(one.step(-1).side.open).toBe("eval"); one.step(1); now = one.close(); expect([now.address, now.side.open, now.chosen]).toEqual(["all", "", ["login"]]);
+    // Opened by its address, the list was never there, and comes in its place.
+    fresh(); const direct = live([over, login], "shop.over"); await direct.start(); direct.settle(); now = direct.close(); expect([now.address, now.side.open, direct.web.pages.length]).toEqual(["all", "", 1]);
+  });
+  it("keeps what the person chose when the window turns, and not what opened by itself", async () => {
+    screen.narrow = true; const one = live([over, login], ""), { main } = await one.start(); one.settle(); const focused = screenOf(one, main);
+    // The list alone, turned and turned back: a task opens beside it, and no panel after that.
+    let now = one.turn(false); expect([now.chosen, now.side.beside, now.address]).toEqual([["login"], true, "all/shop.login"]);
+    now = one.turn(true); expect([now.chosen, now.side.open, now.address, focused]).toEqual([[], "", "all", []]);
+    // One that was opened and closed is still the marked one, and the keyboard does not move.
+    one.to("shop.over"); one.close(); expect(focused).toHaveLength(1); one.turn(false); now = one.turn(true); expect([now.chosen, now.side.open, focused.length]).toEqual([["over"], "", 1]);
+    // Whoever used the one that opened by itself has chosen it, and closing it brings the list in its place.
+    now = one.turn(false); expect(now.chosen).toEqual(["login"]); now.side.onUse(); now = one.turn(true); expect([now.side.open, now.chosen]).toEqual(["shop.login", ["login"]]); now = one.close(); expect([now.address, now.side.open, now.chosen]).toEqual(["all", "", ["login"]]);
+  });
+  it("closes to the list, whatever the browser has behind", async () => {
+    const start = async (narrow: boolean) => { fresh(); screen.narrow = narrow; const one = live([over, login], ""), { main } = await one.start(); one.settle(); screenOf(one, main); return one; }, shut = { address: "all", open: "" }, end = ({ address, side }: ReturnType<ReturnType<typeof live>["turn"]>) => ({ address, open: side.open });
+    // Opened in a panel, turned, Back, Forward, turned.
+    let one = await start(true); one.to("shop.over"); one.turn(false); expect(one.step(-1).address).toBe("all/shop.login"); one.step(1); one.turn(true); expect(end(one.close())).toEqual(shut);
+    // The same, and on the way the one that opened by itself was used, so it is a choice too.
+    one = await start(true); one.to("shop.over"); one.turn(false); one.step(-1).side.onUse(); one.step(1); one.turn(true); let now = one.close(); expect([end(now), now.chosen]).toEqual([shut, ["over"]]);
+    one = await start(false); one.to("shop.over"); one.step(-1).side.onUse(); one.step(1); one.turn(true); expect(end(one.close())).toEqual(shut);
+    // More choices than the browser keeps. What is closed opens again.
+    one = await start(false); for (let times = 0; times < 60; times += 1) one.to(times % 2 ? "shop.over" : "shop.login"); one.turn(true); expect(end(one.close())).toEqual(shut); expect(one.to("shop.over").side.open).toBe("shop.over"); expect(end(one.close())).toEqual(shut);
+    // The list that was behind is one of those that it forgot.
+    one = await start(true); one.to("shop.over"); one.turn(false); for (let times = 0; times < 49; times += 1) one.to(times % 2 ? "shop.over" : "shop.login"); while (one.web.at) one.step(-1); one.turn(true); one.close(); await vi.advanceTimersByTimeAsync(1000); expect(end(one.turn())).toEqual(shut);
+  });
+  it("passes on how far the list is scrolled when the window turns, and the browser does not undo it", async () => {
+    screen.narrow = true; const one = live([over, login], ""), { main } = await one.start(); screenOf(one, main); one.turn(true);
+    one.scrollTo(0, 300); one.scroll(one.page); one.turn(false); expect(one.list.scrollTop).toBe(300);
+    // The page scrolls the task there, and the list goes on by itself.
+    one.scrollTo(0, 900); one.scroll(one.page); one.list.scrollTop = 420; one.scroll(one.list); one.turn(true); expect(one.web.y).toBe(420);
+    // Chosen beside the list, turned and closed, in each way.
+    for (const way of ["close", "back"]) { one.turn(false); one.list.scrollTop = 420; one.scroll(one.list); one.scrollTo(0, 0); one.to("shop.over"); one.turn(true); if (way === "close") one.close(); else one.step(-1); expect([way, one.web.y]).toEqual([way, 420]); }
+    // A list that got short behind the panel comes back to where it was.
+    one.to("eval"); one.scrollTo(0, 10); one.scroll(one.page); one.close(); expect(one.web.y).toBe(420);
+  });
+  it("gives the keys to the task after a choice with the mouse, and leaves them in the list after one with the keyboard", async () => {
+    screen.narrow = false; const one = live([over, login], ""), { main } = await one.start(), focused: unknown[] = []; one.settle(); screenOf(one, main); const row = { closest: (which: string) => (which === ".past" ? {} : null) }, other = { closest: () => null };
+    main.ref.current = { ...main.ref.current, querySelector: (which: string) => (which === ".in-place > div" ? { focus: (how: unknown) => focused.push(how) } : null) };
+    const click = (detail: number, target: object) => { one.turn().aside.onClick?.({ detail, target }); return focused.splice(0); };
+    expect([click(1, row), click(0, row), click(1, other)]).toEqual([[{ preventScroll: true }], [], []]); screen.narrow = true; expect(click(1, row)).toEqual([]);
+  });
+  it("keeps a lesson that is being written when what shows it closes, until it is decided or cancelled", async () => {
+    const given = { item: item("draft"), state: state(), onDecide }, open = () => { Object.assign(play, { at: 0, kept: [], due: [] }); return look(); };
+    const look = () => { const parts: Record<string, any>[] = [], walk = (node: ReactNode) => { if (Array.isArray(node)) node.forEach(walk); else if (isValidElement<Record<string, any>>(node)) { parts.push({ type: node.type, ...node.props }); walk(node.props.children); } }; play.on = true; play.at = 0; try { walk(One(given)); } finally { play.on = false; } for (const run of play.due.splice(0)) run(); return { area: parts.find(({ type }) => type === "textarea"), press: (words: string) => { parts.find(({ type, children }) => type === "button" && children === words)!.onClick(); return look(); } }; };
+    let now = open().press("Edit"); expect(now.area!.autoFocus).toBe(true); now.area!.onChange({ target: { value: "Mine" } }); look();
+    now = open(); expect([now.area!.value, now.area!.autoFocus]).toEqual(["Mine", false]);
+    now.press("Everywhere"); now = open(); expect(now.area!.value).toBe("Mine"); now = now.press("Cancel"); expect(now.area!.value).toBe("Mine");
+    // The cursor does not jump to a text that comes back, and goes to one that was just opened.
+    now = now.press("Cancel"); expect(now.press("Edit").area!.autoFocus).toBe(true); look().press("Cancel"); expect(open().area).toBeUndefined();
   });
 });

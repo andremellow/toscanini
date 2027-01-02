@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Decision, PastTask, PastTaskDetail, State, Suggestion } from "./api";
 import { findAgent, runs, viewFor } from "./model";
 import { Face, messageOf, Problem } from "./ui";
@@ -66,19 +66,26 @@ function Goes({ state, items }: { state: State; items: Suggestion[] }) {
   return <p className="quiet goes">A lesson you accept goes to your account{state.sync.email && ` (${state.sync.email})`}, also one for only this project. Take out names and private details first.</p>;
 }
 
+/** What is being written about a suggestion, until it is decided or cancelled. It is not lost when what shows it closes. */
+type Draft = { text: string; mode: "" | "edit" | "everywhere"; before: { mode: "" | "edit"; text: string } };
+const drafts = new Map<string, Draft>();
 export function One({ item, state, onDecide, link }: Deciding & { item: Suggestion; link?: string }) {
-  const [text, setText] = useState(item.text);
-  const [mode, setMode] = useState<"" | "edit" | "everywhere">("");
+  const waiting = waits(item), key = `${item.project}/${item.id}`, [draft] = useState(() => (waiting ? drafts.get(key) : undefined));
+  const [text, setText] = useState(draft?.text ?? item.text);
+  const [mode, setMode] = useState(draft?.mode ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   // To leave "Everywhere" without changing anything.
-  const before = useRef({ mode: "" as "" | "edit", text });
+  const before = useRef<Draft["before"]>(draft?.before ?? { mode: "", text });
+  // The cursor goes to a text that was just opened, and not to one that comes back.
+  const returned = useRef(!!draft);
+  useEffect(() => { if (waiting && mode) drafts.set(key, { text, mode, before: before.current }); else { drafts.delete(key); returned.current = false; } }, [key, waiting, mode, text]);
   const run = async (decision: Decision) => {
     setBusy(true); setProblem("");
     try { await onDecide(item.id, decision); setMode(""); if (decision.action !== "use") setText(item.text); } catch (error) { setProblem(messageOf(error)); }
     setBusy(false);
   };
-  const waiting = waits(item), who = learner(state, item), name = (waiting && agentNow(state, item)?.name) || item.name, home = state.projects.find(({ id }) => id === item.project)?.name ?? "this project", use = (project: string) => run({ action: "use", text: text.trim(), project });
+  const who = learner(state, item), name = (waiting && agentNow(state, item)?.name) || item.name, home = state.projects.find(({ id }) => id === item.project)?.name ?? "this project", use = (project: string) => run({ action: "use", text: text.trim(), project });
   const everywhere = () => { before.current = { mode: mode === "edit" ? "edit" : "", text }; setMode("everywhere"); };
   const off = busy || who === "gone" || !text.trim();
   return (
@@ -86,7 +93,7 @@ export function One({ item, state, onDecide, link }: Deciding & { item: Suggesti
       <Face face={item.face as never} color={item.color} size={24} />
       <div>
         <p className="for"><strong>{item.name}</strong>{name !== item.name && <span className="quiet">now {name}</span>}{!waiting && <span className={item.now?.works ? "learned" : "learned past-one"}>{decided(item, state.projects)}</span>}{link && <a href={link}>{item.title || "See the task"}</a>}</p>
-        {waiting && mode ? <textarea autoFocus aria-label={`Lesson for ${name}`} rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)} /> : <p className="lesson">{waiting ? text : item.now?.text ?? (item.used || item.text)}</p>}
+        {waiting && mode ? <textarea autoFocus={!returned.current} aria-label={`Lesson for ${name}`} rows={3} maxLength={4000} value={text} onChange={(event) => setText(event.target.value)} /> : <p className="lesson">{waiting ? text : item.now?.text ?? (item.used || item.text)}</p>}
         {waiting && mode === "everywhere" && <p>It will count in every project where this teammate works. Take out names and details that belong only to {home}.{who === "joins" && ` ${name} joins your team only in ${home} now. A project where it is still an ordinary agent does not get this lesson.`}</p>}
         {item.why && <p className="quiet">What happened: <Line text={item.why} /></p>}
         {item.now && !item.now.works && <p className="quiet">{item.now.project ? `No step of ${state.projects.find(({ id }) => id === item.now!.project)?.name ?? "that project"} has this teammate now, so nobody reads it there` : "No step of your projects has this teammate now, so nobody reads it"}. The lesson is still in <a href="#/team">Team</a>.</p>}
